@@ -33,6 +33,8 @@ struct CanvasView: View {
     @State private var dragFrom: CGFloat?
     /// 存放处画面要不要留着：从今天拖出来、或者回今天的动画还没走完时，`screen` 不是 `.store` 也得画着。
     @State private var storeMounted = false
+    /// 拖动松手后还在接着走。减弱动态效果时，手指拖出来的移动也要连贯地走完，不能在松手那一刻跳到终点。
+    @State private var coasting = false
     /// 每次开始拖或开始一段上下的动画都加一，旧动画走完时用它判断自己是不是最后一段。
     @State private var moveID = 0
     /// 上下拖的手势还在不在。被系统打断（来电、控制中心）时不会走到松手，靠它收尾。
@@ -105,8 +107,8 @@ struct CanvasView: View {
                     // 离开今天以后存放处一直留着：去设置时它整页往左走到画面外，返回时再从左边回来。
                     if screen != .today || storeMounted {
                         StoreScreen(skin: skin) { go(.today) } settings: { go(.settings) } placed: { storeSlot = $0 }
-                            .offset(x: stillSide ? 0 : -side * size.width, y: still ? 0 : (1 - rise) * size.height)
-                            .opacity(reduceMotion ? rise * (1 - side) : 1)
+                            .offset(x: stillSide ? 0 : -self.side * size.width, y: still ? 0 : (1 - rise) * size.height)
+                            .opacity(reduceMotion ? rise * (1 - self.side) : 1)
                             .allowsHitTesting(screen == .store)
                             .accessibilityHidden(screen == .settings || screen == .editPlan)
                             // 进出今天靠 `rise`，进出设置靠 `side`，都用不到退场动画。
@@ -116,15 +118,15 @@ struct CanvasView: View {
                     // 只有一个罐子：今天底下露出的那截，和存放处里的是同一个，跟着手指从一个位置平滑移到另一个位置。
                     // 去设置时跟着存放处一起往左走。
                     jar(in: size)
-                        .offset(x: stillSide ? 0 : -side * size.width)
-                        .opacity(reduceMotion ? 1 - side : 1)
+                        .offset(x: stillSide ? 0 : -self.side * size.width)
+                        .opacity(reduceMotion ? 1 - self.side : 1)
                         .transition(.asymmetric(insertion: .offset(y: 160), removal: .opacity))
                         .zIndex(1.5)
                     // 在存放处时设置页就等在右边画面外，点齿轮或往右拖返回时两页一起走。
                     if screen == .store || screen == .settings {
                         SettingsView(skin: skin) { go(.editPlan) } pickSkin: { pickSkin() } close: { go(.store) }
-                            .offset(x: stillSide ? 0 : (1 - side) * size.width)
-                            .opacity(reduceMotion ? side : 1)
+                            .offset(x: stillSide ? 0 : (1 - self.side) * size.width)
+                            .opacity(reduceMotion ? self.side : 1)
                             .allowsHitTesting(screen == .settings)
                             .accessibilityHidden(screen != .settings)
                             .contentShape(Rectangle())
@@ -196,7 +198,7 @@ struct CanvasView: View {
                 // 同样从当时的位置出发，退回原来的画面。
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(300))
-                    if !pulling && dragFrom != nil { move(to: screen, speed: 0) }
+                    if !pulling && dragFrom != nil { move(to: screen, speed: 0, coast: true) }
                 }
             }
         }
@@ -334,8 +336,9 @@ struct CanvasView: View {
     /// 镜头离开了今天。
     private var away: Bool { screen != .today }
 
-    /// 减弱动态效果且没在拖：不移动，只淡入淡出。
-    private var still: Bool { reduceMotion && dragFrom == nil }
+    /// 减弱动态效果且不是手指拖出来的移动（点按钮进出）：不移动，只淡入淡出。
+    /// 拖动中和松手后接着走的那一段都照常移动，否则松手那一刻罐子会直接跳到终点。
+    private var still: Bool { reduceMotion && dragFrom == nil && !coasting }
 
     /// 能不能从这里开始上下拖。今天的板子上是花钱的地方，不算。
     private func canPull(from start: CGPoint, size: CGSize, side: CGFloat) -> Bool {
@@ -378,12 +381,15 @@ struct CanvasView: View {
         // 只要朝着去的方向的那部分：抬手那一下手指常常往回带一点，不能让罐子先往回走。
         let left = target - rise
         let speed = height > 0 && abs(left) > 0.01 ? (-value.velocity.height / height) / left : 0
-        move(to: next, speed: min(8, max(0, speed)))
+        move(to: next, speed: min(8, max(0, speed)), coast: true)
     }
 
     /// 在今天和存放处之间走一段：松手、被打断、点按钮都走这里，都从 `rise` 现在的值出发。
-    private func move(to next: Screen, speed: CGFloat) {
+    /// `coast` 为真表示是拖动的收尾，减弱动态效果时也照常移动。
+    private func move(to next: Screen, speed: CGFloat, coast: Bool = false) {
         goHome?.cancel()
+        // 和 `dragFrom = nil` 同时改，`still` 在松手那一刻不会变。
+        coasting = coast
         dragFrom = nil
         storeMounted = true
         moveID += 1
@@ -394,7 +400,10 @@ struct CanvasView: View {
             rise = next == .store ? 1 : 0
         } completion: {
             // 走完了、中间也没有再开始拖或另一段动画，才把存放处收起来（在存放处时它照样因为 `screen` 留着）。
-            if id == moveID { storeMounted = false }
+            if id == moveID {
+                storeMounted = false
+                coasting = false
+            }
         }
     }
 
@@ -564,12 +573,14 @@ struct CanvasView: View {
         let period = budget.ledger.plan(on: budget.today)?.period(containing: budget.today)
         let saved = budget.ledger.saved(since: period?.start, before: budget.today)
         let slot = storeSlot ?? StoreScreen.estimatedSlot(in: size)
-        // 点罐口也能进存放处。
-        return Button { go(.store) } label: {
-            StoreView(skin: skin, portions: saved.portions)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+        // 点罐口也能进存放处。用点按手势而不用 Button：从罐子上开始拖时，Button 会在松手时再算一次点按，
+        // 又调一次 `go(.store)`，打断松手后那段动画；按下时还会变暗。点按手势一拖动就不算了。
+        return StoreView(skin: skin, portions: saved.portions)
+            .contentShape(Rectangle())
+            .onTapGesture { go(.store) }
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { go(.store) }
         // 动画里变的是 `rise` 本身，每一帧都按同一条路算位置，松手后和拖动时走的是同一条路。
         .modifier(JarPath(rise: still ? (screen == .store ? 1 : 0) : rise, canvas: size, slot: slot))
         .position(x: size.width / 2, y: size.height / 2)
@@ -583,8 +594,8 @@ struct CanvasView: View {
 }
 
 /// 罐子从今天底下露出的那截到存放处里的空位走的路。`rise` 为 0 时在今天底下，为 1 时在存放处里。
-/// 露出的位置随今天往上走，空位随存放处从下面升上来，所以这条路是弯的。把 `rise` 当成动画的值，
-/// 每一帧都按它重新算，松手后的动画才会顺着这条弯路走，而不是从当前位置直线插到终点。
+/// 露出的位置随今天往上走，空位随存放处从下面升上来。把 `rise` 当成动画的值，每一帧都按它重新算，
+/// 罐子和两边的画面就由同一个值带着走，始终对得上。
 /// 罐子要先放在画布正中，这里只管从正中挪开多少、缩放多少。
 private struct JarPath: GeometryEffect {
     var rise: CGFloat
