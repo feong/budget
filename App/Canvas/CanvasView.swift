@@ -200,7 +200,7 @@ struct CanvasView: View {
                 // 同样从当时的位置出发，退回原来的画面。
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(300))
-                    if !pulling && dragFrom != nil { move(to: screen, speed: 0, coast: true) }
+                    if !pulling && dragFrom != nil { move(to: screen, coast: true) }
                 }
             }
         }
@@ -378,17 +378,15 @@ struct CanvasView: View {
         let moved = up ? -value.translation.height : value.translation.height
         let leave = moved > 0 && (toward > height * 0.3 || moved > height * 0.45)
         let next: Screen = leave ? (up ? .store : .today) : screen
-        let target: CGFloat = next == .store ? 1 : 0
-        // 手指的速度换算成"剩下这段每秒走几成"，弹簧的初速度按这个单位算。
-        // 只要朝着去的方向的那部分：抬手那一下手指常常往回带一点，不能让罐子先往回走。
-        let left = target - rise
-        let speed = height > 0 && abs(left) > 0.01 ? (-value.velocity.height / height) / left : 0
-        move(to: next, speed: min(8, max(0, speed)), coast: true)
+        // 不带手指的速度：弹簧的初速度是按每个被动画的值自己的单位算的。位移以点为单位时几乎没影响，
+        // 罐子的缩放和 `rise` 这种 0 到 1 的值却会被当成每秒冲出好几倍全程，录屏里松手那一帧罐子就这样一下冲出去。
+        // 另外手指停住不动再松手时，拿到的速度还是停下前最后一次移动的，并不是 0。
+        move(to: next, coast: true)
     }
 
     /// 在今天和存放处之间走一段：松手、被打断、点按钮都走这里，都从 `rise` 现在的值出发。
     /// `coast` 为真表示是拖动的收尾，减弱动态效果时也照常移动。
-    private func move(to next: Screen, speed: CGFloat, coast: Bool = false) {
+    private func move(to next: Screen, coast: Bool = false) {
         goHome?.cancel()
         // 和 `dragFrom = nil` 同时改，`still` 在松手那一刻不会变。
         coasting = coast
@@ -396,7 +394,7 @@ struct CanvasView: View {
         storeMounted = true
         moveID += 1
         let id = moveID
-        withAnimation(Motion.release(speed: speed)) {
+        withAnimation(Motion.camera) {
             if next == .store { focus = 0 }
             screen = next
             rise = next == .store ? 1 : 0
@@ -411,7 +409,7 @@ struct CanvasView: View {
 
     private func go(_ next: Screen) {
         if (screen == .today && next == .store) || (screen == .store && next == .today) {
-            return move(to: next, speed: 0)
+            return move(to: next)
         }
         if (screen == .store && next == .settings) || (screen == .settings && next == .store) {
             return turn(to: next, speed: 0)
@@ -575,6 +573,8 @@ struct CanvasView: View {
         let period = budget.ledger.plan(on: budget.today)?.period(containing: budget.today)
         let saved = budget.ledger.saved(since: period?.start, before: budget.today)
         let slot = storeSlot ?? StoreScreen.estimatedSlot(in: size)
+        let peekScale: CGFloat = 0.86, slotScale = slot.height / StoreView.size.height
+        let at = still ? (screen == .store ? 1 : 0) : rise
         // 点罐口也能进存放处。用点按手势而不用 Button：从罐子上开始拖时，Button 会在松手时再算一次点按，
         // 又调一次 `go(.store)`，打断松手后那段动画；按下时还会变暗。点按手势一拖动就不算了。
         return StoreView(skin: skin, portions: saved.portions)
@@ -583,44 +583,17 @@ struct CanvasView: View {
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { go(.store) }
-        // 动画里变的是 `rise` 本身，每一帧都按同一条路算位置，松手后和拖动时走的是同一条路。
-        .modifier(JarPath(rise: still ? (screen == .store ? 1 : 0) : rise, canvas: size, slot: slot))
-        .position(x: size.width / 2, y: size.height / 2)
+        // 露出的位置随今天往上走，空位随存放处从下面升上来，两者的差是固定的，所以罐子的位置和大小都是 `rise` 的一次函数：
+        // 放在今天底下露出的位置，再按 `rise` 缩放、挪开。用的是和两边画面一样的普通缩放和位移，
+        // 松手后的动画和画面同一个节奏走。（原来自定义的 GeometryEffect 在松手那一帧直接跳到终点，录屏里看得到。）
+        .scaleEffect(peekScale + (slotScale - peekScale) * at)
+        .position(x: size.width / 2, y: size.height + 78)
+        .offset(x: (slot.midX - size.width / 2) * at, y: (slot.midY - 78 - size.height) * at)
         // 减弱动态效果时不移动，直接换位置。
         .transaction { if still { $0.animation = nil } }
         .allowsHitTesting(screen == .today)
         .accessibilityLabel("store.open")
         .accessibilityIdentifier("store")
         .accessibilityHidden(away)
-    }
-}
-
-/// 罐子从今天底下露出的那截到存放处里的空位走的路。`rise` 为 0 时在今天底下，为 1 时在存放处里。
-/// 露出的位置随今天往上走，空位随存放处从下面升上来。把 `rise` 当成动画的值，每一帧都按它重新算，
-/// 罐子和两边的画面就由同一个值带着走，始终对得上。
-/// 罐子要先放在画布正中，这里只管从正中挪开多少、缩放多少。
-private struct JarPath: GeometryEffect {
-    var rise: CGFloat
-    var canvas: CGSize
-    var slot: CGRect
-
-    var animatableData: CGFloat {
-        get { rise }
-        set { rise = newValue }
-    }
-
-    func effectValue(size: CGSize) -> ProjectionTransform {
-        let peekScale: CGFloat = 0.86, slotScale = slot.height / StoreView.size.height
-        let peekY = canvas.height + 78 - rise * canvas.height
-        let slotY = slot.midY + (1 - rise) * canvas.height
-        let x = canvas.width / 2 + (slot.midX - canvas.width / 2) * rise
-        let y = peekY + (slotY - peekY) * rise
-        let scale = peekScale + (slotScale - peekScale) * rise
-        // 绕罐子中心缩放，再从画布正中挪到 (x, y)。
-        let move = CGAffineTransform(translationX: x - canvas.width / 2 + size.width / 2,
-                                     y: y - canvas.height / 2 + size.height / 2)
-            .scaledBy(x: scale, y: scale)
-            .translatedBy(x: -size.width / 2, y: -size.height / 2)
-        return ProjectionTransform(move)
     }
 }
