@@ -3,7 +3,7 @@ import BiteSkins
 import SwiftUI
 
 /// 存放处：今天的画面往上拖，或者点底下露出的罐口进来；往下拖回去。拖的时候画面跟着手指走，手势在 `CanvasView`。
-/// 上面是一共存下多少，中间是存放处本身（这一期存下的每一份都画出来），下面是每天存下几份、以后哪几天已经提前用掉的小月历。
+/// 上面是一共存下多少，中间是存放处本身（这一期存下的每一份都画出来），下面是每天还剩多少（过去的就是存下的）、以后哪几天已经提前用掉的小月历。
 /// 存下的没有取出的入口。设置的齿轮只放在这里。
 struct StoreScreen: View {
     var skin: any Skin
@@ -98,7 +98,7 @@ extension StoreScreen {
     }
 }
 
-/// 每天存下几份的小月历，可以往前翻。每个日期外面套一个圆圈表示那天还剩多少：没花是整圈，花了就缺一块。以后的日子只有提前用掉过才画圈。
+/// 小月历，可以往前翻。每个日期外面套一个圆圈表示那天还剩多少：没花是整圈，花了就缺一块。以后的日子只有提前用掉过才画圈。今天的日期用主色，底下有个小点。
 /// 提前用到了下个月时，也能往后翻到那个月。
 struct MonthCalendar: View {
     var ledger: Ledger
@@ -136,7 +136,7 @@ struct MonthCalendar: View {
                         .accessibilityHidden(true)
                 }
                 ForEach(Array(cells.enumerated()), id: \.offset) { _, day in
-                    if let day { cell(day) } else { Color.clear.frame(height: 38) }
+                    if let day { cell(day) } else { Color.clear.frame(height: 36) }
                 }
             }
         }
@@ -148,15 +148,18 @@ struct MonthCalendar: View {
         let saved = ledger.savedPortions(on: day, today: today)
         let used = ledger.usedAhead(on: day, today: today)
         let ring = ledger.ring(on: day, today: today)
-        let most = CGFloat(Plan.portionRange.upperBound)
-        return VStack(spacing: 1) {
+        let isToday = day == today
+        return VStack(spacing: 3) {
             Text(day.parts.day, format: .number)
-                .font(.system(size: 11, weight: day == today ? .bold : .medium, design: .rounded))
-                .opacity(day == today ? 0.9 : ring == nil ? 0.45 : 0.75)
+                .font(.system(size: 11, weight: isToday ? .bold : .medium, design: .rounded))
+                // 今天的日期用皮肤的主色，底下再点一个同色的小点。
+                .foregroundStyle(isToday ? mark : ink)
+                .opacity(isToday ? 1 : ring == nil ? 0.45 : 0.75)
+                .frame(width: 24, height: 24)
                 .overlay {
                     if let ring {
                         // 圆圈套住日期，表示这天还剩多少：没花是整圈，花一份就缺一块，花完只剩底下那圈淡的。
-                        // 深色弧线从正上方顺时针走到剩下的比例。
+                        // 亮的弧线从正上方顺时针走到剩下的比例。
                         ZStack {
                             Circle().stroke(ink.opacity(0.12), lineWidth: 2)
                             Circle()
@@ -168,20 +171,12 @@ struct MonthCalendar: View {
                         .transition(.opacity)
                     }
                 }
-            ZStack {
-                if let saved, saved > 0 {
-                    // 圆点越大，那天存下越多。
-                    Circle().fill(mark).frame(width: 10 + 14 * CGFloat(saved) / most, height: 10 + 14 * CGFloat(saved) / most)
-                    Text(saved, format: .number)
-                        .font(.system(size: 10, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
-                } else if saved == 0 {
-                    Circle().strokeBorder(ink.opacity(0.18), lineWidth: 1).frame(width: 10, height: 10)
-                }
-            }
-            .frame(height: 24)
+            Circle()
+                .fill(mark)
+                .frame(width: 5, height: 5)
+                .opacity(isToday ? 1 : 0)
         }
-        .frame(maxWidth: .infinity, minHeight: 38)
+        .frame(maxWidth: .infinity, minHeight: 36)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(day.utcDate, format: Date.FormatStyle(timeZone: .gmt).month().day()))
         .accessibilityValue(saved.map { Text("store.day.saved \($0)") }
