@@ -43,10 +43,36 @@ final class TodayTests: XCTestCase {
         launch()
         wedge(0).press(forDuration: 0.1, thenDragTo: wedge(2), withVelocity: .slow, thenHoldForDuration: 0.2)
         expect("6 份，¥120")
-        // 滑到外面再松手，什么也不花。
-        let outside = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.82))
-        wedge(5).press(forDuration: 0.1, thenDragTo: outside, withVelocity: .fast, thenHoldForDuration: 0.1)
-        expect("6 份，¥120")
+    }
+
+    /// 往任何方向甩出去都算花掉，滑出橘子也一样。
+    func testFlickingAPortionOutInAnyDirectionSpendsIt() {
+        launch()
+        func flick(_ index: Int, dx: CGFloat, dy: CGFloat) {
+            let start = wedge(index)
+            start.press(forDuration: 0.02, thenDragTo: start.withOffset(CGVector(dx: dx, dy: dy)), withVelocity: .fast, thenHoldForDuration: 0)
+        }
+        flick(0, dx: 0, dy: -200)
+        expect("8 份，¥160", "往上")
+        flick(4, dx: 0, dy: 220)
+        expect("7 份，¥140", "往下")
+        flick(2, dx: 80, dy: 0)
+        expect("6 份，¥120", "往右")
+        flick(6, dx: -80, dy: 0)
+        expect("5 份，¥100", "往左")
+    }
+
+    /// 往中心推不算花，哪怕一下甩穿整个橘子。
+    func testPushingAPortionTowardsTheMiddleKeepsIt() {
+        launch()
+        for (index, dx, dy) in [(0, -15.0, 45.0), (4, 0, -45), (2, -45, 5), (6, 45, -20), (0, -55, 420)] {
+            let start = wedge(index)
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: dx, dy: dy)), withVelocity: .fast, thenHoldForDuration: 0)
+        }
+        Thread.sleep(forTimeInterval: 1)
+        expect("9 份，¥180")
+        wedge(0).tap()
+        expect("8 份，¥160", "之后还能正常花")
     }
 
     func testTomorrowOpensOnceTodayIsGone() {

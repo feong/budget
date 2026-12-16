@@ -20,6 +20,8 @@ public protocol Skin: Sendable {
     func spots(count: Int) -> [CGPoint]
     /// 手指落在空位中心多近以内算"放回去"。
     func reach(count: Int) -> CGFloat
+    /// 围成一圈的皮肤有中心：把一份往中心推不算花，它会弹回原位。排成行的没有，返回 nil。
+    var hub: Hub? { get }
 
     @ViewBuilder func piece(_ index: Int, of count: Int) -> Piece
     @ViewBuilder func hole(_ index: Int, of count: Int, scheme: ColorScheme) -> Hole
@@ -37,8 +39,19 @@ public protocol Skin: Sendable {
 }
 
 public extension Skin {
+    var hub: Hub? { nil }
     func front(count: Int, scheme: ColorScheme) -> some View { EmptyView() }
     func lift(_ index: Int, of count: Int) -> CGSize { CGSize(width: 0, height: -7) }
+}
+
+public struct Hub: Sendable {
+    public var center: CGPoint
+    public var radius: CGFloat
+
+    public init(center: CGPoint, radius: CGFloat) {
+        self.center = center
+        self.radius = radius
+    }
 }
 
 public struct Exit: Sendable {

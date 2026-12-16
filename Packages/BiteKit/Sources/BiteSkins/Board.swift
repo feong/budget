@@ -87,4 +87,43 @@ public enum Touch: Equatable, Sendable {
         if distance(nearest) <= reach { return .putBack(nearest) }
         return spots.indices.filter { !spent.contains($0) }.min { distance($0) < distance($1) }.map(Touch.spend)
     }
+
+    /// 手指从 `start` 到 `now`，是不是主要在往中心走。横着滑向旁边那份不算。
+    public static func pushesIn(from start: CGPoint, to now: CGPoint, hub: Hub?) -> Bool {
+        guard let hub else { return false }
+        let inward = CGVector(dx: hub.center.x - start.x, dy: hub.center.y - start.y)
+        let length = hypot(inward.dx, inward.dy)
+        guard length > 1 else { return false }
+        let moved = CGVector(dx: now.x - start.x, dy: now.y - start.y)
+        let along = (moved.dx * inward.dx + moved.dy * inward.dy) / length
+        let across = abs(moved.dx * inward.dy - moved.dy * inward.dx) / length
+        return along > 14 && along > across
+    }
+
+    /// 这一小段路有没有从外面闯进中心。一开始就按在中心里的不算。
+    public static func enters(_ hub: Hub?, from start: CGPoint, to end: CGPoint) -> Bool {
+        guard let hub else { return false }
+        func distance(_ p: CGPoint) -> CGFloat { hypot(p.x - hub.center.x, p.y - hub.center.y) }
+        guard distance(start) > hub.radius else { return false }
+        let dx = end.x - start.x, dy = end.y - start.y
+        let square = dx * dx + dy * dy
+        guard square > 0 else { return false }
+        let t = min(max(((hub.center.x - start.x) * dx + (hub.center.y - start.y) * dy) / square, 0), 1)
+        return distance(CGPoint(x: start.x + dx * t, y: start.y + dy * t)) <= hub.radius
+    }
+
+    /// 手指从 `start` 滑到 `end`，依次经过了哪几份。
+    /// 滑得快时两个触点隔得很远，所以沿线一小步一小步地看；离哪一份都不够近的地方（比如橘子正中、橘子外面）不算。
+    public static func passed(from start: CGPoint, to end: CGPoint, spots: [CGPoint], reach: CGFloat) -> [Int] {
+        let steps = max(1, Int((hypot(end.x - start.x, end.y - start.y) / 6).rounded(.up)))
+        var found: [Int] = []
+        for step in 0...steps {
+            let t = CGFloat(step) / CGFloat(steps)
+            let point = CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
+            func distance(_ i: Int) -> CGFloat { hypot(spots[i].x - point.x, spots[i].y - point.y) }
+            guard let near = spots.indices.min(by: { distance($0) < distance($1) }), distance(near) <= reach else { continue }
+            if found.last != near { found.append(near) }
+        }
+        return found
+    }
 }

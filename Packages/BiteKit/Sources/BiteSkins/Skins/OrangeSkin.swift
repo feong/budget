@@ -49,6 +49,7 @@ struct OrangeSkin: Skin {
     }
 
     func reach(count: Int) -> CGFloat { radius * 0.34 }
+    var hub: Hub? { Hub(center: center, radius: radius * 0.22) }
 
     func piece(_ index: Int, of count: Int) -> some View {
         ZStack {

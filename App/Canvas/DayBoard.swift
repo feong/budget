@@ -20,70 +20,102 @@ struct DayBoard: View {
     @State private var held: [Int] = []
     @State private var gesture = Gesturing.idle
     @State private var returned = 0
+    /// 上一个触点，画布坐标。
+    @State private var last = CGPoint.zero
+    @State private var touched = false
+    /// 正把一份往中心推，这时松手不花。
+    @State private var pushedIn = false
+    /// 手指还在屏幕上。手势被系统打断时不会有松手事件，靠它收尾。
+    @GestureState private var touching = false
 
     private enum Gesturing { case idle, collecting, returning(Int), ignored }
 
     var body: some View {
         let ledger = budget.ledger
         let count = (ledger.plan(on: day) ?? draft)?.portions(on: day) ?? 0, gone = ledger.spentIndexes(on: day)
-        let money = ledger.leftAmount(on: day).money(ledger.plan(on: day)?.currency ?? "CNY")
-        ZStack {
-            Board(skin: skin, count: count, spent: gone, held: Set(held), size: side)
-                // 份数变了就整块换掉，不让每一瓣各自变形。旧的等新的盖上来再退，中间不会变淡。
-                .id(count)
-                .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2)),
-                                        removal: .opacity.animation(.easeOut(duration: 0.12).delay(0.16))))
-        }
+        board(count: count, gone: gone)
             .contentShape(Rectangle())
             .gesture(touch(count: count, gone: gone), isEnabled: active)
-            .sensoryFeedback(.selection, trigger: held.count) { old, new in new > 0 && new != old }
-            .sensoryFeedback(.impact(flexibility: .soft), trigger: gone.count) { old, new in active && new > old }
-            .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: returned)
+            .onChange(of: touching) { _, touching in
+                guard !touching else { return }
+                Task { if !self.touching, !held.isEmpty { finish(.ignored, moved: 0) } }
+            }
+            .modifier(Taps(held: held.count, gone: gone.count, returned: returned, active: active))
             .accessibilityElement()
             .accessibilityLabel("board.label")
-            .accessibilityValue("board.value \(count - gone.count) \(money)")
+            .accessibilityValue(reading(left: count - gone.count))
             .accessibilityAdjustableAction(adjust)
             .accessibilityIdentifier(active ? "board" : "board-\(day)")
             .accessibilityHidden(!active)
     }
 
-    private func touch(count: Int, gone: Set<Int>) -> some Gesture {
-        let spots = skin.spots(count: count), reach = skin.reach(count: count)
-        func board(_ point: CGPoint) -> CGPoint {
-            CGPoint(x: point.x * Board.side / side, y: point.y * Board.side / side)
+    private func board(count: Int, gone: Set<Int>) -> some View {
+        ZStack {
+            Board(skin: skin, count: count, spent: gone, held: pushedIn ? [] : Set(held), size: side)
+                // 份数变了就整块换掉，不让每一瓣各自变形。旧的等新的盖上来再退，中间不会变淡。
+                .id(count)
+                .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2)),
+                                        removal: .opacity.animation(.easeOut(duration: 0.12).delay(0.16))))
         }
-        return DragGesture(minimumDistance: 0)
+    }
+
+    private func reading(left: Int) -> Text {
+        let ledger = budget.ledger
+        let money = ledger.leftAmount(on: day).money(ledger.plan(on: day)?.currency ?? "CNY")
+        return Text("board.value \(left) \(money)")
+    }
+
+    private func touch(count: Int, gone: Set<Int>) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .updating($touching) { _, touching, _ in touching = true }
             .onChanged { value in
-                let point = board(value.location)
+                let scale = Board.side / side
+                let start = CGPoint(x: value.startLocation.x * scale, y: value.startLocation.y * scale)
+                let point = CGPoint(x: value.location.x * scale, y: value.location.y * scale)
+                let spots = skin.spots(count: count), reach = skin.reach(count: count)
                 switch gesture {
-                case .idle:
-                    switch Touch.target(at: point, spots: spots, spent: gone, reach: reach) {
-                    case .spend(let index) where spendable:
-                        gesture = .collecting
-                        withAnimation(Motion.touch) { held = [index] }
-                    case .putBack(let index): gesture = .returning(index)
-                    case .spend:
-                        gesture = .ignored
-                        blocked()
-                    case nil: gesture = .ignored
-                    }
-                case .collecting: collect(point, spots: spots, gone: gone)
-                case .returning, .ignored: break
+                case .idle: begin(Touch.target(at: start, spots: spots, spent: gone, reach: reach))
+                case .collecting, .returning, .ignored: break
                 }
+                if case .collecting = gesture {
+                    slide(from: touched ? last : start, to: point, start: start, spots: spots, reach: reach, gone: gone)
+                }
+                touched = true
+                last = point
             }
             .onEnded { value in
-                let moved = hypot(value.translation.width, value.translation.height)
-                let inside = CGRect(x: 0, y: 0, width: side, height: side).insetBy(dx: -40, dy: -40).contains(value.location)
-                finish(gesture, confirmed: inside, moved: moved)
+                finish(gesture, moved: hypot(value.translation.width, value.translation.height))
             }
     }
 
-    /// 滑进一份就加上它；往回滑到上一份就松开最后那份。
-    private func collect(_ point: CGPoint, spots: [CGPoint], gone: Set<Int>) {
-        let near = spots.indices.min { a, b in
-            hypot(spots[a].x - point.x, spots[a].y - point.y) < hypot(spots[b].x - point.x, spots[b].y - point.y)
+    private func begin(_ target: Touch?) {
+        switch target {
+        case .spend(let index) where spendable:
+            gesture = .collecting
+            withAnimation(Motion.touch) { held = [index] }
+        case .putBack(let index): gesture = .returning(index)
+        case .spend:
+            gesture = .ignored
+            blocked()
+        case nil: gesture = .ignored
         }
-        guard let near, !gone.contains(near), near != held.last else { return }
+    }
+
+    private func slide(from: CGPoint, to point: CGPoint, start: CGPoint, spots: [CGPoint], reach: CGFloat, gone: Set<Int>) {
+        // 进了中心，这次就什么都不花，抬起的都落回去。
+        if Touch.enters(skin.hub, from: from, to: point) {
+            gesture = .ignored
+            withAnimation(Motion.portion) { held = [] }
+            return
+        }
+        for index in Touch.passed(from: from, to: point, spots: spots, reach: reach) { collect(index, gone: gone) }
+        let inward = held.count == 1 && Touch.pushesIn(from: start, to: point, hub: skin.hub)
+        if inward != pushedIn { withAnimation(Motion.touch) { pushedIn = inward } }
+    }
+
+    /// 滑进一份就加上它；往回滑到上一份就松开最后那份。
+    private func collect(_ near: Int, gone: Set<Int>) {
+        guard !gone.contains(near), near != held.last else { return }
         withAnimation(Motion.touch) {
             if held.count > 1, held[held.count - 2] == near {
                 held.removeLast()
@@ -93,17 +125,19 @@ struct DayBoard: View {
         }
     }
 
-    private func finish(_ ending: Gesturing, confirmed: Bool, moved: CGFloat) {
-        let taken = held
+    private func finish(_ ending: Gesturing, moved: CGFloat) {
+        let taken = pushedIn ? [] : held
         gesture = .idle
+        touched = false
+        withAnimation(Motion.touch) { pushedIn = false }
         switch ending {
-        // 手指滑到外面再松开就算取消。
-        case .collecting where confirmed:
+        // 往外甩、滑出橘子再松手都算花掉。花错了点空位放回。
+        case .collecting where !taken.isEmpty:
             withAnimation(Motion.portion) {
                 held = []
                 if budget.spend(taken.map { Slot(day, $0) }) > 0 { spent() }
             }
-        case .returning(let index) where confirmed && moved < 24:
+        case .returning(let index) where moved < 24:
             returned += 1
             withAnimation(Motion.portion) { budget.putBack(Slot(day, index)) }
             spent()
@@ -126,5 +160,20 @@ struct DayBoard: View {
             @unknown default: break
             }
         }
+    }
+}
+
+/// 手感：按住时轻轻一格，花掉时一下，放回时轻一点。
+private struct Taps: ViewModifier {
+    var held: Int
+    var gone: Int
+    var returned: Int
+    var active: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .sensoryFeedback(.selection, trigger: held) { old, new in new > 0 && new != old }
+            .sensoryFeedback(.impact(flexibility: .soft), trigger: gone) { old, new in active && new > old }
+            .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: returned)
     }
 }
