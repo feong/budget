@@ -64,6 +64,17 @@ final class Budget {
         change { $0.skin = skin }
     }
 
+    /// 零点结算还没播的几天：从哪天起，一共存下几份。隔了几天也合成一次。没有要播的返回 nil。
+    var unsettled: (since: Day, portions: Int)? {
+        guard !needsSetup, let since = ledger.settledBefore, since < today else { return nil }
+        return (since, ledger.saved(since: since, before: today).portions)
+    }
+
+    /// 结算播完了，或者被点掉了。只记播到哪天，不影响账。
+    func settle() {
+        change { [today] in $0.settledBefore = today }
+    }
+
     func putBack(_ slot: Slot) {
         change { [today] in $0.putBack(slot, today: today) }
     }
@@ -96,6 +107,7 @@ struct Clock: Sendable {
 #if DEBUG
 /// 调试启动参数，只在 Debug 构建里有：
 /// `-now 2026-12-16T12:00:00+08:00` 指定时刻，`-ledger 名字` 用独立的临时账本，`-seed 1` 重建示例数据，`-reset 1` 清空。
+/// 示例数据默认已经结算到今天；加 `-unsettled 3` 就是最近 3 天还没播结算。
 enum DebugLaunch {
     static var clock: Clock {
         guard let text = UserDefaults.standard.string(forKey: "now"), let date = try? Date(text, strategy: .iso8601) else { return Clock() }
@@ -122,6 +134,7 @@ enum DebugLaunch {
                 let day = today - history.count + offset
                 ledger.spend(count, today: day, at: day.start().addingTimeInterval(43_200))
             }
+            ledger.settledBefore = today - options.integer(forKey: "unsettled")
         }
     }
 }

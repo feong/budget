@@ -1,0 +1,79 @@
+import XCTest
+
+/// 零点结算：新一天第一次打开时播一次，3 秒以内播完，点一下跳过，隔了几天合成一次，播过不再播。
+/// 示例数据：12 月 1 日到 15 日每天 9 份，最后三天花了 9、6、2 份，所以存下 0、3、7 份。
+@MainActor
+final class SettleTests: XCTestCase {
+    private let app = XCUIApplication()
+
+    override func setUp() async throws {
+        continueAfterFailure = false
+    }
+
+    private func launch(now: String = "2026-12-16T12:00:00+08:00", seed: Bool, unsettled: Int = 0) {
+        app.launchArguments = ["-ledger", "uitest-settle", "-seed", seed ? "1" : "0", "-unsettled", "\(unsettled)", "-now", now,
+                               "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+    }
+
+    private var board: XCUIElement { app.descendants(matching: .any)["board"] }
+    private var settlement: XCUIElement { app.buttons["settlement"] }
+
+    /// 橘子第 `index` 瓣的中心，共 9 瓣，从正上方顺时针数。
+    private func wedge(_ index: Int) -> XCUICoordinate {
+        let angle = -Double.pi / 2 + (Double(index) + 0.5) * 2 * .pi / 9
+        return board.coordinate(withNormalizedOffset: CGVector(dx: 0.5 + cos(angle) * 0.25, dy: 0.5 + sin(angle) * 0.25))
+    }
+
+    private func expectGone(_ element: XCUIElement, within seconds: TimeInterval, line: UInt = #line) {
+        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: element)
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: seconds), .completed, line: line)
+    }
+
+    func testYesterdayPlaysOnceAndFinishesWithinThreeSeconds() {
+        launch(seed: true, unsettled: 1)
+        XCTAssertTrue(settlement.waitForExistence(timeout: 10))
+        XCTAssertEqual(settlement.label, "昨天存下 7 份")
+        let started = Date()
+        expectGone(settlement, within: 4)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 3.5)
+        XCTAssertEqual(board.value as? String, "9 份，¥180")
+
+        launch(seed: false)
+        XCTAssertTrue(board.waitForExistence(timeout: 10))
+        XCTAssertFalse(settlement.waitForExistence(timeout: 1.5), "播过了不再播")
+    }
+
+    func testSeveralDaysPlayAsOneAndATapSkipsIt() {
+        launch(seed: true, unsettled: 3)
+        XCTAssertTrue(settlement.waitForExistence(timeout: 10))
+        XCTAssertEqual(settlement.label, "这 3 天存下 10 份")
+        settlement.tap()
+        expectGone(settlement, within: 1)
+        XCTAssertTrue(board.waitForExistence(timeout: 2))
+
+        launch(seed: false)
+        XCTAssertTrue(board.waitForExistence(timeout: 10))
+        XCTAssertFalse(settlement.waitForExistence(timeout: 1.5), "跳过也算播过")
+    }
+
+    func testTheNextDayDropsWhatWasLeft() {
+        launch(seed: true)
+        XCTAssertTrue(board.waitForExistence(timeout: 10))
+        XCTAssertFalse(settlement.waitForExistence(timeout: 1.5), "示例数据已经结算到今天")
+        wedge(0).tap()
+        wedge(4).tap()
+        let spent = expectation(for: NSPredicate(format: "value == %@", "7 份，¥140"), evaluatedWith: board)
+        XCTAssertEqual(XCTWaiter().wait(for: [spent], timeout: 4), .completed)
+
+        launch(now: "2026-12-17T09:00:00+08:00", seed: false)
+        XCTAssertTrue(settlement.waitForExistence(timeout: 10))
+        XCTAssertEqual(settlement.label, "昨天存下 7 份")
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "settle"
+        shot.lifetime = .keepAlways
+        add(shot)
+        expectGone(settlement, within: 4)
+        XCTAssertEqual(board.value as? String, "9 份，¥180")
+    }
+}

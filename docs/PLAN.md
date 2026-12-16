@@ -20,7 +20,7 @@
 | 3. 今天的画面（橘子 + 玻璃罐） | 完成；最后一轮手势修改等真机确认 |
 | 5a. 第一次设置 | 完成（从第 5 步提前），「挑皮肤」一步已加，待验证 |
 | 4. 其余五种皮肤、羊圈、保险柜、换皮肤、App 图标 | **代码写完，待验证**：都没在 Mac 上编译过，先跑 `swift test`、UI 测试，再看样张和真机手感 |
-| 5b. 存放处、零点结算、修改设置 | 未开始 |
+| 5b. 存放处、零点结算、修改设置 | **代码写完，待验证**：同样没编译过，`StoreTests`、`SettleTests` 也没跑过 |
 | 6. 小组件、锁屏、控制中心、操作按钮、Siri | 未开始 |
 | 7. 开源准备 | 未开始 |
 
@@ -77,13 +77,17 @@ Packages/BiteKit/
     Board.swift               画一天的几份；Touch 负责所有点击和滑动判定
     Soft.swift                共用的光影画法
     Skins/OrangeSkin.swift    目前唯一的皮肤，其余照着它写
-    Stores/GlassJar.swift     玻璃罐
+    Stores/                   玻璃罐、羊圈、保险柜，共用 Heap 码放；StoreView 按皮肤选。`open` 是结算时开着的样子
   Sources/SkinSheet/          把皮肤导出成图片检查
 App/
   Budget.swift                界面看到的账本；调试启动参数也在这里
   Canvas/CanvasView.swift     整张画布：几天并排、数字、露出的罐子
   Canvas/DayBoard.swift       一天的板和手势
-  Setup/SetupView.swift       第一次设置
+  Canvas/SkinPicker.swift     换皮肤的一排卡片
+  Store/StoreScreen.swift     存放处：总额、实物、小月历（MonthCalendar）
+  Store/SettingsView.swift    设置：改分法（复用 SetupView 的前三步）、换样子
+  Store/SettleView.swift      零点结算动画
+  Setup/SetupView.swift       第一次设置；传 `editing` 时是改分法
 UITests/                      手势和设置流程
 Design/StyleStudy/            画风样张，羊、钞票、保险柜的「soft」画法可以直接参考
 ```
@@ -94,6 +98,8 @@ Design/StyleStudy/            画风样张，羊、钞票、保险柜的「soft�
 - `Departure` 让每一份始终留在画面树里，所以花掉和放回是同一段动画的正反方向。不要改成插入和移除。
 - 设置最后一步和今天的画面共用同一块板（`CanvasView.draft`），所以点「开始」时橘子不动。
 - 账本打不开时显示提示，**不能**当成新用户进入设置，见 `Budget.unreadable`。
+- 镜头停在哪由 `CanvasView.screen` 决定：今天、存放处、设置、改分法。今天的画面往上滑只认从板子下面开始的，因为在板子上往上甩是花掉一份。
+- 零点结算只看 `Ledger.settledBefore`：比今天早就播，播完或点掉就写成今天（`Budget.settle`）。这几天什么都没存下就不播，直接写。调试参数 `-unsettled 3` 让示例数据最近 3 天还没播。
 
 ## 5. 构建和测试
 
@@ -151,11 +157,12 @@ xcodebuild test -project LeaveABite.xcodeproj -scheme LeaveABite \
 
 ### 第 5 步：存放处、结算、修改设置
 
-- 存放处：今天的画面上滑或点罐口进入，下滑返回。显示存下总额、实物、每天存下几份的小月历，可翻以前的月份。数据用 `Ledger.saved` 和 `savedPortions`。
-- 设置入口（齿轮）只放在存放处：改工资、发薪日、面额、皮肤。可复用 `SetupView`，保存用 `Budget.adopt`。现在还没有修改入口，填错只能删掉重装。
-- 零点结算：新一天第一次打开时播放。昨天没花的落进存放处，然后盖盖子、关栅栏，或者关保险柜门转拨盘。3 秒以内，点一下跳过，隔了几天合并成一次。用 `Ledger.settledBefore` 记录播到哪天，目前只写了初值，还没有读取它的地方。
+- ~~存放处~~ 已写：`App/Store/StoreScreen.swift`。在今天的画面底下往上滑，或点露出的罐口进来；往下滑或点左上角回到今天。大数字是一共存下多少（含零头），中间的存放处画这一期存下的每一份，下面是小月历，圆点越大那天存下越多，可以往前翻到第一个分法开始的月份。
+- ~~设置~~ 已写：齿轮只在存放处。「分法」一行进 `SetupView(editing:)`，先填好现在的，走前三步，最后一步显示从哪天起生效，「改好了」调 `Budget.adopt`。「样子」一行打开 `SkinPicker`。
+- ~~零点结算~~ 已写：`App/Store/SettleView.swift`。最多 8 份从上面落进去，存放处的数换成新的，然后盖子落下、羊圈的门拉上、保险柜门关上拨盘转。约 2.5 秒，点一下跳过；减弱动态效果时直接淡入结果。保险柜的门改成了框加栅栏，关着也看得见钞票。
+- 要看：落下的位置是不是落进罐口、羊圈和保险柜的开合在录屏里逐帧顺不顺、小屏上存放处和月历挤不挤、旁白读月历的效果。
 
-完成标准：UI 测试用 `-now` 覆盖换日、隔几天、跳过结算、改设置只影响未动过的日子。
+完成标准：UI 测试用 `-now` 覆盖换日、隔几天、跳过结算、改设置只影响未动过的日子。已写 `SettleTests`（换日、隔三天合并、点掉、播过不再播）和 `StoreTests`（滑进滑出、点进点出、月历、改分法只影响明天起、从设置换皮肤），都还没跑过。
 
 ### 第 6 步：各种入口
 

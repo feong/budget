@@ -3,6 +3,7 @@ import BiteSkins
 import SwiftUI
 
 /// 第一次打开：每月多少钱，几号发，一份多少钱，挑一个样子。
+/// 从设置里进来改分法时也用它：先填好现在的分法，只走前三步，最后一步存下。
 struct SetupView: View {
     var skin: any Skin
     /// 今天的份额板底边在哪里。最后一步的按钮排在它下面，板本身由画布来画。
@@ -11,6 +12,10 @@ struct SetupView: View {
     @Binding var draft: Plan?
     /// 正在试的皮肤。今天的画面跟着它换，点"开始"时才记进账本。
     @Binding var skinDraft: SkinChoice?
+    /// 改分法时传进现在用的分法。nil 表示第一次设置。
+    var editing: Plan? = nil
+    /// 改分法时，返回或存下以后回到设置。
+    var close: (() -> Void)? = nil
 
     @Environment(Budget.self) private var budget
     @Environment(\.colorScheme) private var scheme
@@ -25,9 +30,10 @@ struct SetupView: View {
     @State private var reserved = ""
     @State private var payday: Int?
     @State private var portion: Decimal?
+    @State private var prefilled = false
     @FocusState private var field: Field?
 
-    private let currency = Locale.current.currency?.identifier ?? "CNY"
+    private var currency: String { editing?.currency ?? Locale.current.currency?.identifier ?? "CNY" }
     private var ink: Color { skin.palette.ink(scheme) }
 
     private var incomeAmount: Decimal { Decimal(string: income) ?? 0 }
@@ -52,8 +58,10 @@ struct SetupView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .transition(slide)
 
-            if step != .money {
-                Button { go(to: Step(rawValue: step.rawValue - 1) ?? .money) } label: {
+            if step != .money || editing != nil {
+                Button {
+                    if step == .money { close?() } else { go(to: Step(rawValue: step.rawValue - 1) ?? .money) }
+                } label: {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 18, weight: .semibold))
                         .frame(width: 48, height: 48)
@@ -66,6 +74,21 @@ struct SetupView: View {
         .foregroundStyle(ink)
         .fontDesign(.rounded)
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .onAppear(perform: prefill)
+    }
+
+    /// 改分法时先填上现在的。
+    private func prefill() {
+        guard let editing, !prefilled else { return }
+        prefilled = true
+        income = Self.digits(editing.income)
+        reserved = editing.reserved > 0 ? Self.digits(editing.reserved) : ""
+        payday = editing.payday
+        portion = editing.portion
+    }
+
+    private static func digits(_ amount: Decimal) -> String {
+        String(NSDecimalNumber(decimal: amount).int64Value)
     }
 
     private var slide: AnyTransition {
@@ -168,9 +191,17 @@ struct SetupView: View {
         ZStack(alignment: .top) {
             title("setup.portion.title").padding(.top, 56)
             if let plan {
-                let count = plan.portions(on: budget.today)
+                let count = plan.portions(on: editing == nil ? budget.today : start)
                 VStack(spacing: 14) {
-                    Text("setup.portion.summary \(count) \(plan.dailyAmount(on: budget.today).money(currency))")
+                    // 第一次设置时，上面画布里的今天就是预览。改分法时画布不在，自己画一块小的。
+                    if editing != nil {
+                        Board(skin: skin, count: count, spent: [], size: 180)
+                            .id(count)
+                            .transition(.opacity)
+                            .padding(.bottom, 8)
+                            .accessibilityHidden(true)
+                    }
+                    Text("setup.portion.summary \(count) \(plan.dailyAmount(on: editing == nil ? budget.today : start).money(currency))")
                         .font(.subheadline.weight(.medium))
                         .opacity(0.6)
                         .contentTransition(.numericText())
@@ -192,14 +223,43 @@ struct SetupView: View {
                             .accessibilityAddTraits(plan.portion == value ? .isSelected : [])
                         }
                     }
-                    next("setup.next", enabled: true) { go(to: .skin) }
-                        .padding(.top, 6)
+                    if editing != nil {
+                        effective
+                        next("settings.save", enabled: true) { save(plan) }
+                            .padding(.top, 6)
+                    } else {
+                        next("setup.next", enabled: true) { go(to: .skin) }
+                            .padding(.top, 6)
+                    }
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.top, boardBottom + 24)
+                .padding(.top, editing == nil ? boardBottom + 24 : 116)
             }
         }
         .sensoryFeedback(.selection, trigger: portion)
+    }
+
+    /// 新分法从哪天起用：今天没动过就是今天，否则是最后一个动过的日子的第二天。
+    private var start: Day { budget.ledger.nextPlanStart(today: budget.today) }
+
+    private var effective: some View {
+        Group {
+            if start == budget.today {
+                Text("settings.from.today")
+            } else {
+                Text("settings.from \(Text(start.utcDate, format: Date.FormatStyle(timeZone: .gmt).month().day()))")
+            }
+        }
+        .font(.footnote.weight(.medium))
+        .opacity(0.55)
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 32)
+        .accessibilityIdentifier("effective")
+    }
+
+    private func save(_ plan: Plan) {
+        withAnimation(Motion.camera) { budget.adopt(plan) }
+        close?()
     }
 
     // MARK: 挑一个样子

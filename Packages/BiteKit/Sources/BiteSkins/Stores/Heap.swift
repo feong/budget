@@ -59,17 +59,19 @@ public struct StoreView: View {
 
     var skin: any Skin
     var portions: Int
+    var open: Bool
 
-    public init(skin: any Skin, portions: Int) {
+    public init(skin: any Skin, portions: Int, open: Bool = false) {
         self.skin = skin
         self.portions = portions
+        self.open = open
     }
 
     public var body: some View {
         switch skin.store {
-        case .jar: GlassJar(skin: skin, portions: portions)
-        case .pen: SheepPen(skin: skin, portions: portions)
-        case .safe: Safe(skin: skin, portions: portions)
+        case .jar: GlassJar(skin: skin, portions: portions, open: open)
+        case .pen: SheepPen(skin: skin, portions: portions, open: open)
+        case .safe: Safe(skin: skin, portions: portions, open: open)
         }
     }
 }

@@ -2,11 +2,14 @@ import BiteCore
 import BiteSkins
 import SwiftUI
 
-/// 整个 App 的画布：中间是今天，右边露出明天，下面露出存放处。
+/// 整个 App 的画布：中间是今天，右边露出明天，下面露出存放处。往上就是存放处，设置从那里进。
 struct CanvasView: View {
     @Environment(Budget.self) private var budget
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private enum Screen { case today, store, settings, editPlan }
 
     /// 镜头对着今天往后第几天。
     @State private var focus = 0
@@ -19,6 +22,10 @@ struct CanvasView: View {
     @State private var draftSkin: SkinChoice?
     /// 长按今天的画面后，正在挑皮肤。
     @State private var picking = false
+    /// 镜头停在哪：今天、存放处、设置、改分法。
+    @State private var screen = Screen.today
+    /// 正在播的零点结算。
+    @State private var settling: Settling?
 
     private var skin: any Skin { Skins.skin((draftSkin ?? budget.ledger.skin).skin(on: budget.today)) }
     private var focusDay: Day { budget.today + focus }
@@ -41,6 +48,10 @@ struct CanvasView: View {
                         // 挑皮肤时，今天的画面缩小退开，让位给一排卡片。
                         .scaleEffect(picking ? 0.82 : 1)
                         .opacity(picking ? 0 : 1)
+                        .offset(y: away ? -size.height : 0)
+                        .opacity(away && reduceMotion ? 0 : 1)
+                        .allowsHitTesting(!away)
+                        .accessibilityHidden(away)
                 }
                 if budget.needsSetup {
                     SetupView(skin: skin, boardBottom: size.height * 0.385 + side / 2, draft: $draft, skinDraft: $draftSkin)
@@ -60,20 +71,68 @@ struct CanvasView: View {
                     .transition(.opacity.combined(with: .scale(scale: 1.12)))
                     .zIndex(2)
                 } else if !budget.unreadable {
-                    reading.position(x: size.width / 2, y: size.height * 0.385 + side / 2 + size.height * 0.115)
-                        // 等设置里的按钮退场了再出来。
-                        .transition(.opacity.animation(Motion.camera.delay(0.16)))
-                    storePeek(in: size)
-                        .transition(.offset(y: 160))
+                    Group {
+                        reading.position(x: size.width / 2, y: size.height * 0.385 + side / 2 + size.height * 0.115)
+                            // 等设置里的按钮退场了再出来。
+                            .transition(.opacity.animation(Motion.camera.delay(0.16)))
+                        storePeek(in: size)
+                            .transition(.offset(y: 160))
+                    }
+                    .offset(y: away ? -size.height : 0)
+                    .opacity(away && reduceMotion ? 0 : 1)
+                    .allowsHitTesting(!away)
+                    .accessibilityHidden(away)
+                    switch screen {
+                    case .today:
+                        EmptyView()
+                    case .store:
+                        StoreScreen(skin: skin) { go(.today) } settings: { go(.settings) }
+                            .transition(rise)
+                            .zIndex(1)
+                    case .settings:
+                        SettingsView(skin: skin) { go(.editPlan) } pickSkin: { pickSkin() } close: { go(.store) }
+                            .transition(sideways)
+                            .zIndex(1)
+                    case .editPlan:
+                        if let plan = budget.ledger.plan(on: budget.ledger.nextPlanStart(today: budget.today)) {
+                            SetupView(skin: skin, boardBottom: 0, draft: .constant(nil), skinDraft: .constant(nil),
+                                      editing: plan) { go(.settings) }
+                                .transition(sideways)
+                                .zIndex(1)
+                        }
+                    }
+                }
+                if let settling {
+                    SettleView(skin: skin, dropped: settling.dropped, days: settling.days, before: settling.before,
+                               after: settling.after, amount: settling.amount) {
+                        withAnimation(.easeOut(duration: 0.25)) {
+                            budget.settle()
+                            self.settling = nil
+                        }
+                    }
+                    .transition(.opacity)
+                    .zIndex(3)
                 }
             }
+            // 在今天的画面底下往上滑，到存放处。从板子上往上甩是花掉一份，所以只认板子下面开始的。
+            .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
+                let up = -value.translation.height, across = abs(value.translation.width)
+                guard screen == .today, !picking, !budget.needsSetup, !budget.unreadable,
+                      value.startLocation.y > size.height * 0.385 + side / 2,
+                      up > 80, up > across * 1.5 else { return }
+                go(.store)
+            })
         }
         .ignoresSafeArea(.keyboard)
         .onChange(of: phase) { _, phase in if phase == .active { budget.refresh() } }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
             budget.refresh()
         }
-        .onChange(of: budget.today) { focus = 0 }
+        .onChange(of: budget.today) {
+            focus = 0
+            checkSettlement()
+        }
+        .onAppear(perform: checkSettlement)
         .sensoryFeedback(.impact(weight: .medium), trigger: picking) { _, now in now }
         .alert("problem.title", isPresented: $budget.saveFailed) {
             Button("problem.ok") {}
@@ -144,6 +203,48 @@ struct CanvasView: View {
         }
     }
 
+    /// 镜头离开了今天。
+    private var away: Bool { screen != .today }
+
+    private func go(_ next: Screen) {
+        goHome?.cancel()
+        withAnimation(Motion.camera) {
+            if next == .store { focus = 0 }
+            screen = next
+        }
+    }
+
+    /// 存放处从下面升上来；减弱动态效果时只淡入淡出。
+    private var rise: AnyTransition { reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity) }
+    private var sideways: AnyTransition {
+        reduceMotion ? .opacity : .asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity),
+                                             removal: .move(edge: .trailing).combined(with: .opacity))
+    }
+
+    // MARK: 零点结算
+
+    private struct Settling {
+        var dropped: Int
+        var days: Int
+        var before: Int
+        var after: Int
+        var amount: String
+    }
+
+    /// 新一天第一次打开时播结算。这几天什么都没存下，就不播，直接记下。
+    private func checkSettlement() {
+        guard settling == nil, let pending = budget.unsettled else { return }
+        let since = pending.since, dropped = pending.portions
+        guard dropped > 0 else { return budget.settle() }
+        let ledger = budget.ledger, today = budget.today
+        let start = ledger.plan(on: today)?.period(containing: today).start
+        let amount = ledger.saved(since: since, before: today).amount
+        settling = Settling(dropped: dropped, days: today - since,
+                            before: ledger.saved(since: start, before: since).portions,
+                            after: ledger.saved(since: start, before: today).portions,
+                            amount: amount.money(ledger.plan(on: today)?.currency ?? "CNY"))
+    }
+
     private func refuse() {
         nudge += 1
         if focus != 0 { withAnimation(Motion.camera) { focus = 0 } }
@@ -209,16 +310,15 @@ struct CanvasView: View {
     private func storePeek(in size: CGSize) -> some View {
         let period = budget.ledger.plan(on: budget.today)?.period(containing: budget.today)
         let saved = budget.ledger.saved(since: period?.start, before: budget.today)
-        return StoreView(skin: skin, portions: saved.portions)
-            .scaleEffect(0.86)
-            .position(x: size.width / 2, y: size.height + 78)
-            .accessibilityHidden(true)
-    }
-}
-
-private extension Date.FormatStyle {
-    init(timeZone: TimeZone) {
-        self.init()
-        self.timeZone = timeZone
+        // 点罐口也能进存放处。
+        return Button { go(.store) } label: {
+            StoreView(skin: skin, portions: saved.portions)
+                .scaleEffect(0.86)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("store.open")
+        .accessibilityIdentifier("store")
+        .position(x: size.width / 2, y: size.height + 78)
     }
 }

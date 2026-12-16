@@ -8,6 +8,10 @@ enum Motion {
     static let portion = Animation.spring(duration: 0.5, bounce: 0.18)
     /// 镜头在几天之间、或在今天和存放处之间移动。
     static let camera = Animation.spring(duration: 0.55, bounce: 0.08)
+    /// 零点结算：一份从上面落进存放处。越落越快，不是弹簧。
+    static let drop = Animation.easeIn(duration: 0.45)
+    /// 零点结算：盖上盖子、关上栅栏、关门转拨盘。稍沉一点，几乎不回弹。
+    static let close = Animation.spring(duration: 0.6, bounce: 0.1)
 }
 
 extension Decimal {

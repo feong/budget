@@ -1,0 +1,186 @@
+import BiteCore
+import BiteSkins
+import SwiftUI
+
+/// 存放处：今天的画面往上滑，或者点底下露出的罐口进来；往下滑回去。
+/// 上面是一共存下多少，中间是存放处本身（这一期存下的每一份都画出来），下面是每天存下几份的小月历。
+/// 存下的没有取出的入口。设置的齿轮只放在这里。
+struct StoreScreen: View {
+    var skin: any Skin
+    var close: () -> Void
+    var settings: () -> Void
+
+    @Environment(Budget.self) private var budget
+    @Environment(\.colorScheme) private var scheme
+    /// 月历往前翻了几个月。
+    @State private var monthsBack = 0
+
+    var body: some View {
+        let ledger = budget.ledger, today = budget.today
+        let currency = ledger.plan(on: today)?.currency ?? "CNY"
+        let total = ledger.saved(before: today)
+        let period = ledger.plan(on: today)?.period(containing: today)
+        let thisPeriod = ledger.saved(since: period?.start, before: today)
+        let ink = skin.palette.ink(scheme)
+        GeometryReader { proxy in
+            let scale = min(1, proxy.size.height * 0.3 / StoreView.size.height, proxy.size.width * 0.7 / StoreView.size.width)
+            VStack(spacing: 0) {
+                HStack {
+                    Button(action: close) {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 18, weight: .semibold))
+                            .frame(width: 48, height: 48)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("store.close")
+                    .accessibilityIdentifier("store-close")
+                    Spacer()
+                    Button(action: settings) {
+                        Image(systemName: "gearshape")
+                            .font(.system(size: 19, weight: .semibold))
+                            .frame(width: 48, height: 48)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("settings.title")
+                    .accessibilityIdentifier("settings")
+                }
+                .padding(.horizontal, 8)
+
+                Text(verbatim: total.amount.money(currency))
+                    .font(.system(size: 52, weight: .semibold, design: .rounded))
+                    .minimumScaleFactor(0.5)
+                    .lineLimit(1)
+                    .padding(.horizontal, 24)
+                    .accessibilityLabel(Text("store.total \(total.portions) \(total.amount.money(currency))"))
+                    .accessibilityIdentifier("saved-total")
+                Text("store.total.portions \(total.portions)")
+                    .font(.system(size: 15, weight: .medium, design: .rounded))
+                    .opacity(0.55)
+                    .accessibilityHidden(true)
+
+                StoreView(skin: skin, portions: thisPeriod.portions)
+                    .frame(width: StoreView.size.width, height: StoreView.size.height)
+                    .scaleEffect(scale)
+                    .frame(width: StoreView.size.width * scale, height: StoreView.size.height * scale)
+                    .padding(.top, 16)
+                    .accessibilityHidden(true)
+                Text("store.period \(thisPeriod.portions) \(thisPeriod.amount.money(currency))")
+                    .font(.system(size: 15, weight: .medium, design: .rounded))
+                    .opacity(0.55)
+                    .padding(.top, 8)
+                    .accessibilityIdentifier("saved-period")
+
+                Spacer(minLength: 12)
+                MonthCalendar(ledger: ledger, today: today, ink: ink, mark: skin.palette.accent.base, monthsBack: $monthsBack)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 12)
+            }
+            .foregroundStyle(ink)
+            .frame(width: proxy.size.width, height: proxy.size.height)
+        }
+        .fontDesign(.rounded)
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .contentShape(Rectangle())
+        // 往下滑回到今天。按钮也能回去，滑只是捷径。
+        .gesture(DragGesture(minimumDistance: 24).onEnded { value in
+            let down = value.translation.height, across = abs(value.translation.width)
+            if down > 80 && down > across * 1.5 { close() }
+        })
+    }
+}
+
+/// 每天存下几份的小月历，可以往前翻。今天和以后还没结算，空着。
+struct MonthCalendar: View {
+    var ledger: Ledger
+    var today: Day
+    var ink: Color
+    var mark: Color
+    @Binding var monthsBack: Int
+
+    private var calendar: Calendar { .current }
+
+    var body: some View {
+        let first = Self.firstDay(of: today, monthsBack: monthsBack)
+        let next = Self.firstDay(of: today, monthsBack: monthsBack - 1)
+        let earliest = ledger.plans.first?.from ?? today
+        let lead = ((first.weekday - calendar.firstWeekday) % 7 + 7) % 7
+        let cells: [Day?] = Array(repeating: nil, count: lead) + (0..<(next - first)).map { first + $0 }
+        VStack(spacing: 6) {
+            HStack {
+                pager("chevron.left", label: "store.month.previous", id: "month-previous", enabled: first > earliest) { monthsBack += 1 }
+                Spacer()
+                Text(first.utcDate, format: Date.FormatStyle(timeZone: .gmt).year().month(.wide))
+                    .font(.system(size: 16, weight: .semibold, design: .rounded))
+                    .accessibilityIdentifier("month")
+                Spacer()
+                pager("chevron.right", label: "store.month.next", id: "month-next", enabled: monthsBack > 0) { monthsBack -= 1 }
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 7), spacing: 2) {
+                ForEach(0..<7, id: \.self) { column in
+                    Text(verbatim: weekdaySymbol(column))
+                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                        .opacity(0.45)
+                        .accessibilityHidden(true)
+                }
+                ForEach(Array(cells.enumerated()), id: \.offset) { _, day in
+                    if let day { cell(day) } else { Color.clear.frame(height: 38) }
+                }
+            }
+        }
+        .animation(Motion.camera, value: monthsBack)
+        .sensoryFeedback(.selection, trigger: monthsBack)
+    }
+
+    private func cell(_ day: Day) -> some View {
+        let saved = ledger.savedPortions(on: day, today: today)
+        let most = CGFloat(Plan.portionRange.upperBound)
+        return VStack(spacing: 1) {
+            Text(day.parts.day, format: .number)
+                .font(.system(size: 11, weight: day == today ? .bold : .medium, design: .rounded))
+                .opacity(day == today ? 0.9 : 0.45)
+            ZStack {
+                if let saved, saved > 0 {
+                    // 圆点越大，那天存下越多。
+                    Circle().fill(mark).frame(width: 10 + 14 * CGFloat(saved) / most, height: 10 + 14 * CGFloat(saved) / most)
+                    Text(saved, format: .number)
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                } else if saved == 0 {
+                    Circle().strokeBorder(ink.opacity(0.18), lineWidth: 1).frame(width: 10, height: 10)
+                }
+            }
+            .frame(height: 24)
+        }
+        .frame(maxWidth: .infinity, minHeight: 38)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(day.utcDate, format: Date.FormatStyle(timeZone: .gmt).month().day()))
+        .accessibilityValue(saved.map { Text("store.day.saved \($0)") } ?? Text(verbatim: ""))
+        .accessibilityIdentifier("day-\(day)")
+    }
+
+    private func pager(_ symbol: String, label: LocalizedStringKey, id: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.25)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(id)
+    }
+
+    private func weekdaySymbol(_ column: Int) -> String {
+        let symbols = calendar.veryShortStandaloneWeekdaySymbols
+        return symbols[(column + calendar.firstWeekday - 1) % 7]
+    }
+
+    /// 今天所在的月份往前数 `monthsBack` 个月，那个月的 1 号。
+    static func firstDay(of today: Day, monthsBack: Int) -> Day {
+        let parts = today.parts
+        let months = parts.year * 12 + parts.month - 1 - monthsBack
+        let year = months >= 0 ? months / 12 : (months - 11) / 12
+        return Day(year, months - year * 12 + 1, 1)
+    }
+}
