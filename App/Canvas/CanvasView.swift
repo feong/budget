@@ -157,7 +157,7 @@ struct CanvasView: View {
                 }
             }
             // 上下拖：今天往上拖出存放处，存放处往下拖回今天，画面跟着手指走，松手看拖了多远、甩得多快决定去留。
-            // 在今天的板子上拖是花钱，所以上下只认板子以外开始的；左右在板子花完以后也认板子上的。
+            // 在今天的板子上拖是花钱，所以上下只认板子以外开始的；左右只要没按在还能花的一份上就是翻页。
             .simultaneousGesture(
                 DragGesture(minimumDistance: 12)
                     // 一次拖动只走一个方向：先竖着走就是上下，先横着走就是左右看几天。
@@ -177,7 +177,7 @@ struct CanvasView: View {
                         if dragFrom != nil { return release(value, height: size.height) }
                         let dx = value.translation.width, dy = value.translation.height
                         guard abs(dx) > abs(dy), canSlide(from: value.startLocation, size: size, side: side) else { return }
-                        // 从花完的板子上开始的，至少要拖开 24 点：短于这个，板子会当作点空位放回一份，两件事不能一起发生。
+                        // 从板子上开始的，至少要拖开 24 点：按在空位上短于这个，板子会当作点空位放回一份，两件事不能一起发生。
                         if onBoard(value.startLocation, size: size, side: side) && abs(dx) < 24 { return }
                         let toward = value.predictedEndTranslation.width
                         guard abs(toward) > size.width * 0.25 || abs(dx) > size.width * 0.4 else { return }
@@ -278,7 +278,22 @@ struct CanvasView: View {
     /// 正看着的板子上是花钱的地方，还有剩的时候不算；花完了，上面没什么可花，就和空白一样能左右拖。
     private func canSlide(from start: CGPoint, size: CGSize, side: CGFloat) -> Bool {
         guard screen == .today, dragFrom == nil, !picking, settling == nil, !budget.needsSetup, !budget.unreadable else { return false }
-        return !onBoard(start, size: size, side: side) || budget.ledger.left(on: focusDay) == 0
+        return !touchesPortion(start, size: size, side: side)
+    }
+
+    /// 这一点按在正看着的板子上一份还能花的东西上（橘子的一瓣、一张钞票……）。按在这里拖是花钱；
+    /// 板子上的空白、已经花掉的空位、两边露出的几天都不算，从那里左右拖就是翻页。判断和板子自己的一样。
+    private func touchesPortion(_ point: CGPoint, size: CGSize, side: CGFloat) -> Bool {
+        guard onBoard(point, size: size, side: side) else { return false }
+        let scale = Board.side / side
+        let local = CGPoint(x: (point.x - (size.width - side) / 2) * scale, y: (point.y - (size.height * 0.385 - side / 2)) * scale)
+        let ledger = budget.ledger, day = focusDay
+        let count = (ledger.plan(on: day) ?? draft)?.portions(on: day) ?? 0
+        guard skin.grabs(local, count: count),
+              case .spend? = Touch.target(at: local, spots: skin.spots(count: count), spent: ledger.spentIndexes(on: day),
+                                          reach: skin.reach(count: count))
+        else { return false }
+        return true
     }
 
     /// 这一点在正看着的那块板子上。

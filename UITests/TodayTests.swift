@@ -104,7 +104,7 @@ final class TodayTests: XCTestCase {
         expect("8 份，¥160")
     }
 
-    /// 在板子以外左右拖：跟点两边露出的几天一样。今天没花完拖不过去，往回最多到今天。
+    /// 左右拖，只要没按在还能花的一份上就翻页：跟点两边露出的几天一样。今天没花完拖不过去，往回最多到今天。
     func testDraggingSidewaysOutsideTheBoardChangesTheDay() {
         launch()
         func drag(from: CGFloat, to: CGFloat) {
@@ -119,6 +119,12 @@ final class TodayTests: XCTestCase {
         expect("9 份，¥180", "到了明天")
         drag(from: 0.85, to: 0.15)
         expect("9 份，¥180", "明天是最后一个能去的日子，再往后拖停在明天，不弹回今天")
+        // 明天还没花，从板子角上的空白往右拖：没按在哪一瓣上，是翻页，一份都不花。
+        let corner = board.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.04))
+        corner.press(forDuration: 0.05, thenDragTo: board.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.04)))
+        expect("0 份，¥0", "从板子空白处拖回了今天")
+        drag(from: 0.85, to: 0.15)
+        expect("9 份，¥180", "明天一份都没少")
         drag(from: 0.15, to: 0.85)
         expect("0 份，¥0", "回到今天")
         drag(from: 0.15, to: 0.85)
