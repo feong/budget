@@ -137,7 +137,7 @@ struct CanvasView: View {
                 }
             }
             // 上下拖：今天往上拖出存放处，存放处往下拖回今天，画面跟着手指走，松手看拖了多远、甩得多快决定去留。
-            // 在今天的板子上拖是花钱，所以只认板子以外开始的。
+            // 在今天的板子上拖是花钱，所以上下只认板子以外开始的；左右在板子花完以后也认板子上的。
             .simultaneousGesture(
                 DragGesture(minimumDistance: 12)
                     // 一次拖动只走一个方向：先竖着走就是上下，先横着走就是左右看几天。
@@ -157,6 +157,8 @@ struct CanvasView: View {
                         if dragFrom != nil { return release(value, height: size.height) }
                         let dx = value.translation.width, dy = value.translation.height
                         guard abs(dx) > abs(dy), canSlide(from: value.startLocation, size: size, side: side) else { return }
+                        // 从花完的板子上开始的，至少要拖开 24 点：短于这个，板子会当作点空位放回一份，两件事不能一起发生。
+                        if onBoard(value.startLocation, size: size, side: side) && abs(dx) < 24 { return }
                         let toward = value.predictedEndTranslation.width
                         guard abs(toward) > size.width * 0.25 || abs(dx) > size.width * 0.4 else { return }
                         if toward < 0 {
@@ -242,11 +244,16 @@ struct CanvasView: View {
         width / 2 + side * 0.33 - 30
     }
 
-    /// 能不能从这里开始左右拖。今天的板子上是花钱的地方，不算；两边露出的几天和板子上下的空白都算。
+    /// 能不能从这里开始左右拖。两边露出的几天和板子上下的空白都算。
+    /// 正看着的板子上是花钱的地方，还有剩的时候不算；花完了，上面没什么可花，就和空白一样能左右拖。
     private func canSlide(from start: CGPoint, size: CGSize, side: CGFloat) -> Bool {
         guard screen == .today, dragFrom == nil, !picking, settling == nil, !budget.needsSetup, !budget.unreadable else { return false }
-        let onBoard = abs(start.x - size.width / 2) < side / 2 && abs(start.y - size.height * 0.385) < side / 2
-        return !onBoard
+        return !onBoard(start, size: size, side: side) || budget.ledger.left(on: focusDay) == 0
+    }
+
+    /// 这一点在正看着的那块板子上。
+    private func onBoard(_ point: CGPoint, size: CGSize, side: CGFloat) -> Bool {
+        abs(point.x - size.width / 2) < side / 2 && abs(point.y - size.height * 0.385) < side / 2
     }
 
     /// 往这个方向能不能真的换一天：往前要等前面的花完（同点明天），往回最多回到今天。过去的日子锁定，不显示。

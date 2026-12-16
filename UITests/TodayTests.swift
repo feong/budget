@@ -123,5 +123,11 @@ final class TodayTests: XCTestCase {
         expect("0 份，¥0", "回到今天")
         drag(from: 0.15, to: 0.85)
         expect("0 份，¥0", "过去的日子不显示")
+        // 今天花完了，在板子上左右拖也换日子，不会放回一份。
+        let onBoard = board.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+        onBoard.press(forDuration: 0.05, thenDragTo: board.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)))
+        expect("9 份，¥180", "从花完的板子上拖到了明天")
+        drag(from: 0.15, to: 0.85)
+        expect("0 份，¥0", "回到今天，什么都没放回")
     }
 }
