@@ -127,6 +127,30 @@ let now = Date(timeIntervalSince1970: 1_797_000_000)
         #expect(ledger.borrowed(today: today) == 1)
     }
 
+    @Test func daysUsedAheadAreKnown() {
+        var ledger = makeLedger()
+        #expect(ledger.usedAhead(on: today + 1, today: today) == nil)
+        #expect(ledger.lastBorrowedDay(today: today) == nil)
+        // 今天花掉的不算提前。
+        ledger.spend(9, today: today, at: now)
+        #expect(ledger.usedAhead(on: today, today: today) == nil)
+        #expect(ledger.lastBorrowedDay(today: today) == nil)
+        // 明天花完，后天花两份。
+        ledger.spend(11, today: today, at: now)
+        #expect(ledger.usedAhead(on: today + 1, today: today) == 9)
+        #expect(ledger.usedAhead(on: today + 2, today: today) == 2)
+        #expect(ledger.usedAhead(on: today + 3, today: today) == nil)
+        #expect(ledger.lastBorrowedDay(today: today) == today + 2)
+        // 放回后天那两份，最远就回到明天。
+        ledger.putBack(Slot(today + 2, 1), today: today)
+        ledger.putBack(Slot(today + 2, 0), today: today)
+        #expect(ledger.usedAhead(on: today + 2, today: today) == nil)
+        #expect(ledger.lastBorrowedDay(today: today) == today + 1)
+        // 到了明天，那天就不再是“提前”，而是今天。
+        #expect(ledger.usedAhead(on: today + 1, today: today + 1) == nil)
+        #expect(ledger.lastBorrowedDay(today: today + 1) == nil)
+    }
+
     @Test func overspendingRunsThroughLaterDaysAndPastPayday() {
         let eve = Day(2026, 12, 30)
         var ledger = makeLedger(today: eve)

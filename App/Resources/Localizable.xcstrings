@@ -803,6 +803,23 @@
         }
       }
     },
+    "store.day.ahead %lld %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld of %2$lld used ahead"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已提前用掉 %1$lld 份，共 %2$lld 份"
+          }
+        }
+      }
+    },
     "store.day.saved %lld": {
       "extractionState": "manual",
       "localizations": {
