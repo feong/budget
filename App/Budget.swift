@@ -1,0 +1,106 @@
+import BiteCore
+import Foundation
+import Observation
+
+/// 界面看到的账本。所有改动都经过文件，再把文件里的结果拿回来显示。
+@MainActor @Observable
+final class Budget {
+    private(set) var ledger = Ledger()
+    private(set) var today: Day
+    /// 最近一次保存失败。界面弹提示后清掉。
+    var saveFailed = false
+
+    @ObservationIgnored private let store: LedgerStore?
+    @ObservationIgnored private let clock: Clock
+
+    init(store: LedgerStore? = nil, clock: Clock = .launch) {
+        self.clock = clock
+        today = Day(clock.now)
+        #if DEBUG
+        self.store = store ?? DebugLaunch.store ?? Self.sharedStore
+        #else
+        self.store = store ?? Self.sharedStore
+        #endif
+        #if DEBUG
+        DebugLaunch.seed(self.store, today: today, now: clock.now)
+        #endif
+        refresh()
+    }
+
+    private static var sharedStore: LedgerStore? {
+        guard let group = Bundle.main.object(forInfoDictionaryKey: "AppGroup") as? String else { return nil }
+        return try? LedgerStore(appGroup: group)
+    }
+
+    /// 回到前台、跨过零点，或者小组件改过账本之后调用。
+    func refresh() {
+        today = Day(clock.now)
+        if let store, let fresh = try? store.read() { ledger = fresh }
+    }
+
+    @discardableResult
+    func spend(_ slots: [Slot]) -> Int {
+        change { [today, now = clock.now] ledger in
+            slots.count { ledger.spend($0, today: today, at: now) }
+        } ?? 0
+    }
+
+    func putBack(_ slot: Slot) {
+        change { [today] in $0.putBack(slot, today: today) }
+    }
+
+    @discardableResult
+    private func change<Result>(_ body: (inout Ledger) -> Result) -> Result? {
+        guard let store, let (fresh, result) = try? store.update(body) else {
+            saveFailed = true
+            return nil
+        }
+        ledger = fresh
+        return result
+    }
+}
+
+/// 现在几点。调试时可以从指定的时刻开始走。
+struct Clock: Sendable {
+    var offset: TimeInterval = 0
+    var now: Date { Date().addingTimeInterval(offset) }
+
+    static var launch: Clock {
+        #if DEBUG
+        DebugLaunch.clock
+        #else
+        Clock()
+        #endif
+    }
+}
+
+#if DEBUG
+/// 调试启动参数，只在 Debug 构建里有：
+/// `-now 2026-12-16T12:00:00+08:00` 指定时刻，`-ledger 名字` 用独立的临时账本，`-seed 1` 重建示例数据。
+enum DebugLaunch {
+    static var clock: Clock {
+        guard let text = UserDefaults.standard.string(forKey: "now"), let date = try? Date(text, strategy: .iso8601) else { return Clock() }
+        return Clock(offset: date.timeIntervalSinceNow)
+    }
+
+    static var store: LedgerStore? {
+        UserDefaults.standard.string(forKey: "ledger").map {
+            LedgerStore(url: URL.documentsDirectory.appending(path: "debug-\($0).json"))
+        }
+    }
+
+    static func seed(_ store: LedgerStore?, today: Day, now: Date) {
+        guard let store, UserDefaults.standard.bool(forKey: "seed"), UserDefaults.standard.string(forKey: "ledger") != nil else { return }
+        try? FileManager.default.removeItem(at: store.url)
+        let history = [3, 6, 4, 9, 2, 5, 7, 3, 6, 8, 4, 5, 9, 6, 2]
+        _ = try? store.update { ledger in
+            let plan = Plan(from: today, income: 8000, reserved: 2000, payday: 1, portion: 20, currency: "CNY")
+            ledger.adopt(plan, today: today - history.count)
+            for (offset, count) in history.enumerated() {
+                let day = today - history.count + offset
+                ledger.spend(count, today: day, at: day.start().addingTimeInterval(43_200))
+            }
+        }
+    }
+}
+#endif

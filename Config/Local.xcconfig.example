@@ -1,0 +1,3 @@
+// Copy to Local.xcconfig (git ignores it) and fill in your own values.
+BUNDLE_PREFIX = com.example
+DEVELOPMENT_TEAM = ABCDE12345

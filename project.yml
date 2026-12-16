@@ -1,0 +1,87 @@
+# 生成工程：xcodegen generate && open LeaveABite.xcodeproj
+# 生成的 .xcodeproj 不提交。
+name: LeaveABite
+attributes:
+  LastUpgradeCheck: "2700"
+options:
+  minimumXcodeGenVersion: "2.42.0"
+  developmentLanguage: en
+  createIntermediateGroups: true
+  deploymentTarget:
+    iOS: "18.0"
+configFiles:
+  Debug: Config/Shared.xcconfig
+  Release: Config/Shared.xcconfig
+packages:
+  BiteKit:
+    path: Packages/BiteKit
+settings:
+  base:
+    # 有些 XcodeGen 安装不带内置预设，这里把需要的都写明，生成结果才到处一致。
+    SDKROOT: iphoneos
+    SUPPORTED_PLATFORMS: "iphoneos iphonesimulator"
+    IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    GENERATE_INFOPLIST_FILE: NO
+    SWIFT_EMIT_LOC_STRINGS: YES
+    ALWAYS_SEARCH_USER_PATHS: NO
+  configs:
+    Debug:
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
+      SWIFT_OPTIMIZATION_LEVEL: "-Onone"
+      ONLY_ACTIVE_ARCH: YES
+      ENABLE_TESTABILITY: YES
+      DEBUG_INFORMATION_FORMAT: dwarf
+    Release:
+      SWIFT_OPTIMIZATION_LEVEL: "-O"
+      SWIFT_COMPILATION_MODE: wholemodule
+      DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
+targets:
+  LeaveABite:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+        excludes: [Info.plist, "*.entitlements"]
+    dependencies:
+      - package: BiteKit
+    settings:
+      base:
+        PRODUCT_NAME: LeaveABite
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID)
+        INFOPLIST_FILE: App/Info.plist
+        CODE_SIGN_ENTITLEMENTS: App/App.entitlements
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
+        ENABLE_PREVIEWS: YES
+        # 图标还没画。加进 Assets.xcassets 后改成 AppIcon。
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+  LeaveABiteUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: LeaveABite
+    settings:
+      base:
+        PRODUCT_NAME: LeaveABiteUITests
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: LeaveABite
+schemes:
+  LeaveABite:
+    build:
+      targets:
+        LeaveABite: all
+        LeaveABiteUITests: [test]
+    test:
+      config: Debug
+      targets: [LeaveABiteUITests]
+    run:
+      config: Debug
+    archive:
+      config: Release

@@ -1,0 +1,8 @@
+// 想在自己的手机上跑：复制 Local.xcconfig.example 为 Local.xcconfig，填上你的团队和前缀。
+BUNDLE_PREFIX = com.feong
+DEVELOPMENT_TEAM =
+
+#include? "Local.xcconfig"
+
+APP_BUNDLE_ID = $(BUNDLE_PREFIX).leaveabite
+APP_GROUP = group.$(BUNDLE_PREFIX).leaveabite
