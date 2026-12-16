@@ -67,6 +67,10 @@ struct CanvasView: View {
         GeometryReader { proxy in
             let size = proxy.size
             let side = min(size.width * 0.88, size.height * 0.46)
+            // 今天和存放处上下错开整块屏幕的高度（连上下安全区）。只错开安全区里的高度时，
+            // 回到今天后存放处的顶栏（返回和齿轮）还露在屏幕最底下的那条安全区里。
+            // 两边错开得一样多，罐子的位置照样是 `rise` 的一次函数，算法不用变。
+            let travel = size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
             ZStack {
                 skin.palette.backdrop(scheme).ignoresSafeArea()
                 if budget.unreadable {
@@ -80,7 +84,7 @@ struct CanvasView: View {
                         // 挑皮肤时，今天的画面缩小退开，让位给一排卡片。
                         .scaleEffect(picking ? 0.82 : 1)
                         .opacity(picking ? 0 : 1)
-                        .offset(y: still ? 0 : -rise * size.height)
+                        .offset(y: still ? 0 : -rise * travel)
                         .opacity(reduceMotion ? 1 - rise : 1)
                         .allowsHitTesting(!away)
                         .accessibilityHidden(away)
@@ -106,14 +110,14 @@ struct CanvasView: View {
                     reading.position(x: size.width / 2, y: size.height * 0.385 + side / 2 + size.height * 0.115)
                         // 等设置里的按钮退场了再出来。
                         .transition(.opacity.animation(Motion.camera.delay(0.16)))
-                        .offset(y: still ? 0 : -rise * size.height)
+                        .offset(y: still ? 0 : -rise * travel)
                         .opacity(reduceMotion ? 1 - rise : 1)
                         .allowsHitTesting(!away)
                         .accessibilityHidden(away)
                     // 离开今天以后存放处一直留着：去设置时它整页往左走到画面外，返回时再从左边回来。
                     if screen != .today || storeMounted {
                         StoreScreen(skin: skin) { go(.today) } settings: { go(.settings) } placed: { storeSlot = $0 }
-                            .offset(x: stillSide ? 0 : -self.side * size.width, y: still ? 0 : (1 - rise) * size.height)
+                            .offset(x: stillSide ? 0 : -self.side * size.width, y: still ? 0 : (1 - rise) * travel)
                             .opacity(reduceMotion ? rise * (1 - self.side) : 1)
                             .allowsHitTesting(screen == .store)
                             .accessibilityHidden(screen == .settings || screen == .editPlan)
@@ -176,7 +180,7 @@ struct CanvasView: View {
                         if !swiping && abs(value.translation.width) > 8 { swiping = true }
                         guard canPull(from: value.startLocation, size: size, side: side) else { return }
                         if dragFrom == nil && (slide != 0 || abs(value.translation.height) <= abs(value.translation.width)) { return }
-                        follow(value.translation.height, height: size.height)
+                        follow(value.translation.height, height: travel)
                     }
                     .updating($slide) { value, slide, _ in
                         guard canSlide(from: value.startLocation, size: size, side: side) else { return }
@@ -192,7 +196,7 @@ struct CanvasView: View {
                                 swiping = false
                             }
                         }
-                        if dragFrom != nil { return release(value, height: size.height) }
+                        if dragFrom != nil { return release(value, height: travel) }
                         let dx = value.translation.width, dy = value.translation.height
                         guard abs(dx) > abs(dy), canSlide(from: value.startLocation, size: size, side: side) else { return }
                         // 从板子上开始的，至少要拖开 24 点：按在空位上短于这个，板子会当作点空位放回一份，两件事不能一起发生。
