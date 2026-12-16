@@ -125,12 +125,14 @@ struct CanvasView: View {
                     // 在存放处时设置页就等在右边画面外，点齿轮或往右拖返回时两页一起走。
                     if screen == .store || screen == .settings {
                         SettingsView(skin: skin) { go(.editPlan) } pickSkin: { pickSkin() } close: { go(.store) }
+                            // 点得到的范围和返回手势要放在位移和 allowsHitTesting 里面：放在外面时，
+                            // 按的是没挪开的整屏，等在画面外的设置页会把存放处（连齿轮）整个挡住。
+                            .contentShape(Rectangle())
+                            .simultaneousGesture(backSwipe(width: size.width))
                             .offset(x: stillSide ? 0 : (1 - self.side) * size.width)
                             .opacity(reduceMotion ? self.side : 1)
                             .allowsHitTesting(screen == .settings)
                             .accessibilityHidden(screen != .settings)
-                            .contentShape(Rectangle())
-                            .simultaneousGesture(backSwipe(width: size.width))
                             .transition(sideways)
                             .zIndex(1)
                     }
