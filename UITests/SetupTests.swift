@@ -1,6 +1,6 @@
 import XCTest
 
-/// 第一次打开：填完三步就能开始用。
+/// 第一次打开：填完四步就能开始用，挑的皮肤也记住了。
 @MainActor
 final class SetupTests: XCTestCase {
     func testFirstLaunchLeadsToTodayAndIsRemembered() {
@@ -36,6 +36,14 @@ final class SetupTests: XCTestCase {
         snapshot("4")
         app.buttons["next"].tap()
 
+        // 最后一步挑皮肤：点了就预览，份数不变。
+        XCTAssertTrue(app.buttons["skin-sheep"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["skin-orange"].isSelected)
+        app.buttons["skin-sheep"].tap()
+        XCTAssertTrue(app.buttons["skin-sheep"].isSelected)
+        snapshot("skin")
+        app.buttons["next"].tap()
+
         let board = app.descendants(matching: .any)["board"]
         XCTAssertTrue(board.waitForExistence(timeout: 5))
         XCTAssertEqual(board.value as? String, "9 份，¥180")
@@ -45,6 +53,9 @@ final class SetupTests: XCTestCase {
         app.launch()
         XCTAssertTrue(board.waitForExistence(timeout: 10))
         XCTAssertEqual(board.value as? String, "9 份，¥180")
+        board.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["skin-sheep"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["skin-sheep"].isSelected, "设置里挑的皮肤记进了账本")
     }
 
     private func snapshot(_ name: String) {

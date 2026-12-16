@@ -2,7 +2,7 @@ import BiteCore
 import BiteSkins
 import SwiftUI
 
-/// 一天的份额板，加上手指：点一下花一份，滑过几份一次花几份，点空位放回。
+/// 一天的份额板，加上手指：点一下花一份，滑过几份一次花几份，点空位放回，按住不动打开换皮肤。
 struct DayBoard: View {
     var skin: any Skin
     var day: Day
@@ -12,6 +12,8 @@ struct DayBoard: View {
     var spendable: Bool
     /// 还没有正式的分法时，先按这个画。
     var draft: Plan?
+    /// 按住不动一会儿：换皮肤。只有今天的画面才有。
+    var longPressed: (() -> Void)? = nil
     var spent: () -> Void
     var blocked: () -> Void
 
@@ -25,6 +27,8 @@ struct DayBoard: View {
     @State private var touched = false
     /// 正把一份往中心推，这时松手不花。
     @State private var pushedIn = false
+    /// 按住不动的计时。手指走远了或者松开了就取消。
+    @State private var pressing: Task<Void, Never>? = nil
     /// 手指还在屏幕上。手势被系统打断时不会有松手事件，靠它收尾。
     @GestureState private var touching = false
 
@@ -45,6 +49,10 @@ struct DayBoard: View {
             .accessibilityLabel("board.label")
             .accessibilityValue(reading(left: count - gone.count))
             .accessibilityAdjustableAction(adjust)
+            .accessibilityActions {
+                // 不靠长按也能换皮肤。
+                if let longPressed { Button("board.action.skin", action: longPressed) }
+            }
             .accessibilityIdentifier(active ? "board" : "board-\(day)")
             .accessibilityHidden(!active)
     }
@@ -74,9 +82,13 @@ struct DayBoard: View {
                 let point = CGPoint(x: value.location.x * scale, y: value.location.y * scale)
                 let spots = skin.spots(count: count), reach = skin.reach(count: count)
                 switch gesture {
-                case .idle: begin(Touch.target(at: start, spots: spots, spent: gone, reach: reach))
+                case .idle:
+                    begin(Touch.target(at: start, spots: spots, spent: gone, reach: reach))
+                    waitForLongPress()
                 case .collecting, .returning, .ignored: break
                 }
+                // 手指挪开超过 10 点就不算长按了。
+                if hypot(point.x - start.x, point.y - start.y) > 10 { pressing?.cancel() }
                 if case .collecting = gesture {
                     slide(from: touched ? last : start, to: point, start: start, spots: spots, reach: reach, gone: gone)
                 }
@@ -98,6 +110,22 @@ struct DayBoard: View {
             gesture = .ignored
             blocked()
         case nil: gesture = .ignored
+        }
+    }
+
+    /// 按住不动 0.5 秒：抬起的那份落回去，这次触摸作废，打开换皮肤。松手时什么都不花。
+    private func waitForLongPress() {
+        guard let longPressed else { return }
+        pressing?.cancel()
+        pressing = Task {
+            try? await Task.sleep(for: .seconds(0.5))
+            guard !Task.isCancelled, touching else { return }
+            gesture = .ignored
+            withAnimation(Motion.touch) {
+                held = []
+                pushedIn = false
+            }
+            longPressed()
         }
     }
 
@@ -126,6 +154,7 @@ struct DayBoard: View {
     }
 
     private func finish(_ ending: Gesturing, moved: CGFloat) {
+        pressing?.cancel()
         let taken = pushedIn ? [] : held
         gesture = .idle
         touched = false

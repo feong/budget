@@ -2,19 +2,21 @@ import BiteCore
 import BiteSkins
 import SwiftUI
 
-/// 第一次打开：每月多少钱，几号发，一份多少钱。
+/// 第一次打开：每月多少钱，几号发，一份多少钱，挑一个样子。
 struct SetupView: View {
     var skin: any Skin
     /// 今天的份额板底边在哪里。最后一步的按钮排在它下面，板本身由画布来画。
     var boardBottom: CGFloat
-    /// 正在试的分法，走到最后一步才有。
+    /// 正在试的分法，走到"一份多少钱"才有。
     @Binding var draft: Plan?
+    /// 正在试的皮肤。今天的画面跟着它换，点"开始"时才记进账本。
+    @Binding var skinDraft: SkinChoice?
 
     @Environment(Budget.self) private var budget
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private enum Step: Int { case money, payday, portion }
+    private enum Step: Int { case money, payday, portion, skin }
     private enum Field { case income, reserved }
 
     @State private var step = Step.money
@@ -44,6 +46,7 @@ struct SetupView: View {
                 case .money: money
                 case .payday: paydayPicker
                 case .portion: portionPicker
+                case .skin: skinPicker
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -77,7 +80,7 @@ struct SetupView: View {
         // 先让方向生效，再换页，离开的那一页才会往对的方向走。
         Task { withAnimation(Motion.camera) {
             step = next
-            draft = next == .portion ? plan : nil
+            draft = next.rawValue >= Step.portion.rawValue ? plan : nil
         } }
     }
 
@@ -189,8 +192,54 @@ struct SetupView: View {
                             .accessibilityAddTraits(plan.portion == value ? .isSelected : [])
                         }
                     }
+                    next("setup.next", enabled: true) { go(to: .skin) }
+                        .padding(.top, 6)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, boardBottom + 24)
+            }
+        }
+        .sensoryFeedback(.selection, trigger: portion)
+    }
+
+    // MARK: 挑一个样子
+
+    /// 画布上的今天就是预览：点哪个圆，上面的板就换成哪种。
+    private var skinPicker: some View {
+        ZStack(alignment: .top) {
+            title("setup.skin.title").padding(.top, 56)
+            if let plan {
+                let chosen = skinDraft ?? budget.ledger.skin
+                VStack(spacing: 14) {
+                    HStack(spacing: 6) {
+                        ForEach(SkinPicker.choices, id: \.self) { choice in
+                            Button { withAnimation(Motion.portion) { skinDraft = choice } } label: {
+                                chip(choice)
+                                    .frame(width: 44, height: 44)
+                                    .background { Circle().fill(ink.opacity(chosen == choice ? 0.14 : 0.05)) }
+                                    .overlay { Circle().strokeBorder(ink, lineWidth: chosen == choice ? 2 : 0) }
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(choice.name)
+                            .accessibilityAddTraits(chosen == choice ? .isSelected : [])
+                            .accessibilityIdentifier("skin-\(choice.tag)")
+                        }
+                    }
+                    Text(chosen.name)
+                        .font(.subheadline.weight(.medium))
+                        .opacity(0.6)
+                    Text("setup.skin.hint")
+                        .font(.footnote.weight(.medium))
+                        .opacity(0.45)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 32)
                     next("setup.start", enabled: true) {
-                        withAnimation(Motion.camera) { budget.adopt(plan) }
+                        withAnimation(Motion.camera) {
+                            if let choice = skinDraft { budget.choose(choice) }
+                            budget.adopt(plan)
+                            skinDraft = nil
+                        }
                     }
                     .padding(.top, 6)
                 }
@@ -198,7 +247,14 @@ struct SetupView: View {
                 .padding(.top, boardBottom + 24)
             }
         }
-        .sensoryFeedback(.selection, trigger: portion)
+        .sensoryFeedback(.selection, trigger: skinDraft)
+    }
+
+    @ViewBuilder private func chip(_ choice: SkinChoice) -> some View {
+        switch choice {
+        case .fixed(let id): TokenView(skin: Skins.skin(id), size: 28)
+        case .daily: Image(systemName: "shuffle").font(.system(size: 16, weight: .semibold))
+        }
     }
 
     // MARK: 共用

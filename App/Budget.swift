@@ -59,6 +59,11 @@ final class Budget {
         change { [today] in $0.adopt(plan, today: today) }
     }
 
+    /// 换皮肤。只换样子，不影响账。
+    func choose(_ skin: SkinChoice) {
+        change { $0.skin = skin }
+    }
+
     func putBack(_ slot: Slot) {
         change { [today] in $0.putBack(slot, today: today) }
     }
