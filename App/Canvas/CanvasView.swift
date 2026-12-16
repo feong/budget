@@ -26,9 +26,16 @@ struct CanvasView: View {
     @State private var screen = Screen.today
     /// 正在播的零点结算。
     @State private var settling: Settling?
-    /// 手指正在上下拖的距离。往上为负。松手时和换画面放在同一个动画里回到 0，接着手指的速度走，不另起一条路。
-    @State private var pull: CGFloat = 0
-    /// 上下拖的手势还在不在。被系统打断（来电、控制中心）时不会走到松手，靠它把 `pull` 收回来。
+    /// 镜头在今天（0）和存放处（1）之间的位置。上下拖时跟着手指直接改，不带动画；
+    /// 松手（或手势被打断）时从它当时的值开始，用一次动画走到 0 或 1。画面、存放处和罐子都只看它。
+    @State private var rise: CGFloat = 0
+    /// 正在上下拖时，开始拖的那一刻 `rise` 是多少。不在拖时为 nil。
+    @State private var dragFrom: CGFloat?
+    /// 存放处画面要不要留着：从今天拖出来、或者回今天的动画还没走完时，`screen` 不是 `.store` 也得画着。
+    @State private var storeMounted = false
+    /// 每次开始拖或开始一段上下的动画都加一，旧动画走完时用它判断自己是不是最后一段。
+    @State private var moveID = 0
+    /// 上下拖的手势还在不在。被系统打断（来电、控制中心）时不会走到松手，靠它收尾。
     @GestureState private var pulling = false
     /// 手指正在左右拖的距离，往左为负。拖不过去的方向打了折扣，像拉橡皮筋。
     @GestureState(resetTransaction: Transaction(animation: Motion.camera)) private var slide: CGFloat = 0
@@ -43,8 +50,6 @@ struct CanvasView: View {
         GeometryReader { proxy in
             let size = proxy.size
             let side = min(size.width * 0.88, size.height * 0.46)
-            // 镜头在今天（0）和存放处（1）之间的位置，拖动时跟着手指。
-            let rise = progress(height: size.height)
             ZStack {
                 skin.palette.backdrop(scheme).ignoresSafeArea()
                 if budget.unreadable {
@@ -60,7 +65,7 @@ struct CanvasView: View {
                         .opacity(picking ? 0 : 1)
                         .offset(y: still ? 0 : -rise * size.height)
                         .opacity(reduceMotion ? 1 - rise : 1)
-                        .allowsHitTesting(!away && pull == 0)
+                        .allowsHitTesting(!away)
                         .accessibilityHidden(away)
                 }
                 if budget.needsSetup {
@@ -86,19 +91,20 @@ struct CanvasView: View {
                         .transition(.opacity.animation(Motion.camera.delay(0.16)))
                         .offset(y: still ? 0 : -rise * size.height)
                         .opacity(reduceMotion ? 1 - rise : 1)
-                        .allowsHitTesting(!away && pull == 0)
+                        .allowsHitTesting(!away)
                         .accessibilityHidden(away)
-                    if screen == .store || (screen == .today && pull < 0) {
+                    if screen == .store || storeMounted {
                         StoreScreen(skin: skin) { go(.today) } settings: { go(.settings) } placed: { storeSlot = $0 }
                             .offset(y: still ? 0 : (1 - rise) * size.height)
                             .opacity(reduceMotion ? rise : 1)
-                            .allowsHitTesting(screen == .store && pull == 0)
-                            .transition(storeTransition)
+                            .allowsHitTesting(screen == .store)
+                            // 进出今天靠上面的位移；只有去设置时才往下退场。
+                            .transition(.asymmetric(insertion: .identity, removal: storeTransition))
                             .zIndex(1)
                     }
                     // 只有一个罐子：今天底下露出的那截，和存放处里的是同一个，跟着手指从一个位置平滑移到另一个位置。
                     if screen == .today || screen == .store {
-                        jar(in: size, rise: rise)
+                        jar(in: size)
                             .transition(.asymmetric(insertion: .offset(y: 160), removal: .opacity))
                             .zIndex(1.5)
                     }
@@ -138,17 +144,17 @@ struct CanvasView: View {
                     .updating($pulling) { _, pulling, _ in pulling = true }
                     .onChanged { value in
                         guard canPull(from: value.startLocation, size: size, side: side) else { return }
-                        if pull == 0 && (slide != 0 || abs(value.translation.height) <= abs(value.translation.width)) { return }
-                        pull = screen == .today ? min(0, value.translation.height) : max(0, value.translation.height)
+                        if dragFrom == nil && (slide != 0 || abs(value.translation.height) <= abs(value.translation.width)) { return }
+                        follow(value.translation.height, height: size.height)
                     }
                     .updating($slide) { value, slide, _ in
                         guard canSlide(from: value.startLocation, size: size, side: side) else { return }
-                        if slide == 0 && (pull != 0 || abs(value.translation.width) <= abs(value.translation.height)) { return }
+                        if slide == 0 && (dragFrom != nil || abs(value.translation.width) <= abs(value.translation.height)) { return }
                         let dx = value.translation.width
                         slide = canMove(forward: dx < 0) ? dx : dx * 0.25
                     }
                     .onEnded { value in
-                        if pull != 0 { return release(value, height: size.height) }
+                        if dragFrom != nil { return release(value, height: size.height) }
                         let dx = value.translation.width, dy = value.translation.height
                         guard abs(dx) > abs(dy), canSlide(from: value.startLocation, size: size, side: side) else { return }
                         let toward = value.predictedEndTranslation.width
@@ -163,12 +169,12 @@ struct CanvasView: View {
                     }
             )
             .onChange(of: pulling) { _, now in
-                guard !now, pull != 0 else { return }
-                // 手势结束时这个标记会比松手的回调先复位，有时中间还隔着一帧。所以不能马上把 `pull` 收回，
-                // 否则罐子先往回退，松手的回调再看到 `pull` 已经是 0。等一会儿松手还没处理它，才算被系统打断，弹回原处。
+                guard !now, dragFrom != nil else { return }
+                // 手势结束时这个标记会比松手的回调先复位。等一会儿松手还没收尾，才算被系统打断：
+                // 同样从当时的位置出发，退回原来的画面。
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(300))
-                    if !pulling && pull != 0 { withAnimation(Motion.camera) { pull = 0 } }
+                    if !pulling && dragFrom != nil { move(to: screen, speed: 0) }
                 }
             }
         }
@@ -238,7 +244,7 @@ struct CanvasView: View {
 
     /// 能不能从这里开始左右拖。今天的板子上是花钱的地方，不算；两边露出的几天和板子上下的空白都算。
     private func canSlide(from start: CGPoint, size: CGSize, side: CGFloat) -> Bool {
-        guard screen == .today, pull == 0, !picking, settling == nil, !budget.needsSetup, !budget.unreadable else { return false }
+        guard screen == .today, dragFrom == nil, !picking, settling == nil, !budget.needsSetup, !budget.unreadable else { return false }
         let onBoard = abs(start.x - size.width / 2) < side / 2 && abs(start.y - size.height * 0.385) < side / 2
         return !onBoard
     }
@@ -277,14 +283,7 @@ struct CanvasView: View {
     private var away: Bool { screen != .today }
 
     /// 减弱动态效果且没在拖：不移动，只淡入淡出。
-    private var still: Bool { reduceMotion && pull == 0 }
-
-    /// 0 是今天，1 是存放处。拖动时在两者之间。
-    private func progress(height: CGFloat) -> CGFloat {
-        let base: CGFloat = screen == .today ? 0 : 1
-        guard height > 0 else { return base }
-        return min(1, max(0, base - pull / height))
-    }
+    private var still: Bool { reduceMotion && dragFrom == nil }
 
     /// 能不能从这里开始上下拖。今天的板子上是花钱的地方，不算。
     private func canPull(from start: CGPoint, size: CGSize, side: CGFloat) -> Bool {
@@ -300,30 +299,57 @@ struct CanvasView: View {
         }
     }
 
-    /// 上下拖松手：看拖了多远、甩得多快决定去留。手指放开时 `pull` 和换画面在同一个动画里变，
-    /// 动画从手指当时的位置和速度接着走，所以画面和罐子都顺着拖动时的路继续，不会先回去再重来。
+    /// 上下拖的过程中：`rise` 直接等于手指的位置，不带动画。今天只能往上拖，存放处只能往下拖。
+    private func follow(_ dy: CGFloat, height: CGFloat) {
+        if dragFrom == nil {
+            goHome?.cancel()
+            moveID += 1
+            dragFrom = screen == .today ? 0 : 1
+            storeMounted = true
+        }
+        guard let from = dragFrom, height > 0 else { return }
+        let to = from == 0 ? min(1, max(0, -dy / height)) : min(1, max(0, 1 - dy / height))
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) { rise = to }
+    }
+
+    /// 上下拖松手：看拖了多远、甩得多快决定去留，然后从 `rise` 当时的值开始走。
     private func release(_ value: DragGesture.Value, height: CGFloat) {
         let up = screen == .today
         let toward = up ? -value.predictedEndTranslation.height : value.predictedEndTranslation.height
         let moved = up ? -value.translation.height : value.translation.height
         let leave = moved > 0 && (toward > height * 0.3 || moved > height * 0.45)
-        let now = progress(height: height)
-        let target: CGFloat = leave ? (up ? 1 : 0) : (up ? 0 : 1)
+        let next: Screen = leave ? (up ? .store : .today) : screen
+        let target: CGFloat = next == .store ? 1 : 0
         // 手指的速度换算成"剩下这段每秒走几成"，弹簧的初速度按这个单位算。
         // 只要朝着去的方向的那部分：抬手那一下手指常常往回带一点，不能让罐子先往回走。
-        let left = target - now
+        let left = target - rise
         let speed = height > 0 && abs(left) > 0.01 ? (-value.velocity.height / height) / left : 0
+        move(to: next, speed: min(8, max(0, speed)))
+    }
+
+    /// 在今天和存放处之间走一段：松手、被打断、点按钮都走这里，都从 `rise` 现在的值出发。
+    private func move(to next: Screen, speed: CGFloat) {
         goHome?.cancel()
-        withAnimation(Motion.release(speed: min(8, max(0, speed)))) {
-            pull = 0
-            if leave {
-                if up { focus = 0 }
-                screen = up ? .store : .today
-            }
+        dragFrom = nil
+        storeMounted = true
+        moveID += 1
+        let id = moveID
+        withAnimation(Motion.release(speed: speed)) {
+            if next == .store { focus = 0 }
+            screen = next
+            rise = next == .store ? 1 : 0
+        } completion: {
+            // 走完了、中间也没有再开始拖或另一段动画，才把存放处收起来（在存放处时它照样因为 `screen` 留着）。
+            if id == moveID { storeMounted = false }
         }
     }
 
     private func go(_ next: Screen) {
+        if (screen == .today && next == .store) || (screen == .store && next == .today) {
+            return move(to: next, speed: 0)
+        }
         goHome?.cancel()
         withAnimation(Motion.camera) {
             if next == .store { focus = 0 }
@@ -331,7 +357,7 @@ struct CanvasView: View {
         }
     }
 
-    /// 用按钮进出存放处时，它从下面升上来；减弱动态效果时只淡入淡出。拖动时位置由手指决定，用不到这个。
+    /// 存放处去设置时往下退场；减弱动态效果时只淡入淡出。和今天之间的进出靠 `rise`，用不到这个。
     private var storeTransition: AnyTransition { reduceMotion ? .opacity : .move(edge: .bottom) }
     private var sideways: AnyTransition {
         reduceMotion ? .opacity : .asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity),
@@ -431,7 +457,7 @@ struct CanvasView: View {
 
     /// 存放处的罐子（羊圈、保险柜）。`rise` 为 0 时只在今天的画面底下露出一截，为 1 时停在存放处画面里，中间按比例走。
     /// 两头都跟着各自的画面上下移，所以拖动时和两边的画面始终对得上。
-    private func jar(in size: CGSize, rise: CGFloat) -> some View {
+    private func jar(in size: CGSize) -> some View {
         let period = budget.ledger.plan(on: budget.today)?.period(containing: budget.today)
         let saved = budget.ledger.saved(since: period?.start, before: budget.today)
         let slot = storeSlot ?? StoreScreen.estimatedSlot(in: size)
@@ -446,7 +472,7 @@ struct CanvasView: View {
         .position(x: size.width / 2, y: size.height / 2)
         // 减弱动态效果时不移动，直接换位置。
         .transaction { if still { $0.animation = nil } }
-        .allowsHitTesting(screen == .today && pull == 0)
+        .allowsHitTesting(screen == .today)
         .accessibilityLabel("store.open")
         .accessibilityIdentifier("store")
         .accessibilityHidden(away)
