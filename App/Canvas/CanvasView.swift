@@ -41,6 +41,15 @@ struct CanvasView: View {
     @GestureState(resetTransaction: Transaction(animation: Motion.camera)) private var slide: CGFloat = 0
     /// 存放处画面里罐子该放的位置，由存放处报上来。还没打开过时按估算。
     @State private var storeSlot: CGRect?
+    /// 镜头在存放处（0）和设置（1）之间的位置，像镜头往右移：存放处整页往左走，设置从右边跟进来。
+    /// 在设置页往右拖返回时跟着手指直接改，不带动画；松手时从它当时的值开始走到 0 或 1。
+    @State private var side: CGFloat = 0
+    /// 正在设置页往右拖返回时，开始拖的那一刻 `side` 是多少。不在拖时为 nil。
+    @State private var sideFrom: CGFloat?
+    /// 这次在设置页的拖动先往别的方向走了，不算返回，一直到松手都不管它。
+    @State private var swipeIgnored = false
+    /// 设置页的返回手势还在不在。被系统打断时不会走到松手，靠它收尾。
+    @GestureState private var swiping = false
 
     private var skin: any Skin { Skins.skin((draftSkin ?? budget.ledger.skin).skin(on: budget.today)) }
     private var focusDay: Day { budget.today + focus }
@@ -93,28 +102,39 @@ struct CanvasView: View {
                         .opacity(reduceMotion ? 1 - rise : 1)
                         .allowsHitTesting(!away)
                         .accessibilityHidden(away)
-                    if screen == .store || storeMounted {
+                    // 离开今天以后存放处一直留着：去设置时它整页往左走到画面外，返回时再从左边回来。
+                    if screen != .today || storeMounted {
                         StoreScreen(skin: skin) { go(.today) } settings: { go(.settings) } placed: { storeSlot = $0 }
-                            .offset(y: still ? 0 : (1 - rise) * size.height)
-                            .opacity(reduceMotion ? rise : 1)
+                            .offset(x: stillSide ? 0 : -side * size.width, y: still ? 0 : (1 - rise) * size.height)
+                            .opacity(reduceMotion ? rise * (1 - side) : 1)
                             .allowsHitTesting(screen == .store)
-                            // 进出今天靠上面的位移；只有去设置时才往下退场。
-                            .transition(.asymmetric(insertion: .identity, removal: storeTransition))
+                            .accessibilityHidden(screen == .settings || screen == .editPlan)
+                            // 进出今天靠 `rise`，进出设置靠 `side`，都用不到退场动画。
+                            .transition(.identity)
                             .zIndex(1)
                     }
                     // 只有一个罐子：今天底下露出的那截，和存放处里的是同一个，跟着手指从一个位置平滑移到另一个位置。
-                    if screen == .today || screen == .store {
-                        jar(in: size)
-                            .transition(.asymmetric(insertion: .offset(y: 160), removal: .opacity))
-                            .zIndex(1.5)
-                    }
-                    switch screen {
-                    case .today, .store:
-                        EmptyView()
-                    case .settings:
+                    // 去设置时跟着存放处一起往左走。
+                    jar(in: size)
+                        .offset(x: stillSide ? 0 : -side * size.width)
+                        .opacity(reduceMotion ? 1 - side : 1)
+                        .transition(.asymmetric(insertion: .offset(y: 160), removal: .opacity))
+                        .zIndex(1.5)
+                    // 在存放处时设置页就等在右边画面外，点齿轮或往右拖返回时两页一起走。
+                    if screen == .store || screen == .settings {
                         SettingsView(skin: skin) { go(.editPlan) } pickSkin: { pickSkin() } close: { go(.store) }
+                            .offset(x: stillSide ? 0 : (1 - side) * size.width)
+                            .opacity(reduceMotion ? side : 1)
+                            .allowsHitTesting(screen == .settings)
+                            .accessibilityHidden(screen != .settings)
+                            .contentShape(Rectangle())
+                            .simultaneousGesture(backSwipe(width: size.width))
                             .transition(sideways)
                             .zIndex(1)
+                    }
+                    switch screen {
+                    case .today, .store, .settings:
+                        EmptyView()
                     case .editPlan:
                         if let plan = budget.ledger.plan(on: budget.ledger.nextPlanStart(today: budget.today)) {
                             SetupView(skin: skin, boardBottom: 0, draft: .constant(nil), skinDraft: .constant(nil),
@@ -178,6 +198,16 @@ struct CanvasView: View {
                     try? await Task.sleep(for: .milliseconds(300))
                     if !pulling && dragFrom != nil { move(to: screen, speed: 0) }
                 }
+            }
+        }
+        .onChange(of: swiping) { _, now in
+            guard !now else { return }
+            // 和上下拖一样：等一会儿松手还没收尾，才算被系统打断，从当时的位置退回设置。
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(300))
+                guard !swiping else { return }
+                swipeIgnored = false
+                if sideFrom != nil { turn(to: .settings, speed: 0) }
             }
         }
         .ignoresSafeArea(.keyboard)
@@ -357,6 +387,9 @@ struct CanvasView: View {
         if (screen == .today && next == .store) || (screen == .store && next == .today) {
             return move(to: next, speed: 0)
         }
+        if (screen == .store && next == .settings) || (screen == .settings && next == .store) {
+            return turn(to: next, speed: 0)
+        }
         goHome?.cancel()
         withAnimation(Motion.camera) {
             if next == .store { focus = 0 }
@@ -364,8 +397,56 @@ struct CanvasView: View {
         }
     }
 
-    /// 存放处去设置时往下退场；减弱动态效果时只淡入淡出。和今天之间的进出靠 `rise`，用不到这个。
-    private var storeTransition: AnyTransition { reduceMotion ? .opacity : .move(edge: .bottom) }
+    // MARK: 存放处和设置之间
+
+    /// 减弱动态效果且没在拖：存放处和设置不左右移，只淡入淡出。
+    private var stillSide: Bool { reduceMotion && sideFrom == nil }
+
+    /// 在存放处和设置之间走一段：点齿轮、点返回、往右拖松手、被打断都走这里，都从 `side` 现在的值出发。
+    private func turn(to next: Screen, speed: CGFloat) {
+        goHome?.cancel()
+        sideFrom = nil
+        withAnimation(Motion.release(speed: speed)) {
+            screen = next
+            side = next == .settings ? 1 : 0
+        }
+    }
+
+    /// 设置页往右拖返回，像系统里的返回手势：先横着往右走才算，设置页跟着手指往右走，存放处从左边跟出来；
+    /// 松手看拖了多远、甩得多快决定回存放处还是留在设置。先往别的方向走的这一次就不管了，按钮照常能点。
+    private func backSwipe(width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 12)
+            .updating($swiping) { _, swiping, _ in swiping = true }
+            .onChanged { value in
+                guard screen == .settings, !picking, width > 0 else { return }
+                if sideFrom == nil {
+                    guard !swipeIgnored else { return }
+                    let dx = value.translation.width, dy = value.translation.height
+                    guard dx > 0, dx > abs(dy) else {
+                        swipeIgnored = true
+                        return
+                    }
+                    goHome?.cancel()
+                    sideFrom = side
+                }
+                var instant = Transaction()
+                instant.disablesAnimations = true
+                withTransaction(instant) { side = min(1, max(0, 1 - value.translation.width / width)) }
+            }
+            .onEnded { value in
+                swipeIgnored = false
+                guard sideFrom != nil else { return }
+                let moved = value.translation.width, toward = value.predictedEndTranslation.width
+                let leave = moved > 0 && (toward > width * 0.3 || moved > width * 0.45)
+                let target: CGFloat = leave ? 0 : 1
+                // 手指的速度换算成"剩下这段每秒走几成"，和上下拖一样只要朝着去的方向的那部分。
+                let left = target - side
+                let speed = width > 0 && abs(left) > 0.01 ? (-value.velocity.width / width) / left : 0
+                turn(to: leave ? .store : .settings, speed: min(8, max(0, speed)))
+            }
+    }
+
+    /// 改分法页从右边进来、往右退场；减弱动态效果时只淡入淡出。
     private var sideways: AnyTransition {
         reduceMotion ? .opacity : .asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity),
                                              removal: .move(edge: .trailing).combined(with: .opacity))
