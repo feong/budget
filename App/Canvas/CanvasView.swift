@@ -439,7 +439,9 @@ struct CanvasView: View {
     /// 设置页往右拖返回，像系统里的返回手势：先横着往右走才算，设置页跟着手指往右走，存放处从左边跟出来；
     /// 松手看拖了多远、甩得多快决定回存放处还是留在设置。先往别的方向走的这一次就不管了，按钮照常能点。
     private func backSwipe(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 12)
+        // 用整屏的坐标量手指走了多远：手势挂在设置页上，设置页又跟着手指移，
+        // 按设置页自己的坐标量的话，页面一挪，量出来的距离就变小，页面又被拉回去，来回抖。
+        DragGesture(minimumDistance: 12, coordinateSpace: .global)
             .updating($swiping) { _, swiping, _ in swiping = true }
             .onChanged { value in
                 guard screen == .settings, !picking, width > 0 else { return }
