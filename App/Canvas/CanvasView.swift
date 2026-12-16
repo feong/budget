@@ -191,7 +191,10 @@ struct CanvasView: View {
                         if toward < 0 {
                             // 已经在最后一个能去的日子上，就留在这里，橡皮筋弹回原处，不跳回今天。
                             guard canMove(forward: true) else { return stay() }
-                            look(towards: focus + 1)
+                            // 拖只走一天。中间提前花完的日子也要一天天翻过去，不像点那样直接跳到能花的那天，
+                            // 否则几天一起跟着手指走到一半，镜头突然多跳一格。
+                            goHome?.cancel()
+                            withAnimation(Motion.camera) { focus += 1 }
                         } else if focus > 0 {
                             look(towards: focus - 1)
                         }
