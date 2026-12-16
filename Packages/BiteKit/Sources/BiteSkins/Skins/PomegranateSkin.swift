@@ -42,6 +42,8 @@ struct PomegranateSkin: Skin {
     }
 
     func reach(count: Int) -> CGFloat { 17 }
+    /// 整个石榴都算，皮外面不算。
+    func grabs(_ point: CGPoint, count: Int) -> Bool { hypot(point.x - center.x, point.y - center.y) <= radius }
 
     /// 一粒：圆角的六边形，像挤在一起被压出棱角。每粒转一点角度，看起来不呆板。
     private func kernel(_ c: CGPoint, _ size: CGFloat, turn: Double) -> Path {

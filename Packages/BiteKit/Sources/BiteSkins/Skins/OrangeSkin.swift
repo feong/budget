@@ -49,6 +49,8 @@ struct OrangeSkin: Skin {
     }
 
     func reach(count: Int) -> CGFloat { radius * 0.34 }
+    /// 整个橘子都算，皮外面不算。
+    func grabs(_ point: CGPoint, count: Int) -> Bool { hypot(point.x - center.x, point.y - center.y) <= radius }
     var hub: Hub? { Hub(center: center, radius: radius * 0.22) }
 
     func piece(_ index: Int, of count: Int) -> some View {

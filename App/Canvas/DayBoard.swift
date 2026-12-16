@@ -83,7 +83,8 @@ struct DayBoard: View {
                 let spots = skin.spots(count: count), reach = skin.reach(count: count)
                 switch gesture {
                 case .idle:
-                    begin(Touch.target(at: start, spots: spots, spent: gone, reach: reach))
+                    // 点在空白处什么都不发生，只有碰到东西才花或放回。
+                    begin(skin.grabs(start, count: count) ? Touch.target(at: start, spots: spots, spent: gone, reach: reach) : nil)
                     waitForLongPress()
                 case .collecting, .returning, .ignored: break
                 }

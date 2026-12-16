@@ -20,6 +20,8 @@ public protocol Skin: Sendable {
     func spots(count: Int) -> [CGPoint]
     /// 手指落在空位中心多近以内算"放回去"。
     func reach(count: Int) -> CGFloat
+    /// 手指落在这里算不算碰到了东西。只有碰到了才花或放回，点空白什么都不发生。
+    func grabs(_ point: CGPoint, count: Int) -> Bool
     /// 围成一圈的皮肤有中心：把一份往中心推不算花，它会弹回原位。排成行的没有，返回 nil。
     var hub: Hub? { get }
 
@@ -40,6 +42,11 @@ public protocol Skin: Sendable {
 
 public extension Skin {
     var hub: Hub? { nil }
+    /// 默认：离最近的一份不太远。一个个分开的皮肤（蓝莓、草莓、羊）用这个；连成一整块的（橘子、石榴、钱包）各自按外形判断。
+    func grabs(_ point: CGPoint, count: Int) -> Bool {
+        let spots = spots(count: count), limit = reach(count: count) * 1.6
+        return spots.contains { hypot($0.x - point.x, $0.y - point.y) <= limit }
+    }
     func front(count: Int, scheme: ColorScheme) -> some View { EmptyView() }
     func lift(_ index: Int, of count: Int) -> CGSize { CGSize(width: 0, height: -7) }
 }

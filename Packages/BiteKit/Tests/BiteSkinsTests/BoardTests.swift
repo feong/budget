@@ -27,6 +27,18 @@ import Testing
         }
     }
 
+    /// 每一份的中心都算碰到；板子的四个角是空白，点了什么都不发生。
+    @Test(arguments: everyBoard) func onlyTouchingSomethingCounts(id: SkinID, count: Int) {
+        let skin = Skins.skin(id)
+        for spot in skin.spots(count: count) {
+            #expect(skin.grabs(spot, count: count))
+        }
+        let side = Board.side
+        for corner in [CGPoint(x: 2, y: 2), CGPoint(x: side - 2, y: 2), CGPoint(x: 2, y: side - 2), CGPoint(x: side - 2, y: side - 2)] {
+            #expect(!skin.grabs(corner, count: count), "\(id) \(count) \(corner)")
+        }
+    }
+
     @Test func aLooseTapTakesTheNearestPortionLeft() {
         let spots = [CGPoint(x: 50, y: 50), CGPoint(x: 150, y: 50), CGPoint(x: 250, y: 50)]
         func target(_ x: CGFloat, _ spent: Set<Int>) -> Touch? {

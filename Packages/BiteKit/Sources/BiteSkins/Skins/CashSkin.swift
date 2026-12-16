@@ -52,6 +52,12 @@ struct CashSkin: Skin {
     }
 
     func reach(count: Int) -> CGFloat { min(step(count) > 0 ? step(count) : strip, strip) * 0.5 }
+    /// 露在口袋外面的钞票都算，钱包外面和口袋不算。
+    func grabs(_ point: CGPoint, count: Int) -> Bool {
+        let left = (side - Self.noteSize.width) / 2 - 5
+        return point.x >= left && point.x <= left + Self.noteSize.width + 10
+            && point.y >= top(count) && point.y <= pocketTop(count)
+    }
 
     @ViewBuilder func piece(_ index: Int, of count: Int) -> some View {
         Self.banknote(at: corner(index, count), size: Self.noteSize)

@@ -39,6 +39,18 @@ final class TodayTests: XCTestCase {
         expect("9 份，¥180")
     }
 
+    /// 点在橘子外面的空白处什么都不花。
+    func testTappingOutsideTheOrangeSpendsNothing() {
+        launch()
+        for corner in [CGVector(dx: 0.04, dy: 0.04), CGVector(dx: 0.96, dy: 0.04), CGVector(dx: 0.04, dy: 0.96), CGVector(dx: 0.96, dy: 0.96)] {
+            board.coordinate(withNormalizedOffset: corner).tap()
+        }
+        Thread.sleep(forTimeInterval: 1)
+        expect("9 份，¥180", "点空白不该花")
+        wedge(3).tap()
+        expect("8 份，¥160")
+    }
+
     func testSlidingAcrossSpendsSeveralAtOnce() {
         launch()
         wedge(0).press(forDuration: 0.1, thenDragTo: wedge(2), withVelocity: .slow, thenHoldForDuration: 0.2)
