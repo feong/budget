@@ -151,6 +151,23 @@ let now = Date(timeIntervalSince1970: 1_797_000_000)
         #expect(ledger.lastBorrowedDay(today: today + 1) == nil)
     }
 
+    @Test func calendarRingShowsWhatIsLeft() {
+        var ledger = makeLedger()
+        // 分法从今天开始：今天之前没有圈，今天是整圈，以后没动过的也没有圈。
+        #expect(ledger.ringParts(today - 1, today) == nil)
+        #expect(ledger.ringParts(today, today) == [9, 9])
+        #expect(ledger.ringParts(today + 1, today) == nil)
+        // 今天花完再提前用明天 3 份。
+        ledger.spend(12, today: today, at: now)
+        #expect(ledger.ringParts(today, today) == [0, 9])
+        #expect(ledger.ringParts(today + 1, today) == [6, 9])
+        #expect(ledger.ringParts(today + 2, today) == nil)
+        // 过了一天，昨天的圈留着，今天（原来的明天）照常有圈。
+        #expect(ledger.ringParts(today, today + 1) == [0, 9])
+        #expect(ledger.ringParts(today + 1, today + 1) == [6, 9])
+        #expect(ledger.ringParts(today + 2, today + 1) == [9, 9])
+    }
+
     @Test func overspendingRunsThroughLaterDaysAndPastPayday() {
         let eve = Day(2026, 12, 30)
         var ledger = makeLedger(today: eve)
@@ -257,5 +274,12 @@ let now = Date(timeIntervalSince1970: 1_797_000_000)
         let week = (0..<6).map { SkinChoice.daily.skin(on: Day(2026, 12, 16) + $0).rawValue }
         #expect(week == ["pomegranate", "blueberry", "orange", "strawberry", "cash", "strawberry"])
         #expect(SkinChoice.fixed(.cash).skin(on: Day(2026, 12, 16)) == .cash)
+    }
+}
+
+private extension Ledger {
+    /// 圆圈拆成 [还剩, 一共]，方便比较。
+    func ringParts(_ day: Day, _ today: Day) -> [Int]? {
+        ring(on: day, today: today).map { [$0.left, $0.whole] }
     }
 }

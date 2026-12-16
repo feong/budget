@@ -114,6 +114,14 @@ public struct Ledger: Equatable, Codable, Sendable {
         spent.keys.filter { $0 > today && !spentIndexes(on: $0).isEmpty }.max()
     }
 
+    /// 月历上套住这一天的圆圈：一共几份、还剩几份。没花是整圈，花一份缺一块。
+    /// 过去和今天都有；以后的日子只有提前动过才有。没有分法或分不出份的日子返回 nil。
+    public func ring(on day: Day, today: Day) -> (left: Int, whole: Int)? {
+        let whole = portions(on: day)
+        guard whole > 0, day <= today || usedAhead(on: day, today: today) != nil else { return nil }
+        return (left(on: day), whole)
+    }
+
     // MARK: 存下的
 
     /// 过去某一天存下几份。今天和以后返回 nil，因为还没结算。

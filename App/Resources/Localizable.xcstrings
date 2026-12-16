@@ -820,6 +820,23 @@
         }
       }
     },
+    "store.day.left %lld %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld of %2$lld left"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还剩 %1$lld 份，共 %2$lld 份"
+          }
+        }
+      }
+    },
     "store.day.saved %lld": {
       "extractionState": "manual",
       "localizations": {

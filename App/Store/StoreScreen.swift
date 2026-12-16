@@ -98,7 +98,7 @@ extension StoreScreen {
     }
 }
 
-/// 每天存下几份的小月历，可以往前翻。今天和以后还没结算；以后的日子里已经提前用掉的，用圆圈套住日期，用掉几成圆圈就合上几成，用完是一个合上的圆圈。
+/// 每天存下几份的小月历，可以往前翻。每个日期外面套一个圆圈表示那天还剩多少：没花是整圈，花了就缺一块。以后的日子只有提前用掉过才画圈。
 /// 提前用到了下个月时，也能往后翻到那个月。
 struct MonthCalendar: View {
     var ledger: Ledger
@@ -147,19 +147,20 @@ struct MonthCalendar: View {
     private func cell(_ day: Day) -> some View {
         let saved = ledger.savedPortions(on: day, today: today)
         let used = ledger.usedAhead(on: day, today: today)
-        let whole = ledger.portions(on: day)
+        let ring = ledger.ring(on: day, today: today)
         let most = CGFloat(Plan.portionRange.upperBound)
         return VStack(spacing: 1) {
             Text(day.parts.day, format: .number)
                 .font(.system(size: 11, weight: day == today ? .bold : .medium, design: .rounded))
-                .opacity(day == today ? 0.9 : used == nil ? 0.45 : 0.75)
+                .opacity(day == today ? 0.9 : ring == nil ? 0.45 : 0.75)
                 .overlay {
-                    if let used {
-                        // 提前用掉的：圆圈套住日期，从正上方顺时针，用掉几成就合上几成；底下垫一圈淡的，只用一份也看得出。
+                    if let ring {
+                        // 圆圈套住日期，表示这天还剩多少：没花是整圈，花一份就缺一块，花完只剩底下那圈淡的。
+                        // 深色弧线从正上方顺时针走到剩下的比例。
                         ZStack {
                             Circle().stroke(ink.opacity(0.12), lineWidth: 2)
                             Circle()
-                                .trim(from: 0, to: Double(used) / Double(max(whole, 1)))
+                                .trim(from: 0, to: Double(ring.left) / Double(ring.whole))
                                 .stroke(ink.opacity(0.55), style: StrokeStyle(lineWidth: 2, lineCap: .round))
                                 .rotationEffect(.degrees(-90))
                         }
@@ -184,7 +185,8 @@ struct MonthCalendar: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(day.utcDate, format: Date.FormatStyle(timeZone: .gmt).month().day()))
         .accessibilityValue(saved.map { Text("store.day.saved \($0)") }
-            ?? used.map { Text("store.day.ahead \($0) \(whole)") }
+            ?? used.map { Text("store.day.ahead \($0) \(ring?.whole ?? 0)") }
+            ?? ring.map { Text("store.day.left \($0.left) \($0.whole)") }
             ?? Text(verbatim: ""))
         .accessibilityIdentifier("day-\(day)")
     }
