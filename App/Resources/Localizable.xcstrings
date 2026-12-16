@@ -877,7 +877,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ a month · paid on day %2$lld · %3$@ a portion"
+            "value": "%1$@ a month · day %2$lld · %3$@ each"
           }
         },
         "zh-Hans": {

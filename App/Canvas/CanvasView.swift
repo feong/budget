@@ -71,17 +71,20 @@ struct CanvasView: View {
                     .transition(.opacity.combined(with: .scale(scale: 1.12)))
                     .zIndex(2)
                 } else if !budget.unreadable {
-                    Group {
-                        reading.position(x: size.width / 2, y: size.height * 0.385 + side / 2 + size.height * 0.115)
-                            // 等设置里的按钮退场了再出来。
-                            .transition(.opacity.animation(Motion.camera.delay(0.16)))
-                        storePeek(in: size)
-                            .transition(.offset(y: 160))
-                    }
-                    .offset(y: away ? -size.height : 0)
-                    .opacity(away && reduceMotion ? 0 : 1)
-                    .allowsHitTesting(!away)
-                    .accessibilityHidden(away)
+                    reading.position(x: size.width / 2, y: size.height * 0.385 + side / 2 + size.height * 0.115)
+                        // 等设置里的按钮退场了再出来。
+                        .transition(.opacity.animation(Motion.camera.delay(0.16)))
+                        .offset(y: away ? -size.height : 0)
+                        .opacity(away && reduceMotion ? 0 : 1)
+                        .allowsHitTesting(!away)
+                        .accessibilityHidden(away)
+                    // 露出的罐口不跟着往上走：往上走会停在屏幕顶上，和存放处里的罐子成了两个。
+                    // 它留在原地淡出，存放处从下面升上来接替它。
+                    storePeek(in: size)
+                        .transition(.offset(y: 160))
+                        .opacity(away ? 0 : 1)
+                        .allowsHitTesting(!away)
+                        .accessibilityHidden(away)
                     switch screen {
                     case .today:
                         EmptyView()

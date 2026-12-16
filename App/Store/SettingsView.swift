@@ -66,6 +66,8 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(.headline)
                     value().font(.subheadline.weight(.medium)).opacity(0.6)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                 }
                 Spacer()
                 Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).opacity(0.35)
