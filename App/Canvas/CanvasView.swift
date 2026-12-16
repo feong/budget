@@ -52,6 +52,9 @@ struct CanvasView: View {
     @State private var swipeIgnored = false
     /// 设置页的返回手势还在不在。被系统打断时不会走到松手，靠它收尾。
     @GestureState private var swiping = false
+    /// 松手后 `rise`、`side` 接着走的那一段，一帧一帧推进。
+    @State private var riseGlide = Glide()
+    @State private var sideGlide = Glide()
 
     private var skin: any Skin { Skins.skin((draftSkin ?? budget.ledger.skin).skin(on: budget.today)) }
     private var focusDay: Day { budget.today + focus }
@@ -360,6 +363,8 @@ struct CanvasView: View {
     private func follow(_ dy: CGFloat, height: CGFloat) {
         if dragFrom == nil {
             goHome?.cancel()
+            // 松手后那一段还没走完又按上来：停在当前的位置，接着跟手指。
+            riseGlide.stop()
             moveID += 1
             dragFrom = screen == .today ? 0 : 1
             storeMounted = true
@@ -378,9 +383,8 @@ struct CanvasView: View {
         let moved = up ? -value.translation.height : value.translation.height
         let leave = moved > 0 && (toward > height * 0.3 || moved > height * 0.45)
         let next: Screen = leave ? (up ? .store : .today) : screen
-        // 不带手指的速度：弹簧的初速度是按每个被动画的值自己的单位算的。位移以点为单位时几乎没影响，
-        // 罐子的缩放和 `rise` 这种 0 到 1 的值却会被当成每秒冲出好几倍全程，录屏里松手那一帧罐子就这样一下冲出去。
-        // 另外手指停住不动再松手时，拿到的速度还是停下前最后一次移动的，并不是 0。
+        // 不带手指的速度：手指停住不动再松手时，拿到的速度还是停下前最后一次移动的，并不是 0，
+        // 带上它罐子会在松手那一下冲出去。
         move(to: next, coast: true)
     }
 
@@ -394,16 +398,21 @@ struct CanvasView: View {
         storeMounted = true
         moveID += 1
         let id = moveID
-        withAnimation(Motion.camera) {
-            if next == .store { focus = 0 }
-            screen = next
-            rise = next == .store ? 1 : 0
-        } completion: {
-            // 走完了、中间也没有再开始拖或另一段动画，才把存放处收起来（在存放处时它照样因为 `screen` 留着）。
-            if id == moveID {
+        if next == .store && focus != 0 { withAnimation(Motion.camera) { focus = 0 } }
+        screen = next
+        // `rise` 从现在的值一帧一帧走到终点，和手指拖动时一样直接改值，两边的画面和罐子每一帧都对得上。
+        let from = rise, to: CGFloat = next == .store ? 1 : 0
+        riseGlide.run { time in
+            let (progress, settled) = Motion.cameraCurve(at: time)
+            var instant = Transaction()
+            instant.disablesAnimations = true
+            withTransaction(instant) { rise = settled ? to : from + (to - from) * CGFloat(progress) }
+            // 走完了、中间也没有再开始拖或另一段，才把存放处收起来（在存放处时它照样因为 `screen` 留着）。
+            if settled && id == moveID {
                 storeMounted = false
                 coasting = false
             }
+            return settled
         }
     }
 
@@ -430,9 +439,16 @@ struct CanvasView: View {
     private func turn(to next: Screen, speed: CGFloat) {
         goHome?.cancel()
         sideFrom = nil
-        withAnimation(Motion.release(speed: speed)) {
-            screen = next
-            side = next == .settings ? 1 : 0
+        screen = next
+        // 和上下进出存放处一样，`side` 一帧一帧走到终点，不交给 SwiftUI 的动画：
+        // 交给动画时，从设置返回松手那一帧罐子会直接跳到正中间，存放处却还在从左边进来。
+        let from = side, to: CGFloat = next == .settings ? 1 : 0
+        sideGlide.run { time in
+            let (progress, settled) = Motion.cameraCurve(at: time, speed: Double(speed))
+            var instant = Transaction()
+            instant.disablesAnimations = true
+            withTransaction(instant) { side = settled ? to : from + (to - from) * CGFloat(progress) }
+            return settled
         }
     }
 
@@ -453,6 +469,7 @@ struct CanvasView: View {
                         return
                     }
                     goHome?.cancel()
+                    sideGlide.stop()
                     sideFrom = side
                 }
                 var instant = Transaction()
