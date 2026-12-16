@@ -28,6 +28,8 @@ struct CanvasView: View {
     @State private var settling: Settling?
     /// 手指正在上下拖的距离。往上为负。松手或被系统打断时自己回到 0，回去时带弹簧。
     @GestureState(resetTransaction: Transaction(animation: Motion.camera)) private var pull: CGFloat = 0
+    /// 手指正在左右拖的距离，往左为负。拖不过去的方向打了折扣，像拉橡皮筋。
+    @GestureState(resetTransaction: Transaction(animation: Motion.camera)) private var slide: CGFloat = 0
     /// 存放处画面里罐子该放的位置，由存放处报上来。还没打开过时按估算。
     @State private var storeSlot: CGRect?
 
@@ -130,16 +132,34 @@ struct CanvasView: View {
             // 在今天的板子上拖是花钱，所以只认板子以外开始的。
             .simultaneousGesture(
                 DragGesture(minimumDistance: 12)
+                    // 一次拖动只走一个方向：先竖着走就是上下，先横着走就是左右看几天。
                     .updating($pull) { value, pull, _ in
                         guard canPull(from: value.startLocation, size: size, side: side) else { return }
-                        // 先横着走的不算，免得和左右看几天、翻月历打架。
-                        if pull == 0 && abs(value.translation.height) < abs(value.translation.width) { return }
+                        if pull == 0 && (slide != 0 || abs(value.translation.height) <= abs(value.translation.width)) { return }
                         pull = screen == .today ? min(0, value.translation.height) : max(0, value.translation.height)
                     }
+                    .updating($slide) { value, slide, _ in
+                        guard canSlide(from: value.startLocation, size: size, side: side) else { return }
+                        if slide == 0 && (pull != 0 || abs(value.translation.width) <= abs(value.translation.height)) { return }
+                        let dx = value.translation.width
+                        slide = canMove(forward: dx < 0) ? dx : dx * 0.25
+                    }
                     .onEnded { value in
+                        let dx = value.translation.width, dy = value.translation.height
+                        if abs(dx) > abs(dy) {
+                            guard canSlide(from: value.startLocation, size: size, side: side) else { return }
+                            let toward = value.predictedEndTranslation.width
+                            guard abs(toward) > size.width * 0.25 || abs(dx) > size.width * 0.4 else { return }
+                            if toward < 0 {
+                                look(towards: focus + 1)
+                            } else if focus > 0 {
+                                look(towards: focus - 1)
+                            }
+                            return
+                        }
                         guard canPull(from: value.startLocation, size: size, side: side) else { return }
                         let toward = screen == .today ? -value.predictedEndTranslation.height : value.predictedEndTranslation.height
-                        let moved = screen == .today ? -value.translation.height : value.translation.height
+                        let moved = screen == .today ? -dy : dy
                         guard moved > 0, toward > size.height * 0.3 || moved > size.height * 0.45 else { return }
                         go(screen == .today ? .store : .today)
                     }
@@ -167,8 +187,11 @@ struct CanvasView: View {
 
     private func days(side: CGFloat, in size: CGSize) -> some View {
         let settingUp = budget.needsSetup
+        // 左右拖时，几天一起跟着手指走，拖满一格的距离正好换一天。
+        let shift = slide / neighbour(side: side, width: size.width)
         return ForEach(max(0, focus - 1)...(focus + 2), id: \.self) { ahead in
-            let place = CGFloat(ahead - focus)
+            let place = CGFloat(ahead - focus) + shift
+            let near = min(1, abs(place))
             let day = budget.today + ahead
             DayBoard(skin: skin, day: day, side: side, active: ahead == focus, spendable: spendable(day), draft: draft,
                      longPressed: ahead == 0 ? { pickSkin() } : nil) {
@@ -186,8 +209,8 @@ struct CanvasView: View {
                         .accessibilityIdentifier(ahead > focus ? "next-day" : "previous-day")
                 }
             }
-            .scaleEffect(abs(place) < 0.5 ? 1 : 0.66)
-            .opacity(abs(place) < 0.5 ? 1 : 0.8)
+            .scaleEffect(1 - 0.34 * near)
+            .opacity(1 - 0.2 * near)
             .opacity(settingUp && (ahead > 0 || draft == nil) ? 0 : 1)
             .offset(x: settingUp && draft == nil ? size.width : 0)
             .allowsHitTesting(!settingUp)
@@ -198,8 +221,26 @@ struct CanvasView: View {
 
     /// 相邻的一天缩小后只露出约 30 点的边。
     private func x(of place: CGFloat, side: CGFloat, width: CGFloat) -> CGFloat {
-        let neighbour = width / 2 + side * 0.33 - 30
-        return width / 2 + place * neighbour
+        width / 2 + place * neighbour(side: side, width: width)
+    }
+
+    /// 相邻两天中心的距离。
+    private func neighbour(side: CGFloat, width: CGFloat) -> CGFloat {
+        width / 2 + side * 0.33 - 30
+    }
+
+    /// 能不能从这里开始左右拖。今天的板子上是花钱的地方，不算；两边露出的几天和板子上下的空白都算。
+    private func canSlide(from start: CGPoint, size: CGSize, side: CGFloat) -> Bool {
+        guard screen == .today, pull == 0, !picking, settling == nil, !budget.needsSetup, !budget.unreadable else { return false }
+        let onBoard = abs(start.x - size.width / 2) < side / 2 && abs(start.y - size.height * 0.385) < side / 2
+        return !onBoard
+    }
+
+    /// 往这个方向能不能真的换一天：往前要等前面的花完（同点明天），往回最多回到今天。过去的日子锁定，不显示。
+    private func canMove(forward: Bool) -> Bool {
+        guard forward else { return focus > 0 }
+        guard let open = budget.ledger.openDay(today: budget.today) else { return false }
+        return open > focusDay
     }
 
     private func spendable(_ day: Day) -> Bool {

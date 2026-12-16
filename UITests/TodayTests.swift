@@ -91,4 +91,23 @@ final class TodayTests: XCTestCase {
         launch(now: "2026-12-17T09:00:00+08:00", seed: false)
         expect("8 份，¥160")
     }
+
+    /// 在板子以外左右拖：跟点两边露出的几天一样。今天没花完拖不过去，往回最多到今天。
+    func testDraggingSidewaysOutsideTheBoardChangesTheDay() {
+        launch()
+        func drag(from: CGFloat, to: CGFloat) {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.12))
+            start.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: to, dy: 0.12)))
+        }
+        drag(from: 0.85, to: 0.15)
+        expect("9 份，¥180", "今天没花完，拖不过去")
+        for index in 0..<9 { wedge(index).tap() }
+        expect("0 份，¥0")
+        drag(from: 0.85, to: 0.15)
+        expect("9 份，¥180", "到了明天")
+        drag(from: 0.15, to: 0.85)
+        expect("0 份，¥0", "回到今天")
+        drag(from: 0.15, to: 0.85)
+        expect("0 份，¥0", "过去的日子不显示")
+    }
 }
