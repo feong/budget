@@ -26,6 +26,10 @@ struct CanvasView: View {
     @State private var screen = Screen.today
     /// 正在播的零点结算。
     @State private var settling: Settling?
+    /// 手指正在上下拖的距离。往上为负。松手或被系统打断时自己回到 0，回去时带弹簧。
+    @GestureState(resetTransaction: Transaction(animation: Motion.camera)) private var pull: CGFloat = 0
+    /// 存放处画面里罐子该放的位置，由存放处报上来。还没打开过时按估算。
+    @State private var storeSlot: CGRect?
 
     private var skin: any Skin { Skins.skin((draftSkin ?? budget.ledger.skin).skin(on: budget.today)) }
     private var focusDay: Day { budget.today + focus }
@@ -35,6 +39,8 @@ struct CanvasView: View {
         GeometryReader { proxy in
             let size = proxy.size
             let side = min(size.width * 0.88, size.height * 0.46)
+            // 镜头在今天（0）和存放处（1）之间的位置，拖动时跟着手指。
+            let rise = progress(height: size.height)
             ZStack {
                 skin.palette.backdrop(scheme).ignoresSafeArea()
                 if budget.unreadable {
@@ -48,9 +54,9 @@ struct CanvasView: View {
                         // 挑皮肤时，今天的画面缩小退开，让位给一排卡片。
                         .scaleEffect(picking ? 0.82 : 1)
                         .opacity(picking ? 0 : 1)
-                        .offset(y: away ? -size.height : 0)
-                        .opacity(away && reduceMotion ? 0 : 1)
-                        .allowsHitTesting(!away)
+                        .offset(y: still ? 0 : -rise * size.height)
+                        .opacity(reduceMotion ? 1 - rise : 1)
+                        .allowsHitTesting(!away && pull == 0)
                         .accessibilityHidden(away)
                 }
                 if budget.needsSetup {
@@ -74,24 +80,27 @@ struct CanvasView: View {
                     reading.position(x: size.width / 2, y: size.height * 0.385 + side / 2 + size.height * 0.115)
                         // 等设置里的按钮退场了再出来。
                         .transition(.opacity.animation(Motion.camera.delay(0.16)))
-                        .offset(y: away ? -size.height : 0)
-                        .opacity(away && reduceMotion ? 0 : 1)
-                        .allowsHitTesting(!away)
+                        .offset(y: still ? 0 : -rise * size.height)
+                        .opacity(reduceMotion ? 1 - rise : 1)
+                        .allowsHitTesting(!away && pull == 0)
                         .accessibilityHidden(away)
-                    // 露出的罐口不跟着往上走：往上走会停在屏幕顶上，和存放处里的罐子成了两个。
-                    // 它留在原地淡出，存放处从下面升上来接替它。
-                    storePeek(in: size)
-                        .transition(.offset(y: 160))
-                        .opacity(away ? 0 : 1)
-                        .allowsHitTesting(!away)
-                        .accessibilityHidden(away)
-                    switch screen {
-                    case .today:
-                        EmptyView()
-                    case .store:
-                        StoreScreen(skin: skin) { go(.today) } settings: { go(.settings) }
-                            .transition(rise)
+                    if screen == .store || (screen == .today && pull < 0) {
+                        StoreScreen(skin: skin) { go(.today) } settings: { go(.settings) } placed: { storeSlot = $0 }
+                            .offset(y: still ? 0 : (1 - rise) * size.height)
+                            .opacity(reduceMotion ? rise : 1)
+                            .allowsHitTesting(screen == .store && pull == 0)
+                            .transition(storeTransition)
                             .zIndex(1)
+                    }
+                    // 只有一个罐子：今天底下露出的那截，和存放处里的是同一个，跟着手指从一个位置平滑移到另一个位置。
+                    if screen == .today || screen == .store {
+                        jar(in: size, rise: rise)
+                            .transition(.asymmetric(insertion: .offset(y: 160), removal: .opacity))
+                            .zIndex(1.5)
+                    }
+                    switch screen {
+                    case .today, .store:
+                        EmptyView()
                     case .settings:
                         SettingsView(skin: skin) { go(.editPlan) } pickSkin: { pickSkin() } close: { go(.store) }
                             .transition(sideways)
@@ -117,14 +126,24 @@ struct CanvasView: View {
                     .zIndex(3)
                 }
             }
-            // 在今天的画面底下往上滑，到存放处。从板子上往上甩是花掉一份，所以只认板子下面开始的。
-            .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
-                let up = -value.translation.height, across = abs(value.translation.width)
-                guard screen == .today, !picking, !budget.needsSetup, !budget.unreadable,
-                      value.startLocation.y > size.height * 0.385 + side / 2,
-                      up > 80, up > across * 1.5 else { return }
-                go(.store)
-            })
+            // 上下拖：今天往上拖出存放处，存放处往下拖回今天，画面跟着手指走，松手看拖了多远、甩得多快决定去留。
+            // 在今天的板子上拖是花钱，所以只认板子以外开始的。
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 12)
+                    .updating($pull) { value, pull, _ in
+                        guard canPull(from: value.startLocation, size: size, side: side) else { return }
+                        // 先横着走的不算，免得和左右看几天、翻月历打架。
+                        if pull == 0 && abs(value.translation.height) < abs(value.translation.width) { return }
+                        pull = screen == .today ? min(0, value.translation.height) : max(0, value.translation.height)
+                    }
+                    .onEnded { value in
+                        guard canPull(from: value.startLocation, size: size, side: side) else { return }
+                        let toward = screen == .today ? -value.predictedEndTranslation.height : value.predictedEndTranslation.height
+                        let moved = screen == .today ? -value.translation.height : value.translation.height
+                        guard moved > 0, toward > size.height * 0.3 || moved > size.height * 0.45 else { return }
+                        go(screen == .today ? .store : .today)
+                    }
+            )
         }
         .ignoresSafeArea(.keyboard)
         .onChange(of: phase) { _, phase in if phase == .active { budget.refresh() } }
@@ -209,6 +228,30 @@ struct CanvasView: View {
     /// 镜头离开了今天。
     private var away: Bool { screen != .today }
 
+    /// 减弱动态效果且没在拖：不移动，只淡入淡出。
+    private var still: Bool { reduceMotion && pull == 0 }
+
+    /// 0 是今天，1 是存放处。拖动时在两者之间。
+    private func progress(height: CGFloat) -> CGFloat {
+        let base: CGFloat = screen == .today ? 0 : 1
+        guard height > 0 else { return base }
+        return min(1, max(0, base - pull / height))
+    }
+
+    /// 能不能从这里开始上下拖。今天的板子上是花钱的地方，不算。
+    private func canPull(from start: CGPoint, size: CGSize, side: CGFloat) -> Bool {
+        guard !picking, settling == nil, !budget.needsSetup, !budget.unreadable else { return false }
+        switch screen {
+        case .today:
+            let center = size.height * 0.385
+            return start.y < center - side / 2 || start.y > center + side / 2
+        case .store:
+            return true
+        case .settings, .editPlan:
+            return false
+        }
+    }
+
     private func go(_ next: Screen) {
         goHome?.cancel()
         withAnimation(Motion.camera) {
@@ -217,8 +260,8 @@ struct CanvasView: View {
         }
     }
 
-    /// 存放处从下面升上来；减弱动态效果时只淡入淡出。
-    private var rise: AnyTransition { reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity) }
+    /// 用按钮进出存放处时，它从下面升上来；减弱动态效果时只淡入淡出。拖动时位置由手指决定，用不到这个。
+    private var storeTransition: AnyTransition { reduceMotion ? .opacity : .move(edge: .bottom) }
     private var sideways: AnyTransition {
         reduceMotion ? .opacity : .asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity),
                                              removal: .move(edge: .trailing).combined(with: .opacity))
@@ -310,18 +353,31 @@ struct CanvasView: View {
 
     // MARK: 存放处露出的一截
 
-    private func storePeek(in size: CGSize) -> some View {
+    /// 存放处的罐子（羊圈、保险柜）。`rise` 为 0 时只在今天的画面底下露出一截，为 1 时停在存放处画面里，中间按比例走。
+    /// 两头都跟着各自的画面上下移，所以拖动时和两边的画面始终对得上。
+    private func jar(in size: CGSize, rise: CGFloat) -> some View {
         let period = budget.ledger.plan(on: budget.today)?.period(containing: budget.today)
         let saved = budget.ledger.saved(since: period?.start, before: budget.today)
+        let slot = storeSlot ?? StoreScreen.estimatedSlot(in: size)
+        let peekScale: CGFloat = 0.86, slotScale = slot.height / StoreView.size.height
+        // 露出的位置随今天往上走，存放处里的位置随存放处从下面升上来。
+        let peekY = size.height + 78 - rise * size.height
+        let slotY = slot.midY + (1 - rise) * size.height
+        let at = still ? (screen == .store ? 1 : 0) : rise
         // 点罐口也能进存放处。
         return Button { go(.store) } label: {
             StoreView(skin: skin, portions: saved.portions)
-                .scaleEffect(0.86)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .scaleEffect(peekScale + (slotScale - peekScale) * at)
+        .position(x: size.width / 2 + (slot.midX - size.width / 2) * at,
+                  y: still ? (screen == .store ? slot.midY : size.height + 78) : peekY + (slotY - peekY) * at)
+        // 减弱动态效果时不移动，直接换位置。
+        .transaction { if still { $0.animation = nil } }
+        .allowsHitTesting(screen == .today && pull == 0)
         .accessibilityLabel("store.open")
         .accessibilityIdentifier("store")
-        .position(x: size.width / 2, y: size.height + 78)
+        .accessibilityHidden(away)
     }
 }

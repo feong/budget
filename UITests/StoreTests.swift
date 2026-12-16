@@ -51,6 +51,12 @@ final class StoreTests: XCTestCase {
 
         app.swipeDown()
         XCTAssertTrue(board.waitForExistence(timeout: 5))
+        XCTAssertFalse(total.waitForExistence(timeout: 1))
+
+        // 拖一小段慢慢松手：画面跟着走一点，再弹回今天。
+        bottom.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)),
+                     withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertFalse(total.waitForExistence(timeout: 1.5), "拖得不够远，应该回到今天")
         XCTAssertTrue(board.isHittable)
         XCTAssertFalse(total.exists)
 

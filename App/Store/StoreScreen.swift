@@ -2,13 +2,15 @@ import BiteCore
 import BiteSkins
 import SwiftUI
 
-/// 存放处：今天的画面往上滑，或者点底下露出的罐口进来；往下滑回去。
+/// 存放处：今天的画面往上拖，或者点底下露出的罐口进来；往下拖回去。拖的时候画面跟着手指走，手势在 `CanvasView`。
 /// 上面是一共存下多少，中间是存放处本身（这一期存下的每一份都画出来），下面是每天存下几份的小月历。
 /// 存下的没有取出的入口。设置的齿轮只放在这里。
 struct StoreScreen: View {
     var skin: any Skin
     var close: () -> Void
     var settings: () -> Void
+    /// 报出罐子该放的位置（本画面的坐标）。罐子本身由 `CanvasView` 画，好和今天底下露出的那截是同一个。
+    var placed: (CGRect) -> Void = { _ in }
 
     @Environment(Budget.self) private var budget
     @Environment(\.colorScheme) private var scheme
@@ -58,10 +60,10 @@ struct StoreScreen: View {
                     .opacity(0.55)
                     .accessibilityHidden(true)
 
-                StoreView(skin: skin, portions: thisPeriod.portions)
-                    .frame(width: StoreView.size.width, height: StoreView.size.height)
-                    .scaleEffect(scale)
+                // 罐子的空位。
+                Color.clear
                     .frame(width: StoreView.size.width * scale, height: StoreView.size.height * scale)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("store")) } action: { placed($0) }
                     .padding(.top, 16)
                     .accessibilityHidden(true)
                 Text("store.period \(thisPeriod.portions) \(thisPeriod.amount.money(currency))")
@@ -77,15 +79,22 @@ struct StoreScreen: View {
             }
             .foregroundStyle(ink)
             .frame(width: proxy.size.width, height: proxy.size.height)
+            .coordinateSpace(.named("store"))
         }
         .fontDesign(.rounded)
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        // 有底色，拖动时盖住下面的今天。往下拖回今天的手势在画布上，跟着手指走；左上角的按钮也能回去。
+        .background { skin.palette.backdrop(scheme).ignoresSafeArea() }
         .contentShape(Rectangle())
-        // 往下滑回到今天。按钮也能回去，滑只是捷径。
-        .gesture(DragGesture(minimumDistance: 24).onEnded { value in
-            let down = value.translation.height, across = abs(value.translation.width)
-            if down > 80 && down > across * 1.5 { close() }
-        })
+    }
+}
+
+extension StoreScreen {
+    /// 还没打开过存放处时，罐子位置的估算：顶栏、总额和一行小字下面。
+    @MainActor static func estimatedSlot(in size: CGSize) -> CGRect {
+        let scale = min(1, size.height * 0.3 / StoreView.size.height, size.width * 0.7 / StoreView.size.width)
+        let width = StoreView.size.width * scale, height = StoreView.size.height * scale
+        return CGRect(x: (size.width - width) / 2, y: 150, width: width, height: height)
     }
 }
 
