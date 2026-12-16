@@ -14,6 +14,9 @@ struct CanvasView: View {
     /// 镜头对着今天往后第几天。
     @State private var focus = 0
     @State private var goHome: Task<Void, Never>?
+    /// 手指正在左右拖，或刚拖完一小会儿。这时两边露出的几天不当作被点了：快速一甩手指可能还停在旁边那块上，
+    /// 按钮会以为是点，跳到能花的那天，和拖动的换一天叠在一起，镜头就多跳一格。
+    @State private var swiping = false
     /// 往后去不了时，被拒的那一天轻轻晃一下。按第几天各记各的次数，只有被拒的那块会晃。
     @State private var nudges: [Int: Int] = [:]
     /// 设置的最后一步正在试的分法。今天的橘子先按它来画，点"开始"后还是同一个橘子。
@@ -170,6 +173,7 @@ struct CanvasView: View {
                     // 一次拖动只走一个方向：先竖着走就是上下，先横着走就是左右看几天。
                     .updating($pulling) { _, pulling, _ in pulling = true }
                     .onChanged { value in
+                        if !swiping && abs(value.translation.width) > 8 { swiping = true }
                         guard canPull(from: value.startLocation, size: size, side: side) else { return }
                         if dragFrom == nil && (slide != 0 || abs(value.translation.height) <= abs(value.translation.width)) { return }
                         follow(value.translation.height, height: size.height)
@@ -181,6 +185,13 @@ struct CanvasView: View {
                         slide = canMove(forward: dx < 0) ? dx : dx * 0.25
                     }
                     .onEnded { value in
+                        if swiping {
+                            // 等按钮那边的松手也过去了，再让两边的几天能点。
+                            Task { @MainActor in
+                                try? await Task.sleep(for: .milliseconds(350))
+                                swiping = false
+                            }
+                        }
                         if dragFrom != nil { return release(value, height: size.height) }
                         let dx = value.translation.width, dy = value.translation.height
                         guard abs(dx) > abs(dy), canSlide(from: value.startLocation, size: size, side: side) else { return }
@@ -201,6 +212,13 @@ struct CanvasView: View {
                     }
             )
             .onChange(of: pulling) { _, now in
+                // 被系统打断时没有松手的回调，这里也把左右拖的标记收回来。
+                if !now && swiping {
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(350))
+                        if !pulling { swiping = false }
+                    }
+                }
                 guard !now, dragFrom != nil else { return }
                 // 手势结束时这个标记会比松手的回调先复位。等一会儿松手还没收尾，才算被系统打断：
                 // 同样从当时的位置出发，退回原来的画面。
@@ -259,7 +277,7 @@ struct CanvasView: View {
             } animation: { _ in .spring(duration: 0.14, bounce: 0) }
             .overlay {
                 if abs(ahead - focus) == 1 {
-                    Button { look(towards: ahead) } label: { Color.clear.contentShape(Rectangle()) }
+                    Button { if !swiping { look(towards: ahead) } } label: { Color.clear.contentShape(Rectangle()) }
                         .accessibilityLabel(ahead > focus ? "board.next" : "board.back")
                         .accessibilityIdentifier(ahead > focus ? "next-day" : "previous-day")
                 }
