@@ -58,8 +58,8 @@ targets:
         CODE_SIGN_ENTITLEMENTS: App/App.entitlements
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
         ENABLE_PREVIEWS: YES
-        # 图标还没画。加进 Assets.xcassets 后改成 AppIcon。
-        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+        # 图标由 Design/AppIcon/make_icon.py 生成：浅色、深色、着色三版。
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
   LeaveABiteUITests:
     type: bundle.ui-testing
     platform: iOS
