@@ -98,7 +98,7 @@ extension StoreScreen {
     }
 }
 
-/// 每天存下几份的小月历，可以往前翻。今天和以后还没结算；以后的日子里已经提前用掉的，画一个灰色的饼，用掉多少就填多少，用完是整个实心。
+/// 每天存下几份的小月历，可以往前翻。今天和以后还没结算；以后的日子里已经提前用掉的，用圆圈套住日期，用掉几成圆圈就合上几成，用完是一个合上的圆圈。
 /// 提前用到了下个月时，也能往后翻到那个月。
 struct MonthCalendar: View {
     var ledger: Ledger
@@ -152,7 +152,21 @@ struct MonthCalendar: View {
         return VStack(spacing: 1) {
             Text(day.parts.day, format: .number)
                 .font(.system(size: 11, weight: day == today ? .bold : .medium, design: .rounded))
-                .opacity(day == today ? 0.9 : 0.45)
+                .opacity(day == today ? 0.9 : used == nil ? 0.45 : 0.75)
+                .overlay {
+                    if let used {
+                        // 提前用掉的：圆圈套住日期，从正上方顺时针，用掉几成就合上几成；底下垫一圈淡的，只用一份也看得出。
+                        ZStack {
+                            Circle().stroke(ink.opacity(0.12), lineWidth: 2)
+                            Circle()
+                                .trim(from: 0, to: Double(used) / Double(max(whole, 1)))
+                                .stroke(ink.opacity(0.55), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                                .rotationEffect(.degrees(-90))
+                        }
+                        .frame(width: 22, height: 22)
+                        .transition(.opacity)
+                    }
+                }
             ZStack {
                 if let saved, saved > 0 {
                     // 圆点越大，那天存下越多。
@@ -162,16 +176,6 @@ struct MonthCalendar: View {
                         .foregroundStyle(.white)
                 } else if saved == 0 {
                     Circle().strokeBorder(ink.opacity(0.18), lineWidth: 1).frame(width: 10, height: 10)
-                } else if let used {
-                    // 提前用掉的：灰色描边里填一块饼，用掉几成填几成，和存下的彩色圆点分开。
-                    ZStack {
-                        Circle().strokeBorder(ink.opacity(0.4), lineWidth: 1.5)
-                        Wedge(fraction: Double(used) / Double(max(whole, 1)))
-                            .fill(ink.opacity(0.4))
-                            .padding(3)
-                    }
-                    .frame(width: 18, height: 18)
-                    .transition(.scale.combined(with: .opacity))
                 }
             }
             .frame(height: 24)
@@ -215,27 +219,5 @@ struct MonthCalendar: View {
         let months = parts.year * 12 + parts.month - 1 - monthsBack
         let year = months >= 0 ? months / 12 : (months - 11) / 12
         return Day(year, months - year * 12 + 1, 1)
-    }
-}
-
-/// 从正上方顺时针填到 `fraction`（0…1）的一块饼。
-private struct Wedge: Shape {
-    var fraction: Double
-
-    var animatableData: Double {
-        get { fraction }
-        set { fraction = newValue }
-    }
-
-    func path(in rect: CGRect) -> Path {
-        let f = min(max(fraction, 0), 1)
-        if f >= 1 { return Path(ellipseIn: rect) }
-        let center = CGPoint(x: rect.midX, y: rect.midY)
-        var path = Path()
-        path.move(to: center)
-        path.addArc(center: center, radius: min(rect.width, rect.height) / 2,
-                    startAngle: .degrees(-90), endAngle: .degrees(-90 + 360 * f), clockwise: false)
-        path.closeSubpath()
-        return path
     }
 }
