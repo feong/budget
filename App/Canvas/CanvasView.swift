@@ -14,8 +14,8 @@ struct CanvasView: View {
     /// 镜头对着今天往后第几天。
     @State private var focus = 0
     @State private var goHome: Task<Void, Never>?
-    /// 今天还没花完就去点明天时，今天的轻轻晃一下。
-    @State private var nudge = 0
+    /// 往后去不了时，被拒的那一天轻轻晃一下。按第几天各记各的次数，只有被拒的那块会晃。
+    @State private var nudges: [Int: Int] = [:]
     /// 设置的最后一步正在试的分法。今天的橘子先按它来画，点"开始"后还是同一个橘子。
     @State private var draft: Plan?
     /// 设置最后一步正在试的皮肤。点"开始"时才记进账本。
@@ -154,6 +154,8 @@ struct CanvasView: View {
                         let toward = value.predictedEndTranslation.width
                         guard abs(toward) > size.width * 0.25 || abs(dx) > size.width * 0.4 else { return }
                         if toward < 0 {
+                            // 已经在最后一个能去的日子上，就留在这里，橡皮筋弹回原处，不跳回今天。
+                            guard canMove(forward: true) else { return stay() }
                             look(towards: focus + 1)
                         } else if focus > 0 {
                             look(towards: focus - 1)
@@ -204,7 +206,7 @@ struct CanvasView: View {
             } blocked: {
                 refuse()
             }
-            .phaseAnimator([0, -7, 6, -3, 0], trigger: ahead == 0 ? nudge : 0) { view, x in
+            .phaseAnimator([0, -7, 6, -3, 0], trigger: nudges[ahead, default: 0]) { view, x in
                 view.offset(x: x)
             } animation: { _ in .spring(duration: 0.14, bounce: 0) }
             .overlay {
@@ -258,8 +260,8 @@ struct CanvasView: View {
             withAnimation(Motion.camera) { focus = ahead }
             return
         }
-        // 今天没花完，后面的先不能动。
-        guard let open = budget.ledger.openDay(today: budget.today), open > focusDay else { return refuse() }
+        // 前面的没花完，后面的先不能动。镜头留在原处轻晃一下，不跳回今天。
+        guard let open = budget.ledger.openDay(today: budget.today), open > focusDay else { return stay() }
         withAnimation(Motion.camera) { focus = open - budget.today }
     }
 
@@ -361,8 +363,13 @@ struct CanvasView: View {
     }
 
     private func refuse() {
-        nudge += 1
+        nudges[0, default: 0] += 1
         if focus != 0 { withAnimation(Motion.camera) { focus = 0 } }
+    }
+
+    /// 往后去不了：镜头停在正看着的这一天，它轻轻晃一下。
+    private func stay() {
+        nudges[focus, default: 0] += 1
     }
 
     /// 用了后面的日子，停一会儿让人看清缺口，再回到今天。

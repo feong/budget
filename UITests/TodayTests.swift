@@ -117,6 +117,8 @@ final class TodayTests: XCTestCase {
         expect("0 份，¥0")
         drag(from: 0.85, to: 0.15)
         expect("9 份，¥180", "到了明天")
+        drag(from: 0.85, to: 0.15)
+        expect("9 份，¥180", "明天是最后一个能去的日子，再往后拖停在明天，不弹回今天")
         drag(from: 0.15, to: 0.85)
         expect("0 份，¥0", "回到今天")
         drag(from: 0.15, to: 0.85)
