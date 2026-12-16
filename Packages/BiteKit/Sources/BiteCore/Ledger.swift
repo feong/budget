@@ -1,0 +1,140 @@
+import Foundation
+
+/// 某一天的第几份，从 0 数起。
+public struct Slot: Hashable, Codable, Sendable {
+    public var day: Day
+    public var index: Int
+
+    public init(_ day: Day, _ index: Int) {
+        self.day = day
+        self.index = index
+    }
+}
+
+/// 全部状态：用过的分法，和哪天的第几份在什么时候花掉了。其余数字都由此算出。
+public struct Ledger: Equatable, Codable, Sendable {
+    public static let currentVersion = 1
+
+    public private(set) var version = Ledger.currentVersion
+    public private(set) var plans: [Plan] = []
+    public private(set) var spent: [Day: [Int: Date]] = [:]
+    public var skin: SkinChoice = .fixed(.orange)
+    /// 零点结算动画已经播到哪一天（不含）。只影响画面，不影响账。
+    public var settledBefore: Day?
+
+    public init() {}
+
+    // MARK: 某一天
+
+    public func plan(on day: Day) -> Plan? {
+        plans.last { $0.from <= day }
+    }
+
+    public func portions(on day: Day) -> Int {
+        plan(on: day)?.portions(on: day) ?? 0
+    }
+
+    public func spentIndexes(on day: Day) -> Set<Int> {
+        Set(spent[day]?.keys.filter { $0 < portions(on: day) } ?? [])
+    }
+
+    public func left(on day: Day) -> Int {
+        portions(on: day) - spentIndexes(on: day).count
+    }
+
+    public func leftAmount(on day: Day) -> Decimal {
+        Decimal(left(on: day)) * (plan(on: day)?.portion ?? 0)
+    }
+
+    // MARK: 花和放回
+
+    /// 最多往后借多远，只是防止没有份额时一直找下去。
+    static let horizon = 366
+
+    /// 现在能动的是哪一天：今天，或者今天花完后最近一个还有剩的日子。
+    public func openDay(today: Day) -> Day? {
+        (0..<Self.horizon).lazy.map { today + $0 }.first { left(on: $0) > 0 }
+    }
+
+    /// 花掉指定的一份。前面的日子还有剩时不能动后面的，过去的日子已锁定。
+    @discardableResult
+    public mutating func spend(_ slot: Slot, today: Day, at now: Date) -> Bool {
+        guard slot.day == openDay(today: today),
+              (0..<portions(on: slot.day)).contains(slot.index),
+              spent[slot.day]?[slot.index] == nil
+        else { return false }
+        spent[slot.day, default: [:]][slot.index] = now
+        return true
+    }
+
+    /// 连花几份，从今天起按顺序往后取。返回实际花掉的。
+    @discardableResult
+    public mutating func spend(_ count: Int = 1, today: Day, at now: Date) -> [Slot] {
+        var taken: [Slot] = []
+        while taken.count < count, let day = openDay(today: today) {
+            let used = spentIndexes(on: day)
+            guard let index = (0..<portions(on: day)).first(where: { !used.contains($0) }) else { break }
+            let slot = Slot(day, index)
+            guard spend(slot, today: today, at: now) else { break }
+            taken.append(slot)
+        }
+        return taken
+    }
+
+    /// 放回一份。只能放回今天和之后的。
+    @discardableResult
+    public mutating func putBack(_ slot: Slot, today: Day) -> Bool {
+        guard slot.day >= today, spent[slot.day]?.removeValue(forKey: slot.index) != nil else { return false }
+        if spent[slot.day]?.isEmpty == true { spent[slot.day] = nil }
+        return true
+    }
+
+    /// 最近花掉、还能放回的那一份。
+    public func lastSpent(today: Day) -> Slot? {
+        spent.filter { $0.key >= today }
+            .flatMap { day, slots in slots.map { (slot: Slot(day, $0.key), at: $0.value) } }
+            .max { ($0.at, $0.slot.day, $0.slot.index) < ($1.at, $1.slot.day, $1.slot.index) }?
+            .slot
+    }
+
+    /// 已经提前用掉的以后几天的份数。
+    public func borrowed(today: Day) -> Int {
+        spent.keys.filter { $0 > today }.reduce(0) { $0 + spentIndexes(on: $1).count }
+    }
+
+    // MARK: 存下的
+
+    /// 过去某一天存下几份。今天和以后返回 nil，因为还没结算。
+    public func savedPortions(on day: Day, today: Day) -> Int? {
+        day < today && plan(on: day) != nil ? left(on: day) : nil
+    }
+
+    /// 从 `start`（缺省为第一天）到昨天一共存下多少，含每天的零头。
+    public func saved(since start: Day? = nil, before end: Day) -> (portions: Int, amount: Decimal) {
+        guard let first = plans.first?.from else { return (0, 0) }
+        var portions = 0, amount: Decimal = 0
+        var day = max(first, start ?? first)
+        while day < end {
+            portions += left(on: day)
+            amount += leftAmount(on: day) + (plan(on: day)?.change(on: day) ?? 0)
+            day = day + 1
+        }
+        return (portions, amount)
+    }
+
+    // MARK: 改分法
+
+    /// 新分法从哪天起生效：今天及以后都没动过就是今天，否则是最后一个动过的日子的第二天。
+    public func nextPlanStart(today: Day) -> Day {
+        guard let last = spent.keys.filter({ $0 >= today }).max() else { return today }
+        return last + 1
+    }
+
+    public mutating func adopt(_ plan: Plan, today: Day) {
+        var plan = plan
+        plan.from = nextPlanStart(today: today)
+        plans.removeAll { $0.from >= plan.from }
+        plans.append(plan)
+        if settledBefore == nil { settledBefore = today }
+    }
+}

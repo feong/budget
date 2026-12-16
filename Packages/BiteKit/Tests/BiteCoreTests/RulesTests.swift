@@ -1,0 +1,237 @@
+import Foundation
+import Testing
+@testable import BiteCore
+
+func makePlan(_ spendable: Decimal = 6000, payday: Int = 1, portion: Decimal = 20) -> Plan {
+    Plan(from: Day(2026, 1, 1), income: spendable + 2000, reserved: 2000, payday: payday, portion: portion, currency: "CNY")
+}
+
+func makeLedger(_ plan: Plan = makePlan(), today: Day = Day(2026, 12, 16)) -> Ledger {
+    var ledger = Ledger()
+    ledger.adopt(plan, today: today)
+    return ledger
+}
+
+let now = Date(timeIntervalSince1970: 1_797_000_000)
+
+@Suite struct DayTests {
+    @Test func roundTripsThroughText() {
+        for text in ["2026-12-16", "2028-02-29", "1999-01-01"] {
+            #expect(Day(text)?.description == text)
+        }
+        for text in ["2027-02-29", "2026-13-01", "2026-1", "x", "2026-04-31", "-1-01-01"] {
+            #expect(Day(text) == nil, "\(text)")
+        }
+    }
+
+    @Test func agreesWithTheSystemCalendar() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        for number in stride(from: -40_000, to: 60_000, by: 7) {
+            let day = Day(number: number)
+            let c = calendar.dateComponents([.year, .month, .day, .weekday], from: day.utcDate)
+            #expect(day.parts == (c.year!, c.month!, c.day!))
+            #expect(day.weekday == c.weekday)
+            #expect(Day(c.year!, c.month!, c.day!) == day)
+        }
+    }
+
+    @Test func dependsOnTimeZone() {
+        let instant = Date(timeIntervalSince1970: 1_797_436_800) // 2026-12-16 16:00 UTC
+        #expect(Day(instant, in: TimeZone(identifier: "UTC")!) == Day(2026, 12, 16))
+        #expect(Day(instant, in: TimeZone(identifier: "Asia/Shanghai")!) == Day(2026, 12, 17))
+    }
+
+    @Test(arguments: ["Asia/Shanghai", "America/Los_Angeles", "America/Santiago", "Africa/Cairo", "Pacific/Apia"])
+    func midnightStartsTheDayEvenAcrossDaylightSaving(zone: String) {
+        let zone = TimeZone(identifier: zone)!
+        for offset in 0..<730 {
+            let day = Day(2026, 1, 1) + offset
+            let start = day.start(in: zone)
+            #expect(Day(start, in: zone) == day)
+            #expect(Day(start.addingTimeInterval(-1), in: zone) == day - 1)
+        }
+    }
+}
+
+@Suite struct PlanTests {
+    @Test func paydayOnThe31stUsesMonthEndInShortMonths() {
+        #expect(Period(containing: Day(2027, 2, 10), payday: 31) == Period(containing: Day(2027, 1, 31), payday: 31))
+        #expect(Period(containing: Day(2027, 2, 10), payday: 31).end == Day(2027, 2, 28))
+        #expect(Period(containing: Day(2027, 2, 28), payday: 31).end == Day(2027, 3, 31))
+        #expect(Period(containing: Day(2028, 2, 29), payday: 30).start == Day(2028, 2, 29))
+    }
+
+    @Test func periodsTileTheCalendar() {
+        for payday in 1...31 {
+            var day = Day(2026, 1, 1)
+            while day < Day(2029, 1, 1) {
+                let period = Period(containing: day, payday: payday)
+                #expect(period.contains(day))
+                #expect((28...31).contains(period.dayCount), "\(payday) \(day)")
+                #expect(Period(containing: period.end, payday: payday).start == period.end)
+                day = period.end
+            }
+        }
+    }
+
+    @Test func theExampleFromThePlan() {
+        let plan = makePlan()
+        #expect(plan.portions(on: Day(2026, 12, 16)) == 9)
+        #expect(abs(NSDecimalNumber(decimal: plan.change(on: Day(2026, 12, 16))).doubleValue - 13.548) < 0.001)
+        #expect(plan.portions(on: Day(2026, 11, 16)) == 10)
+        #expect(plan.change(on: Day(2026, 11, 16)) == 0)
+    }
+
+    @Test func choicesAlwaysExistAndStayInRangeForEveryMonthLength() {
+        var amount: Decimal = 1
+        while amount < 100_000_000 {
+            let choices = Plan.portionChoices(spendable: amount)
+            #expect(!choices.isEmpty, "\(amount)")
+            for value in choices {
+                let plan = makePlan(amount, portion: value)
+                for day in [Day(2027, 2, 5), Day(2028, 2, 5), Day(2026, 11, 5), Day(2026, 12, 5)] {
+                    #expect(Plan.portionRange.contains(plan.portions(on: day)), "\(amount) \(value) \(day)")
+                    #expect(plan.change(on: day) >= 0)
+                }
+            }
+            amount = amount * 1.07
+        }
+        #expect(Plan.portionChoices(spendable: 6000) == [20, 50])
+        #expect(Plan.portionChoices(spendable: 0).isEmpty)
+    }
+}
+
+@Suite struct LedgerTests {
+    let today = Day(2026, 12, 16)
+
+    @Test func spendThenPutBack() {
+        var ledger = makeLedger()
+        #expect(ledger.spend(Slot(today, 4), today: today, at: now) == true)
+        #expect(ledger.spend(Slot(today, 4), today: today, at: now) == false)
+        #expect(ledger.spend(Slot(today, 9), today: today, at: now) == false)
+        #expect(ledger.left(on: today) == 8)
+        #expect(ledger.leftAmount(on: today) == 160)
+        #expect(ledger.putBack(Slot(today, 4), today: today) == true)
+        #expect(ledger.putBack(Slot(today, 4), today: today) == false)
+        #expect(ledger.left(on: today) == 9)
+        #expect(ledger.spent.isEmpty)
+    }
+
+    @Test func tomorrowOpensOnlyAfterTodayIsGone() {
+        var ledger = makeLedger()
+        #expect(ledger.spend(Slot(today + 1, 0), today: today, at: now) == false)
+        ledger.spend(9, today: today, at: now)
+        #expect(ledger.spend(Slot(today + 2, 0), today: today, at: now) == false)
+        #expect(ledger.spend(Slot(today + 1, 3), today: today, at: now) == true)
+        #expect(ledger.borrowed(today: today) == 1)
+    }
+
+    @Test func overspendingRunsThroughLaterDaysAndPastPayday() {
+        let eve = Day(2026, 12, 30)
+        var ledger = makeLedger(today: eve)
+        let taken = ledger.spend(30, today: eve, at: now)
+        #expect(taken.count == 30)
+        #expect(ledger.left(on: eve) == 0)
+        #expect(ledger.left(on: Day(2026, 12, 31)) == 0)
+        #expect(ledger.left(on: Day(2027, 1, 1)) == 0)
+        #expect(ledger.left(on: Day(2027, 1, 2)) == 6)
+        // 到了第二天，那天已经没有了，接着动后面的。
+        #expect(ledger.openDay(today: Day(2026, 12, 31)) == Day(2027, 1, 2))
+    }
+
+    @Test func pastDaysAreLocked() {
+        var ledger = makeLedger()
+        ledger.spend(2, today: today, at: now)
+        #expect(ledger.putBack(Slot(today, 0), today: today + 1) == false)
+        #expect(ledger.spend(Slot(today, 5), today: today + 1, at: now) == false)
+        #expect(ledger.savedPortions(on: today, today: today) == nil)
+        #expect(ledger.savedPortions(on: today, today: today + 1) == 7)
+        #expect(ledger.savedPortions(on: today - 1, today: today) == nil)
+        #expect(ledger.lastSpent(today: today + 1) == nil)
+    }
+
+    @Test func lastSpentIsTheNewestOne() {
+        var ledger = makeLedger()
+        ledger.spend(Slot(today, 7), today: today, at: now)
+        ledger.spend(Slot(today, 2), today: today, at: now.addingTimeInterval(5))
+        #expect(ledger.lastSpent(today: today) == Slot(today, 2))
+    }
+
+    @Test func newPlanStartsAfterTheLastTouchedDay() {
+        var ledger = makeLedger()
+        ledger.adopt(makePlan(portion: 50), today: today)
+        #expect(ledger.plans.count == 1)
+        #expect(ledger.portions(on: today) == 3)
+
+        ledger.spend(4, today: today, at: now) // 今天 3 份加明天 1 份
+        ledger.adopt(makePlan(portion: 20), today: today)
+        #expect(ledger.plans.last?.from == today + 2)
+        #expect(ledger.portions(on: today) == 3)
+        #expect(ledger.left(on: today + 1) == 2)
+        #expect(ledger.portions(on: today + 2) == 9)
+        // 再改一次，替换掉还没生效的那个。
+        ledger.adopt(makePlan(portion: 50), today: today)
+        #expect(ledger.plans.count == 2)
+    }
+
+    @Test func nothingWorksBeforeSetup() {
+        var ledger = Ledger()
+        #expect(ledger.spend(3, today: today, at: now).isEmpty)
+        #expect(ledger.openDay(today: today) == nil)
+        #expect(ledger == Ledger())
+        #expect(ledger.saved(before: today).amount == 0)
+    }
+
+    /// 随便操作一年，花掉 + 存下 + 剩余始终等于总额。
+    @Test(arguments: 1...12) func moneyIsConserved(seed: Int) {
+        var random = SplitMix(state: UInt64(seed))
+        let first = Day(2026, 12, 1)
+        var ledger = makeLedger(makePlan(payday: seed * 2 + 5), today: first)
+        for offset in 0..<400 {
+            let today = first + offset
+            for _ in 0..<Int.random(in: 0...6, using: &random) {
+                switch Int.random(in: 0...9, using: &random) {
+                case 0...6: ledger.spend(Int.random(in: 1...6, using: &random), today: today, at: now)
+                case 7...8: if let slot = ledger.lastSpent(today: today) { ledger.putBack(slot, today: today) }
+                default:
+                    let amount = Decimal(Int.random(in: 1000...20000, using: &random))
+                    let choice = Plan.portionChoices(spendable: amount).randomElement(using: &random)!
+                    ledger.adopt(makePlan(amount, payday: seed * 2 + 5, portion: choice), today: today)
+                }
+            }
+        }
+        let end = first + 400
+        var given: Decimal = 0, used: Decimal = 0
+        for offset in 0..<400 {
+            let day = first + offset, plan = ledger.plan(on: day)!
+            given += plan.dailyAmount(on: day)
+            used += Decimal(ledger.spentIndexes(on: day).count) * plan.portion
+            // 每天的份数一旦动过就不变，花掉的序号不会超出当天份数。
+            #expect(ledger.spentIndexes(on: day).count == ledger.spent[day]?.count ?? 0)
+        }
+        let gap = given - used - ledger.saved(before: end).amount
+        #expect(abs(NSDecimalNumber(decimal: gap).doubleValue) < 0.000001)
+    }
+}
+
+@Suite struct SkinTests {
+    @Test func dailySkinNeverRepeatsTwoDaysInARow() {
+        var seen: [SkinID: Int] = [:]
+        for offset in -50..<2000 {
+            let day = Day(2026, 12, 16) + offset
+            let skin = SkinChoice.daily.skin(on: day)
+            #expect(skin != SkinChoice.daily.skin(on: day + 1), "\(day)")
+            seen[skin, default: 0] += 1
+        }
+        #expect(seen.count == SkinID.allCases.count)
+        #expect(seen.values.min()! > 300)
+    }
+
+    /// 换版本后同一天的皮肤不能变，否则 App 和还没刷新的小组件会对不上。
+    @Test func dailySkinIsStable() {
+        let week = (0..<6).map { SkinChoice.daily.skin(on: Day(2026, 12, 16) + $0).rawValue }
+        #expect(week == ["pomegranate", "blueberry", "orange", "strawberry", "cash", "strawberry"])
+        #expect(SkinChoice.fixed(.cash).skin(on: Day(2026, 12, 16)) == .cash)
+    }
+}
