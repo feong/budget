@@ -24,7 +24,7 @@ struct Sheet: View {
             }
             HStack(spacing: 40) {
                 ForEach([4, 40, 160], id: \.self) { saved in
-                    GlassJar(skin: skin, portions: saved)
+                    StoreView(skin: skin, portions: saved)
                 }
             }
         }

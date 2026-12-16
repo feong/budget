@@ -179,7 +179,7 @@ struct CanvasView: View {
     private func storePeek(in size: CGSize) -> some View {
         let period = budget.ledger.plan(on: budget.today)?.period(containing: budget.today)
         let saved = budget.ledger.saved(since: period?.start, before: budget.today)
-        return GlassJar(skin: skin, portions: saved.portions)
+        return StoreView(skin: skin, portions: saved.portions)
             .scaleEffect(0.86)
             .position(x: size.width / 2, y: size.height + 78)
             .accessibilityHidden(true)

@@ -66,6 +66,7 @@ public struct Exit: Sendable {
     }
 }
 
+/// 存下的放在哪：水果进玻璃罐，羊进羊圈，钞票进保险柜。
 public enum StoreKind: Sendable {
     case jar, pen, safe
 }
@@ -89,7 +90,12 @@ public struct Palette: Sendable {
 public enum Skins {
     public static func skin(_ id: SkinID) -> any Skin {
         switch id {
-        default: OrangeSkin()
+        case .orange: return OrangeSkin()
+        case .blueberry: return BlueberrySkin()
+        case .strawberry: return StrawberrySkin()
+        case .pomegranate: return PomegranateSkin()
+        case .sheep: return SheepSkin()
+        case .cash: return CashSkin()
         }
     }
 }
