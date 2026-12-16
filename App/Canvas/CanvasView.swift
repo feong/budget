@@ -13,6 +13,8 @@ struct CanvasView: View {
     @State private var goHome: Task<Void, Never>?
     /// 今天还没花完就去点明天时，今天的轻轻晃一下。
     @State private var nudge = 0
+    /// 设置的最后一步正在试的分法。今天的橘子先按它来画，点"开始"后还是同一个橘子。
+    @State private var draft: Plan?
 
     private var skin: any Skin { Skins.skin(budget.ledger.skin.skin(on: budget.today)) }
     private var focusDay: Day { budget.today + focus }
@@ -24,9 +26,26 @@ struct CanvasView: View {
             let side = min(size.width * 0.88, size.height * 0.46)
             ZStack {
                 skin.palette.backdrop(scheme).ignoresSafeArea()
-                days(side: side, in: size)
-                reading.position(x: size.width / 2, y: size.height * 0.385 + side / 2 + size.height * 0.115)
-                storePeek(in: size)
+                if budget.unreadable {
+                    Text("problem.unreadable")
+                        .font(.system(size: 17, weight: .medium, design: .rounded))
+                        .foregroundStyle(skin.palette.ink(scheme))
+                        .multilineTextAlignment(.center)
+                        .padding(40)
+                } else {
+                    days(side: side, in: size)
+                }
+                if budget.needsSetup {
+                    SetupView(skin: skin, boardBottom: size.height * 0.385 + side / 2, draft: $draft)
+                        .transition(.opacity.animation(.easeOut(duration: 0.18)))
+                        .zIndex(1)
+                } else if !budget.unreadable {
+                    reading.position(x: size.width / 2, y: size.height * 0.385 + side / 2 + size.height * 0.115)
+                        // 等设置里的按钮退场了再出来。
+                        .transition(.opacity.animation(Motion.camera.delay(0.16)))
+                    storePeek(in: size)
+                        .transition(.offset(y: 160))
+                }
             }
         }
         .ignoresSafeArea(.keyboard)
@@ -45,10 +64,11 @@ struct CanvasView: View {
     // MARK: 几天并排
 
     private func days(side: CGFloat, in size: CGSize) -> some View {
-        ForEach(max(0, focus - 1)...(focus + 2), id: \.self) { ahead in
+        let settingUp = budget.needsSetup
+        return ForEach(max(0, focus - 1)...(focus + 2), id: \.self) { ahead in
             let place = CGFloat(ahead - focus)
             let day = budget.today + ahead
-            DayBoard(skin: skin, day: day, side: side, active: ahead == focus, spendable: spendable(day)) {
+            DayBoard(skin: skin, day: day, side: side, active: ahead == focus, spendable: spendable(day), draft: draft) {
                 afterSpending(on: ahead)
             } blocked: {
                 refuse()
@@ -65,6 +85,10 @@ struct CanvasView: View {
             }
             .scaleEffect(abs(place) < 0.5 ? 1 : 0.66)
             .opacity(abs(place) < 0.5 ? 1 : 0.8)
+            .opacity(settingUp && (ahead > 0 || draft == nil) ? 0 : 1)
+            .offset(x: settingUp && draft == nil ? size.width : 0)
+            .allowsHitTesting(!settingUp)
+            .accessibilityHidden(settingUp)
             .position(x: x(of: place, side: side, width: size.width), y: size.height * 0.385)
         }
     }

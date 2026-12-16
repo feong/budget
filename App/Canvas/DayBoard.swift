@@ -10,6 +10,8 @@ struct DayBoard: View {
     var active: Bool
     /// 现在能不能花这一天的。
     var spendable: Bool
+    /// 还没有正式的分法时，先按这个画。
+    var draft: Plan?
     var spent: () -> Void
     var blocked: () -> Void
 
@@ -23,9 +25,15 @@ struct DayBoard: View {
 
     var body: some View {
         let ledger = budget.ledger
-        let count = ledger.portions(on: day), gone = ledger.spentIndexes(on: day)
+        let count = (ledger.plan(on: day) ?? draft)?.portions(on: day) ?? 0, gone = ledger.spentIndexes(on: day)
         let money = ledger.leftAmount(on: day).money(ledger.plan(on: day)?.currency ?? "CNY")
-        Board(skin: skin, count: count, spent: gone, held: Set(held), size: side)
+        ZStack {
+            Board(skin: skin, count: count, spent: gone, held: Set(held), size: side)
+                // 份数变了就整块换掉，不让每一瓣各自变形。旧的等新的盖上来再退，中间不会变淡。
+                .id(count)
+                .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2)),
+                                        removal: .opacity.animation(.easeOut(duration: 0.12).delay(0.16))))
+        }
             .contentShape(Rectangle())
             .gesture(touch(count: count, gone: gone), isEnabled: active)
             .sensoryFeedback(.selection, trigger: held.count) { old, new in new > 0 && new != old }

@@ -9,6 +9,9 @@ final class Budget {
     private(set) var today: Day
     /// 最近一次保存失败。界面弹提示后清掉。
     var saveFailed = false
+    /// 账本文件在，但打不开。这时不能当成新用户重新设置。
+    private(set) var unreadable = false
+    var needsSetup: Bool { ledger.plans.isEmpty && !unreadable }
 
     @ObservationIgnored private let store: LedgerStore?
     @ObservationIgnored private let clock: Clock
@@ -35,7 +38,13 @@ final class Budget {
     /// 回到前台、跨过零点，或者小组件改过账本之后调用。
     func refresh() {
         today = Day(clock.now)
-        if let store, let fresh = try? store.read() { ledger = fresh }
+        guard let store else { return }
+        do {
+            ledger = try store.read()
+            unreadable = false
+        } catch {
+            unreadable = ledger.plans.isEmpty
+        }
     }
 
     @discardableResult
@@ -43,6 +52,11 @@ final class Budget {
         change { [today, now = clock.now] ledger in
             slots.count { ledger.spend($0, today: today, at: now) }
         } ?? 0
+    }
+
+    /// 从第一个还没动过的日子起用新的分法。
+    func adopt(_ plan: Plan) {
+        change { [today] in $0.adopt(plan, today: today) }
     }
 
     func putBack(_ slot: Slot) {
@@ -76,7 +90,7 @@ struct Clock: Sendable {
 
 #if DEBUG
 /// 调试启动参数，只在 Debug 构建里有：
-/// `-now 2026-12-16T12:00:00+08:00` 指定时刻，`-ledger 名字` 用独立的临时账本，`-seed 1` 重建示例数据。
+/// `-now 2026-12-16T12:00:00+08:00` 指定时刻，`-ledger 名字` 用独立的临时账本，`-seed 1` 重建示例数据，`-reset 1` 清空。
 enum DebugLaunch {
     static var clock: Clock {
         guard let text = UserDefaults.standard.string(forKey: "now"), let date = try? Date(text, strategy: .iso8601) else { return Clock() }
@@ -90,8 +104,11 @@ enum DebugLaunch {
     }
 
     static func seed(_ store: LedgerStore?, today: Day, now: Date) {
-        guard let store, UserDefaults.standard.bool(forKey: "seed"), UserDefaults.standard.string(forKey: "ledger") != nil else { return }
+        let options = UserDefaults.standard
+        guard let store, options.string(forKey: "ledger") != nil else { return }
+        guard options.bool(forKey: "seed") || options.bool(forKey: "reset") else { return }
         try? FileManager.default.removeItem(at: store.url)
+        guard options.bool(forKey: "seed") else { return }
         let history = [3, 6, 4, 9, 2, 5, 7, 3, 6, 8, 4, 5, 9, 6, 2]
         _ = try? store.update { ledger in
             let plan = Plan(from: today, income: 8000, reserved: 2000, payday: 1, portion: 20, currency: "CNY")
