@@ -161,9 +161,11 @@ struct CanvasView: View {
                     }
             )
             .onChange(of: pulling) { _, now in
-                guard !now else { return }
-                // 等这一轮的松手先处理完；还没收回来，说明是被系统打断的，弹回原处。
+                guard !now, pull != 0 else { return }
+                // 手势结束时这个标记会比松手的回调先复位，有时中间还隔着一帧。所以不能马上把 `pull` 收回，
+                // 否则罐子先往回退，松手的回调再看到 `pull` 已经是 0。等一会儿松手还没处理它，才算被系统打断，弹回原处。
                 Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(300))
                     if !pulling && pull != 0 { withAnimation(Motion.camera) { pull = 0 } }
                 }
             }
@@ -306,10 +308,11 @@ struct CanvasView: View {
         let now = progress(height: height)
         let target: CGFloat = leave ? (up ? 1 : 0) : (up ? 0 : 1)
         // 手指的速度换算成"剩下这段每秒走几成"，弹簧的初速度按这个单位算。
+        // 只要朝着去的方向的那部分：抬手那一下手指常常往回带一点，不能让罐子先往回走。
         let left = target - now
         let speed = height > 0 && abs(left) > 0.01 ? (-value.velocity.height / height) / left : 0
         goHome?.cancel()
-        withAnimation(Motion.release(speed: min(12, max(-12, speed)))) {
+        withAnimation(Motion.release(speed: min(8, max(0, speed)))) {
             pull = 0
             if leave {
                 if up { focus = 0 }
