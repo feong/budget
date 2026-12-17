@@ -89,7 +89,7 @@ final class TodayTests: XCTestCase {
         wedge(2).tap()
         expect("8 份，¥168")
         undo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.1)))
-        XCTAssertTrue(app.buttons["store-close"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["store-close"].comesUp())
         app.buttons["store-close"].tap()
         expect("8 份，¥168")
     }

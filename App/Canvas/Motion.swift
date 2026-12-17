@@ -9,15 +9,18 @@ enum Motion {
     static let portion = Animation.spring(duration: 0.5, bounce: 0.18)
     /// 镜头在几天之间、或在今天和存放处之间移动。
     static let camera = Animation.spring(duration: 0.55, bounce: 0.08)
-    /// 和 `camera` 同一种弹簧（0.55 秒、回弹 0.08）走到第 `time` 秒时，从 0 到 1 走到了哪里；`settled` 表示已经停稳。
-    /// `speed` 是出发时每秒走完全程的几成，0 就是从静止出发。给 `Glide` 一帧一帧推进用。
-    static func cameraCurve(at time: Double, speed: Double = 0) -> (progress: Double, settled: Bool) {
-        let damping = 1 - 0.08, natural = 2 * Double.pi / 0.55
-        let damped = natural * (1 - damping * damping).squareRoot()
-        let decay = exp(-damping * natural * time)
-        let lean = (damping * natural - speed) / damped
-        let left = decay * (cos(damped * time) + lean * sin(damped * time))
-        return (1 - left, decay * (1 + abs(lean)) < 0.001)
+    /// 手指拖过以后，镜头自己走完剩下的路：第 `time` 秒走到了哪里（从 0 到 1），`settled` 表示已经停稳。给 `Track` 一帧一帧推进用。
+    /// `speed` 是出发时每秒走几个全程。从这个速度接着走，先匀匀地加速，再慢慢停下，不会冲过头。
+    ///
+    /// 普通弹簧从松手那一刻就是最大的加速度，画面会猛地一窜。这里把它串了一级，一开始的加速度是零。
+    static func settle(at time: Double, speed: Double = 0) -> (progress: Double, settled: Bool) {
+        let pull = 15.0
+        // 比这还快就会冲过头。
+        let start = min(max(speed, 0), pull)
+        // 来得很快时不用再加速，马上就开始减速。
+        let ease = max(pull * pull / 2 - pull * start, 0)
+        let left = exp(-pull * time) * (1 + (pull - start) * time + ease * time * time)
+        return (1 - left, left < 0.0003)
     }
     /// 零点结算：盖上盖子、关上栅栏、关门转拨盘。稍沉一点，几乎不回弹。
     static let close = Animation.spring(duration: 0.6, bounce: 0.1)
@@ -38,18 +41,19 @@ extension Decimal {
     }
 }
 
-/// 松手后接着走的那一段，自己一帧一帧推进：每一帧直接把值改掉，和手指拖动时走同一条路。
-/// 不交给 SwiftUI 的动画去插值：录屏里松手那一帧，罐子（往上进存放处、从设置返回）和存放处的月历
-/// 会直接跳到终点附近，旁边的画面却还在正常走；拖动时一帧一帧改值从来没出过这种错。
+/// 跟着屏幕刷新一帧一帧地叫，松手后镜头自己走的那一段靠它推。要到 120Hz，Info.plist 里得有 `CADisableMinimumFrameDurationOnPhone`。
 @MainActor
 final class Glide: NSObject {
     private var link: CADisplayLink?
     private var begin: CFTimeInterval?
+    private var moved: CFTimeInterval = 0
     private var frame: (@MainActor (Double) -> Bool)?
 
-    /// 开始走。`frame` 每一帧收到从开始算起的秒数，把值改好；返回 true 表示走完了。之前没走完的那一段直接停掉。
-    func run(_ frame: @escaping @MainActor (Double) -> Bool) {
+    /// 开始走。`moved` 是手指最后一次挪动画面的时刻（`CACurrentMediaTime`）。
+    /// `frame` 每一帧收到从开始算起的秒数，把值改好；返回 true 表示走完了。之前没走完的那一段直接停掉。
+    func run(after moved: CFTimeInterval = 0, _ frame: @escaping @MainActor (Double) -> Bool) {
         stop()
+        self.moved = moved
         self.frame = frame
         let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
@@ -66,7 +70,8 @@ final class Glide: NSObject {
     }
 
     @objc private func tick(_ link: CADisplayLink) {
-        let begin = self.begin ?? link.timestamp
+        // 松手和第一次回调常常落在同一帧。手指在这一帧已经挪过画面了，就从下一帧算起，不然一帧走两步，画面一窜。
+        let begin = self.begin ?? (link.timestamp < moved ? link.targetTimestamp : link.timestamp)
         self.begin = begin
         guard let frame else { return stop() }
         if frame(link.targetTimestamp - begin) { stop() }

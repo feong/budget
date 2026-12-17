@@ -60,7 +60,7 @@ struct Heap: View, Equatable {
 
     static let mostDrawn = 160
 
-    /// 拖动时外面每一帧都重算，这一堆没变就不用跟着重算。
+    /// 外面重算时，这一堆没变就不用跟着重算。
     nonisolated static func == (a: Heap, b: Heap) -> Bool {
         a.skin.id == b.skin.id && a.portions == b.portions && a.arrival == b.arrival
     }
@@ -112,7 +112,7 @@ struct Heap: View, Equatable {
     static let pen = CGRect(x: 32, y: 80, width: 216, height: 182)
     static let safe = CGRect(x: 41, y: 104, width: 198, height: 166)
 
-    /// 拖动时画面每一帧都会重算，码法算过一次就记住。
+    /// 码法算过一次就记住。
     private static var known: [SkinID: [Place]] = [:]
 
     static func places(_ count: Int, of skin: any Skin) -> [Place] {

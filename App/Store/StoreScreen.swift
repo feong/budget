@@ -2,11 +2,14 @@ import BiteCore
 import BiteSkins
 import SwiftUI
 
-/// 存放处：今天的画面往上拖，或者点底下露出的罐口进来；往下拖回去。拖的时候画面跟着手指走，手势在 `CanvasView`。
+/// 存放处：今天的画面往上拖，或者点底下露出的罐口进来；往下拖回去。拖的时候整页跟着手指走，手势在 `CanvasView`。
+/// 平时也一直留着，等在今天底下。
 /// 上面是一共存下多少，中间是存放处本身（这一期存下的每一份都画出来），下面是每天还剩多少（过去的就是存下的）、以后哪几天已经提前用掉的小月历。
 /// 存下的没有取出的入口。设置的齿轮只放在这里。
-struct StoreScreen: View {
+struct StoreScreen: View, Equatable {
     var skin: any Skin
+    /// 镜头上下走到哪了。回到今天以后，月历翻回这个月。
+    var rise: Track
     var close: () -> Void
     var settings: () -> Void
     /// 报出罐子该放的位置（本画面的坐标）。罐子本身由 `CanvasView` 画，好和今天底下露出的那截是同一个。
@@ -17,6 +20,9 @@ struct StoreScreen: View {
     /// 月历往前翻了几个月；往后翻（看提前用掉的日子）时是负数。
     @State private var monthsBack = 0
 
+    /// 画布每次重算都会给一套新的回调，样子没变就不用跟着重算。账本变了它自己会知道。
+    nonisolated static func == (a: StoreScreen, b: StoreScreen) -> Bool { a.skin.id == b.skin.id && a.rise === b.rise }
+
     var body: some View {
         let ledger = budget.ledger, today = budget.today
         let currency = ledger.plan(on: today)?.currency ?? "CNY"
@@ -25,45 +31,50 @@ struct StoreScreen: View {
         let thisPeriod = ledger.saved(since: period?.start, before: today)
         let ink = skin.palette.ink(scheme)
         GeometryReader { proxy in
-            let scale = min(1, proxy.size.height * 0.3 / StoreView.size.height, proxy.size.width * 0.7 / StoreView.size.width)
+            let width = proxy.size.width, slot = Self.slotSize(in: proxy.size)
             VStack(spacing: 0) {
-                HStack {
-                    Button(action: close) {
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 18, weight: .semibold))
-                            .frame(width: 48, height: 48)
-                            .contentShape(Rectangle())
+                VStack(spacing: 0) {
+                    HStack {
+                        Button(action: close) {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 18, weight: .semibold))
+                                .frame(width: 48, height: 48)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("store.close")
+                        .accessibilityIdentifier("store-close")
+                        Spacer()
+                        Button(action: settings) {
+                            Image(systemName: "gearshape")
+                                .font(.system(size: 19, weight: .semibold))
+                                .frame(width: 48, height: 48)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("settings.title")
+                        .accessibilityIdentifier("settings")
                     }
-                    .accessibilityLabel("store.close")
-                    .accessibilityIdentifier("store-close")
-                    Spacer()
-                    Button(action: settings) {
-                        Image(systemName: "gearshape")
-                            .font(.system(size: 19, weight: .semibold))
-                            .frame(width: 48, height: 48)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("settings.title")
-                    .accessibilityIdentifier("settings")
-                }
-                .padding(.horizontal, 8)
+                    .padding(.horizontal, 8)
 
-                Text(verbatim: total.amount.money(currency))
-                    .font(.system(size: 52, weight: .semibold, design: .rounded))
-                    .minimumScaleFactor(0.5)
-                    .lineLimit(1)
-                    .padding(.horizontal, 24)
-                    .accessibilityLabel(Text("store.total \(total.portions) \(total.amount.money(currency))"))
-                    .accessibilityIdentifier("saved-total")
-                Text("store.total.portions \(total.portions)")
-                    .font(.system(size: 15, weight: .medium, design: .rounded))
-                    .opacity(0.55)
-                    .accessibilityHidden(true)
+                    Text(verbatim: total.amount.money(currency))
+                        .font(.system(size: 52, weight: .semibold, design: .rounded))
+                        .minimumScaleFactor(0.5)
+                        .lineLimit(1)
+                        .padding(.horizontal, 24)
+                        .accessibilityLabel(Text("store.total \(total.portions) \(total.amount.money(currency))"))
+                        .accessibilityIdentifier("saved-total")
+                    Text("store.total.portions \(total.portions)")
+                        .font(.system(size: 15, weight: .medium, design: .rounded))
+                        .opacity(0.55)
+                        .accessibilityHidden(true)
+                }
+                // 只量高度，空位在哪自己算。直接量空位的位置的话，整页挪动时每一帧量出来都不一样，罐子会跟着上下抖。
+                .onGeometryChange(for: CGRect.self) {
+                    CGRect(x: (width - slot.width) / 2, y: $0.size.height + 16, width: slot.width, height: slot.height)
+                } action: { placed($0) }
 
                 // 罐子的空位。
                 Color.clear
-                    .frame(width: StoreView.size.width * scale, height: StoreView.size.height * scale)
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("store")) } action: { placed($0) }
+                    .frame(width: slot.width, height: slot.height)
                     .padding(.top, 16)
                     .accessibilityHidden(true)
                 Text("store.period \(thisPeriod.portions) \(thisPeriod.amount.money(currency))")
@@ -74,27 +85,40 @@ struct StoreScreen: View {
 
                 Spacer(minLength: 12)
                 MonthCalendar(ledger: ledger, today: today, ink: ink, mark: skin.palette.accent, monthsBack: $monthsBack)
+                    .modifier(Homing(rise: rise, monthsBack: $monthsBack))
                     .padding(.horizontal, 16)
                     .padding(.bottom, 12)
             }
             .foregroundStyle(ink)
-            .frame(width: proxy.size.width, height: proxy.size.height)
-            .coordinateSpace(.named("store"))
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
         }
         .fontDesign(.rounded)
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-        // 有底色，拖动时盖住下面的今天。往下拖回今天的手势在画布上，跟着手指走；左上角的按钮也能回去。
-        .background { skin.palette.backdrop(scheme).ignoresSafeArea() }
+        // 往下拖回今天的手势在画布上；左上角的按钮也能回去。底色用画布的：两页上下错开整块屏幕，不会叠在一起。
         .contentShape(Rectangle())
     }
 }
 
+/// 镜头回到今天、停稳以后，把月历翻回这个月，下次进来又从这个月看起。单独放在这里，镜头开始走、停下时不牵动整页。
+private struct Homing: ViewModifier {
+    var rise: Track
+    @Binding var monthsBack: Int
+
+    func body(content: Content) -> some View {
+        content.onChange(of: !rise.moving && rise.end == 0) { _, home in if home { monthsBack = 0 } }
+    }
+}
+
 extension StoreScreen {
-    /// 还没打开过存放处时，罐子位置的估算：顶栏、总额和一行小字下面。
-    @MainActor static func estimatedSlot(in size: CGSize) -> CGRect {
-        let scale = min(1, size.height * 0.3 / StoreView.size.height, size.width * 0.7 / StoreView.size.width)
-        let width = StoreView.size.width * scale, height = StoreView.size.height * scale
-        return CGRect(x: (size.width - width) / 2, y: 150, width: width, height: height)
+    /// 存放处还没报出空位时，罐子位置的估算：顶栏、总额和一行小字下面。
+    static func estimatedSlot(in size: CGSize) -> CGRect {
+        let slot = slotSize(in: size)
+        return CGRect(x: (size.width - slot.width) / 2, y: 150, width: slot.width, height: slot.height)
+    }
+
+    private static func slotSize(in size: CGSize) -> CGSize {
+        let full = StoreView.size, scale = min(1, size.height * 0.3 / full.height, size.width * 0.7 / full.width)
+        return CGSize(width: full.width * scale, height: full.height * scale)
     }
 }
 
@@ -128,15 +152,24 @@ struct MonthCalendar: View {
                 Spacer()
                 pager("chevron.right", label: "store.month.next", id: "month-next", enabled: shown > -ahead) { monthsBack = shown - 1 }
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 7), spacing: 2) {
-                ForEach(0..<7, id: \.self) { column in
-                    Text(verbatim: weekdaySymbol(column))
-                        .font(.system(size: 12, weight: .medium, design: .rounded))
-                        .opacity(0.45)
-                        .accessibilityHidden(true)
+            // 不用 LazyVGrid：它要等一行露出来才去摆，正好摆在手指往上拖的时候。
+            VStack(spacing: 2) {
+                HStack(spacing: 2) {
+                    ForEach(0..<7, id: \.self) { column in
+                        Text(verbatim: weekdaySymbol(column))
+                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                            .opacity(0.45)
+                            .frame(maxWidth: .infinity)
+                            .accessibilityHidden(true)
+                    }
                 }
-                ForEach(Array(cells.enumerated()), id: \.offset) { _, day in
-                    if let day { cell(day) } else { Color.clear.frame(height: 36) }
+                ForEach(0..<(cells.count + 6) / 7, id: \.self) { week in
+                    HStack(spacing: 2) {
+                        ForEach(0..<7, id: \.self) { column in
+                            let index = week * 7 + column
+                            if index < cells.count, let day = cells[index] { cell(day) } else { Color.clear.frame(height: 36) }
+                        }
+                    }
                 }
             }
         }

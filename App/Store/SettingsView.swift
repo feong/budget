@@ -4,7 +4,7 @@ import SwiftUI
 
 /// 设置：只从存放处的齿轮进来。三行：每天的钱（工资、发薪日）、分成几份、样子，各改各的。
 /// 改分法从第一个还没动过的日子起生效，已经花过的日子不变。
-struct SettingsView: View {
+struct SettingsView: View, Equatable {
     var skin: any Skin
     var editMoney: () -> Void
     var editCount: () -> Void
@@ -13,6 +13,9 @@ struct SettingsView: View {
 
     @Environment(Budget.self) private var budget
     @Environment(\.colorScheme) private var scheme
+
+    /// 画布每次重算都会给一套新的回调，样子没变就不用跟着重算。账本变了它自己会知道。
+    nonisolated static func == (a: SettingsView, b: SettingsView) -> Bool { a.skin.id == b.skin.id }
 
     var body: some View {
         let ledger = budget.ledger, today = budget.today

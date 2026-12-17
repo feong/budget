@@ -31,35 +31,19 @@ struct CanvasView: View {
     @State private var screen = Screen.today
     /// 正在播的零点结算。
     @State private var settling: Settling?
-    /// 镜头在今天（0）和存放处（1）之间的位置。上下拖时跟着手指直接改，不带动画；
-    /// 松手（或手势被打断）时从它当时的值开始，用一次动画走到 0 或 1。画面、存放处和罐子都只看它。
-    @State private var rise: CGFloat = 0
-    /// 正在上下拖时，开始拖的那一刻 `rise` 是多少。不在拖时为 nil。
-    @State private var dragFrom: CGFloat?
-    /// 存放处画面要不要留着：从今天拖出来、或者回今天的动画还没走完时，`screen` 不是 `.store` 也得画着。
-    @State private var storeMounted = false
-    /// 拖动松手后还在接着走。减弱动态效果时，手指拖出来的移动也要连贯地走完，不能在松手那一刻跳到终点。
-    @State private var coasting = false
-    /// 每次开始拖或开始一段上下的动画都加一，旧动画走完时用它判断自己是不是最后一段。
-    @State private var moveID = 0
-    /// 上下拖的手势还在不在。被系统打断（来电、控制中心）时不会走到松手，靠它收尾。
-    @GestureState private var pulling = false
-    /// 手指正在左右拖的距离，往左为负。拖不过去的方向打了折扣，像拉橡皮筋。
-    @GestureState(resetTransaction: Transaction(animation: Motion.camera)) private var slide: CGFloat = 0
-    /// 存放处画面里罐子该放的位置，由存放处报上来。还没打开过时按估算。
-    @State private var storeSlot: CGRect?
+    /// 镜头在今天（0）和存放处（1）之间的位置。今天、存放处和罐子都只看它。
+    @State private var rise = Track()
     /// 镜头在存放处（0）和设置（1）之间的位置，像镜头往右移：存放处整页往左走，设置从右边跟进来。
-    /// 在设置页往右拖返回时跟着手指直接改，不带动画；松手时从它当时的值开始走到 0 或 1。
-    @State private var side: CGFloat = 0
-    /// 正在设置页往右拖返回时，开始拖的那一刻 `side` 是多少。不在拖时为 nil。
-    @State private var sideFrom: CGFloat?
+    @State private var side = Track()
+    /// 左右拖着看几天时，镜头离正看着的那天几格，往后为正。
+    @State private var pan = Track(-1...1)
+    /// 存放处、设置两页摆出来了没有，见 `setUpPages`。
+    @State private var storeReady = false
+    @State private var settingsReady = false
+    /// 存放处画面里罐子该放的位置，由存放处报上来。
+    @State private var storeSlot: CGRect?
     /// 这次在设置页的拖动先往别的方向走了，不算返回，一直到松手都不管它。
     @State private var swipeIgnored = false
-    /// 设置页的返回手势还在不在。被系统打断时不会走到松手，靠它收尾。
-    @GestureState private var swiping = false
-    /// 松手后 `rise`、`side` 接着走的那一段，一帧一帧推进。
-    @State private var riseGlide = Glide()
-    @State private var sideGlide = Glide()
 
     private var skin: any Skin { Skins.skin((draftSkin ?? budget.ledger.skin).skin(on: budget.today)) }
     /// 今天和后面两天的份数。照片按它们提前读好。
@@ -84,14 +68,41 @@ struct CanvasView: View {
                         .multilineTextAlignment(.center)
                         .padding(40)
                 } else {
-                    days(side: side, in: size)
+                    ZStack { days(side: side, in: size) }
                         // 挑皮肤时，今天的画面缩小退开，让位给一排卡片。
                         .scaleEffect(picking ? 0.82 : 1)
                         .opacity(picking ? 0 : 1)
-                        .offset(y: still ? 0 : -rise * travel)
-                        .opacity(reduceMotion ? 1 - rise : 1)
-                        .allowsHitTesting(!away)
-                        .accessibilityHidden(away)
+                        .modifier(Page(rise: rise, side: self.side) { rise, _ in (CGSize(width: 0, height: -rise * travel), 1 - rise) })
+                        .present(!away)
+                    // 存放处一直留着，平时就等在今天底下。手指一动才去摆的话，第一下会卡住。
+                    if storeReady {
+                        StoreScreen(skin: skin, rise: rise) { go(.today) } settings: { go(.settings) } placed: { storeSlot = $0 }
+                            .equatable()
+                            .modifier(Page(rise: rise, side: self.side) { rise, side in
+                                (CGSize(width: -side * size.width, height: (1 - rise) * travel), rise * (1 - side))
+                            })
+                            .present(screen == .store, hushed: true)
+                            .zIndex(1)
+                    }
+                    // 设置页也一直等在存放处右边，点齿轮或往右拖返回时两页一起走。只有从这里去改分法、换样子时才让开。
+                    if settingsReady && screen != .editMoney && screen != .editCount && !(picking && screen == .settings) {
+                        SettingsView(skin: skin) { go(.editMoney) } editCount: { go(.editCount) } pickSkin: { pickSkin() } close: { go(.store) }
+                            .equatable()
+                            // 点得到的范围和返回手势要放在位移和 present 里面：放在外面时，
+                            // 按的是没挪开的整屏，等在画面外的设置页会把存放处（连齿轮）整个挡住。
+                            .contentShape(Rectangle())
+                            // 用整屏的坐标量手指走了多远：手势挂在设置页上，设置页又跟着手指移，
+                            // 按设置页自己的坐标量的话，页面一挪，量出来的距离就变小，页面又被拉回去，来回抖。
+                            .modifier(Dragging(space: .global) { swipeBack($0, width: size.width) } ended: { endSwipe($0) } broken: {
+                                swipeIgnored = false
+                                if self.side.held { turn(to: .settings) }
+                            })
+                            .modifier(Page(rise: rise, side: self.side) { _, side in (CGSize(width: (1 - side) * size.width, height: 0), side) })
+                            .present(screen == .settings, hushed: true)
+                            // 去改分法时往左让开，回来时从左边回来；进出存放处不靠它，靠 `side`。
+                            .transition(sideways(.leading))
+                            .zIndex(1)
+                    }
                 }
                 if budget.needsSetup {
                     SetupView(skin: skin, boardBottom: size.height * 0.385 + side / 2, draft: $draft, skinDraft: $draftSkin)
@@ -112,45 +123,15 @@ struct CanvasView: View {
                     .zIndex(2)
                 } else if !budget.unreadable {
                     reading.position(x: size.width / 2, y: size.height * 0.385 + side / 2 + size.height * 0.115)
+                        .modifier(Page(rise: rise, side: self.side) { rise, _ in (CGSize(width: 0, height: -rise * travel), 1 - rise) })
                         // 等设置里的按钮退场了再出来。
                         .transition(.opacity.animation(Motion.camera.delay(0.16)))
-                        .offset(y: still ? 0 : -rise * travel)
-                        .opacity(reduceMotion ? 1 - rise : 1)
-                        .allowsHitTesting(!away)
-                        .accessibilityHidden(away)
-                    // 离开今天以后存放处一直留着：去设置时它整页往左走到画面外，返回时再从左边回来。
-                    if screen != .today || storeMounted {
-                        StoreScreen(skin: skin) { go(.today) } settings: { go(.settings) } placed: { storeSlot = $0 }
-                            .offset(x: stillSide ? 0 : -self.side * size.width, y: still ? 0 : (1 - rise) * travel)
-                            .opacity(reduceMotion ? rise * (1 - self.side) : 1)
-                            .allowsHitTesting(screen == .store)
-                            .accessibilityHidden(screen != .store && screen != .today)
-                            // 进出今天靠 `rise`，进出设置靠 `side`，都用不到退场动画。
-                            .transition(.identity)
-                            .zIndex(1)
-                    }
+                        .present(!away)
                     // 只有一个罐子：今天底下露出的那截，和存放处里的是同一个，跟着手指从一个位置平滑移到另一个位置。
                     // 去设置时跟着存放处一起往左走。
                     jar(in: size)
-                        .offset(x: stillSide ? 0 : -self.side * size.width)
-                        .opacity(reduceMotion ? 1 - self.side : 1)
                         .transition(.asymmetric(insertion: .offset(y: 160), removal: .opacity))
                         .zIndex(1.5)
-                    // 在存放处时设置页就等在右边画面外，点齿轮或往右拖返回时两页一起走。
-                    if screen == .store || screen == .settings {
-                        SettingsView(skin: skin) { go(.editMoney) } editCount: { go(.editCount) } pickSkin: { pickSkin() } close: { go(.store) }
-                            // 点得到的范围和返回手势要放在位移和 allowsHitTesting 里面：放在外面时，
-                            // 按的是没挪开的整屏，等在画面外的设置页会把存放处（连齿轮）整个挡住。
-                            .contentShape(Rectangle())
-                            .simultaneousGesture(backSwipe(width: size.width))
-                            .offset(x: stillSide ? 0 : (1 - self.side) * size.width)
-                            .opacity(reduceMotion ? self.side : 1)
-                            .allowsHitTesting(screen == .settings)
-                            .accessibilityHidden(screen != .settings)
-                            // 去改分法时往左让开，回来时从左边回来；进出存放处不靠它，靠 `side`。
-                            .transition(sideways(.leading))
-                            .zIndex(1)
-                    }
                     if screen == .editMoney || screen == .editCount {
                         let start = budget.ledger.nextPlanStart(today: budget.today)
                         if let plan = budget.ledger.plan(on: start) {
@@ -176,75 +157,16 @@ struct CanvasView: View {
             }
             // 上下拖：今天往上拖出存放处，存放处往下拖回今天，画面跟着手指走，松手看拖了多远、甩得多快决定去留。
             // 在今天的板子上拖是花钱，所以上下只认板子以外开始的；左右只要没按在还能花的一份上就是翻页。
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 12)
-                    // 一次拖动只走一个方向：先竖着走就是上下，先横着走就是左右看几天。
-                    .updating($pulling) { _, pulling, _ in pulling = true }
-                    .onChanged { value in
-                        if !paging && abs(value.translation.width) > 8 { paging = true }
-                        guard canPull(from: value.startLocation, size: size, side: side) else { return }
-                        if dragFrom == nil && (slide != 0 || abs(value.translation.height) <= abs(value.translation.width)) { return }
-                        follow(value.translation.height, height: travel)
-                    }
-                    .updating($slide) { value, slide, _ in
-                        guard canSlide(from: value.startLocation, size: size, side: side) else { return }
-                        if slide == 0 && (dragFrom != nil || abs(value.translation.width) <= abs(value.translation.height)) { return }
-                        let dx = value.translation.width
-                        slide = canMove(forward: dx < 0) ? dx : dx * 0.25
-                    }
-                    .onEnded { value in
-                        if paging {
-                            // 等按钮那边的松手也过去了，再让两边的几天能点。
-                            Task { @MainActor in
-                                try? await Task.sleep(for: .milliseconds(350))
-                                paging = false
-                            }
-                        }
-                        if dragFrom != nil { return release(value, height: travel) }
-                        let dx = value.translation.width, dy = value.translation.height
-                        guard abs(dx) > abs(dy), canSlide(from: value.startLocation, size: size, side: side) else { return }
-                        // 从板子上开始的，至少要拖开 24 点：按在空位上短于这个，板子会当作点空位放回一份，两件事不能一起发生。
-                        if onBoard(value.startLocation, size: size, side: side) && abs(dx) < 24 { return }
-                        let toward = value.predictedEndTranslation.width
-                        guard abs(toward) > size.width * 0.25 || abs(dx) > size.width * 0.4 else { return }
-                        if toward < 0 {
-                            // 已经在最后一个能去的日子上，就留在这里，橡皮筋弹回原处，不跳回今天。
-                            guard canMove(forward: true) else { return stay() }
-                            // 拖只走一天。中间提前花完的日子也要一天天翻过去，不像点那样直接跳到能花的那天，
-                            // 否则几天一起跟着手指走到一半，镜头突然多跳一格。
-                            goHome?.cancel()
-                            withAnimation(Motion.camera) { focus += 1 }
-                        } else if focus > 0 {
-                            look(towards: focus - 1)
-                        }
-                    }
-            )
-            .onChange(of: pulling) { _, now in
-                // 被系统打断时没有松手的回调，这里也把左右拖的标记收回来。
-                if !now && paging {
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(350))
-                        if !pulling { paging = false }
-                    }
-                }
-                guard !now, dragFrom != nil else { return }
-                // 手势结束时这个标记会比松手的回调先复位。等一会儿松手还没收尾，才算被系统打断：
-                // 同样从当时的位置出发，退回原来的画面。
-                Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(300))
-                    if !pulling && dragFrom != nil { move(to: screen, coast: true) }
-                }
-            }
-        }
-        .onChange(of: swiping) { _, now in
-            guard !now else { return }
-            // 和上下拖一样：等一会儿松手还没收尾，才算被系统打断，从当时的位置退回设置。
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(300))
-                guard !swiping else { return }
-                swipeIgnored = false
-                if sideFrom != nil { turn(to: .settings, speed: 0) }
-            }
+            .modifier(Dragging {
+                drag($0, size: size, side: side, travel: travel)
+            } ended: {
+                endDrag($0, size: size, side: side)
+            } broken: {
+                // 被系统打断：从当时的位置退回原来的画面。
+                paging = false
+                if rise.held { move(to: screen) }
+                if pan.held { pan.go(to: 0) }
+            })
         }
         .ignoresSafeArea(.keyboard)
         .onChange(of: phase) { _, phase in if phase == .active { budget.refresh() } }
@@ -262,6 +184,8 @@ struct CanvasView: View {
         .task(id: [skin.id.rawValue, "\(scheme)", "\(phase == .background)"] + counts.map(String.init)) {
             if phase != .background { await warmUp() }
         }
+        .task(id: picking) { if picking { await warmUpStores() } }
+        .task(id: settling == nil && !budget.needsSetup) { await setUpPages() }
         .alert("problem.title", isPresented: $budget.saveFailed) {
             Button("problem.ok") {}
         } message: {
@@ -279,15 +203,30 @@ struct CanvasView: View {
         }
     }
 
+    /// 卡片一打开，就在后台把每种皮肤的存放处也读好。平时不读，省内存；等点了卡片再读的话，换的那一下会卡住。
+    private func warmUpStores() async {
+        let count = counts[0], scheme = scheme
+        for id in SkinID.allCases where !Task.isCancelled {
+            await Task.detached(priority: .userInitiated) { Skins.load(Skins.skin(id), counts: [count], scheme: scheme, store: true) }.value
+        }
+    }
+
+    /// 刚打开时先只画今天，歇一会儿再摆存放处，再歇一会儿摆设置：不耽误打开，也不和设置流程、零点结算的动画抢时间。
+    /// 还没摆好就要用到的，`drag`、`move`、`turn` 会马上摆。
+    private func setUpPages() async {
+        guard settling == nil, !budget.needsSetup else { return }
+        for ready in [$storeReady, $settingsReady] where !ready.wrappedValue {
+            repeat { try? await Task.sleep(for: .milliseconds(700)) } while rise.moving && !Task.isCancelled
+            if Task.isCancelled { return }
+            ready.wrappedValue = true
+        }
+    }
+
     // MARK: 几天并排
 
     private func days(side: CGFloat, in size: CGSize) -> some View {
         let settingUp = budget.needsSetup
-        // 左右拖时，几天一起跟着手指走，拖满一格的距离正好换一天。
-        let shift = slide / neighbour(side: side, width: size.width)
         return ForEach(max(0, focus - 1)...(focus + 2), id: \.self) { ahead in
-            let place = CGFloat(ahead - focus) + shift
-            let near = min(1, abs(place))
             let day = budget.today + ahead
             DayBoard(skin: skin, day: day, side: side, active: ahead == focus, spendable: spendable(day), draft: draft,
                      longPressed: ahead == 0 ? { pickSkin() } : nil) {
@@ -295,6 +234,7 @@ struct CanvasView: View {
             } blocked: {
                 refuse()
             }
+            .equatable()
             .phaseAnimator([0, -7, 6, -3, 0], trigger: nudges[ahead, default: 0]) { view, x in
                 view.offset(x: x)
             } animation: { _ in .spring(duration: 0.14, bounce: 0) }
@@ -305,30 +245,24 @@ struct CanvasView: View {
                         .accessibilityIdentifier(ahead > focus ? "next-day" : "previous-day")
                 }
             }
-            .scaleEffect(1 - 0.34 * near)
-            .opacity(1 - 0.2 * near)
             .opacity(settingUp && (ahead > 0 || draft == nil) ? 0 : 1)
-            .offset(x: settingUp && draft == nil ? size.width : 0)
             .allowsHitTesting(!settingUp)
             .accessibilityHidden(settingUp)
-            .position(x: x(of: place, side: side, width: size.width), y: size.height * 0.385)
+            .modifier(Berth(ahead: ahead - focus, pan: pan, step: step(side: side, width: size.width),
+                            middle: CGPoint(x: size.width / 2, y: size.height * 0.385)))
+            .offset(x: settingUp && draft == nil ? size.width : 0)
         }
     }
 
-    /// 相邻的一天缩小后只露出约 30 点的边。
-    private func x(of place: CGFloat, side: CGFloat, width: CGFloat) -> CGFloat {
-        width / 2 + place * neighbour(side: side, width: width)
-    }
-
-    /// 相邻两天中心的距离。
-    private func neighbour(side: CGFloat, width: CGFloat) -> CGFloat {
+    /// 相邻两天中心的距离。相邻的一天缩小后只露出约 30 点的边。左右拖时，拖满这么远正好换一天。
+    private func step(side: CGFloat, width: CGFloat) -> CGFloat {
         width / 2 + side * 0.33 - 30
     }
 
     /// 能不能从这里开始左右拖。两边露出的几天和板子上下的空白都算。
     /// 正看着的板子上是花钱的地方，还有剩的时候不算；花完了，上面没什么可花，就和空白一样能左右拖。
     private func canSlide(from start: CGPoint, size: CGSize, side: CGFloat) -> Bool {
-        guard screen == .today, dragFrom == nil, !picking, settling == nil, !budget.needsSetup, !budget.unreadable else { return false }
+        guard screen == .today, !picking, settling == nil, !budget.needsSetup, !budget.unreadable else { return false }
         return !touchesPortion(start, size: size, side: side)
     }
 
@@ -382,10 +316,6 @@ struct CanvasView: View {
     /// 镜头离开了今天。
     private var away: Bool { screen != .today }
 
-    /// 减弱动态效果且不是手指拖出来的移动（点按钮进出）：不移动，只淡入淡出。
-    /// 拖动中和松手后接着走的那一段都照常移动，否则松手那一刻罐子会直接跳到终点。
-    private var still: Bool { reduceMotion && dragFrom == nil && !coasting }
-
     /// 能不能从这里开始上下拖。今天的板子上是花钱的地方，不算。
     private func canPull(from start: CGPoint, size: CGSize, side: CGFloat) -> Bool {
         guard !picking, settling == nil, !budget.needsSetup, !budget.unreadable else { return false }
@@ -400,61 +330,61 @@ struct CanvasView: View {
         }
     }
 
-    /// 上下拖的过程中：`rise` 直接等于手指的位置，不带动画。今天只能往上拖，存放处只能往下拖。
-    private func follow(_ dy: CGFloat, height: CGFloat) {
-        if dragFrom == nil {
-            goHome?.cancel()
-            // 松手后那一段还没走完又按上来：停在当前的位置，接着跟手指。
-            riseGlide.stop()
-            moveID += 1
-            dragFrom = screen == .today ? 0 : 1
-            storeMounted = true
-        }
-        guard let from = dragFrom, height > 0 else { return }
-        let to = from == 0 ? min(1, max(0, -dy / height)) : min(1, max(0, 1 - dy / height))
-        var instant = Transaction()
-        instant.disablesAnimations = true
-        withTransaction(instant) { rise = to }
-    }
-
-    /// 上下拖松手：看拖了多远、甩得多快决定去留，然后从 `rise` 当时的值开始走。
-    private func release(_ value: DragGesture.Value, height: CGFloat) {
-        let up = screen == .today
-        let toward = up ? -value.predictedEndTranslation.height : value.predictedEndTranslation.height
-        let moved = up ? -value.translation.height : value.translation.height
-        let leave = moved > 0 && (toward > height * 0.3 || moved > height * 0.45)
-        let next: Screen = leave ? (up ? .store : .today) : screen
-        // 不带手指的速度：手指停住不动再松手时，拿到的速度还是停下前最后一次移动的，并不是 0，
-        // 带上它罐子会在松手那一下冲出去。
-        move(to: next, coast: true)
-    }
-
-    /// 在今天和存放处之间走一段：松手、被打断、点按钮都走这里，都从 `rise` 现在的值出发。
-    /// `coast` 为真表示是拖动的收尾，减弱动态效果时也照常移动。
-    private func move(to next: Screen, coast: Bool = false) {
-        goHome?.cancel()
-        // 和 `dragFrom = nil` 同时改，`still` 在松手那一刻不会变。
-        coasting = coast
-        dragFrom = nil
-        storeMounted = true
-        moveID += 1
-        let id = moveID
-        if next == .store && focus != 0 { withAnimation(Motion.camera) { focus = 0 } }
-        screen = next
-        // `rise` 从现在的值一帧一帧走到终点，和手指拖动时一样直接改值，两边的画面和罐子每一帧都对得上。
-        let from = rise, to: CGFloat = next == .store ? 1 : 0
-        riseGlide.run { time in
-            let (progress, settled) = Motion.cameraCurve(at: time)
-            var instant = Transaction()
-            instant.disablesAnimations = true
-            withTransaction(instant) { rise = settled ? to : from + (to - from) * CGFloat(progress) }
-            // 走完了、中间也没有再开始拖或另一段，才把存放处收起来（在存放处时它照样因为 `screen` 留着）。
-            if settled && id == moveID {
-                storeMounted = false
-                coasting = false
+    private func drag(_ value: DragGesture.Value, size: CGSize, side: CGFloat, travel: CGFloat) {
+        let start = value.startLocation, dx = value.translation.width, dy = value.translation.height
+        if !paging && abs(dx) > 8 { paging = true }
+        // 一次拖动只走一个方向：先竖着走就是上下，先横着走就是左右看几天。
+        if rise.held || !pan.held && abs(dy) > abs(dx) && canPull(from: start, size: size, side: side) {
+            if !rise.held {
+                goHome?.cancel()
+                storeReady = true
             }
-            return settled
+            rise.drag(-dy, of: travel, at: value.time)
+        } else if pan.held || abs(dx) > abs(dy) && canSlide(from: start, size: size, side: side) {
+            pan.drag(-dx, of: step(side: side, width: size.width), ahead: canMove(forward: true) ? 1 : 0.25,
+                     back: canMove(forward: false) ? 1 : 0.25, at: value.time)
         }
+    }
+
+    private func endDrag(_ value: DragGesture.Value, size: CGSize, side: CGFloat) {
+        if paging {
+            // 等按钮那边的松手也过去了，再让两边的几天能点。
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(350))
+                paging = false
+            }
+        }
+        if rise.held {
+            return move(to: rise.release(from: screen == .today ? 0 : 1, at: value.time) == 0 ? .today : .store)
+        }
+        guard pan.held else { return }
+        let (way, flung) = pan.release(at: value.time), step = step(side: side, width: size.width)
+        // 从板子上开始的，至少要拖开 24 点：按在空位上短于这个，板子会当作点空位放回一份，两件事不能一起发生。
+        let brief = onBoard(value.startLocation, size: size, side: side) && abs(value.translation.width) < 24
+        guard !brief, abs(way + flung) * step > size.width * 0.25 || abs(way) * step > size.width * 0.4 else { return pan.go(to: 0) }
+        // 拖只走一天。中间提前花完的日子也要一天天翻过去，不像点那样直接跳到能花的那天，
+        // 否则几天一起跟着手指走到一半，镜头突然多跳一格。往回最多到今天。
+        let turn = way + flung > 0 ? 1 : -1
+        if canMove(forward: turn > 0) {
+            goHome?.cancel()
+            withAnimation(Motion.camera) {
+                focus += turn
+                pan.rebase(by: -CGFloat(turn))
+            }
+        } else if turn > 0 {
+            // 已经在最后一个能去的日子上，就留在这里，橡皮筋弹回原处，不跳回今天。
+            stay()
+        }
+        pan.go(to: 0)
+    }
+
+    /// 在今天和存放处之间走一段：松手、被打断、点按钮都走这里，都从镜头现在的位置出发。
+    private func move(to next: Screen) {
+        goHome?.cancel()
+        if next == .store && focus != 0 { withAnimation(Motion.camera) { focus = 0 } }
+        storeReady = true
+        screen = next
+        rise.go(to: next == .store ? 1 : 0)
     }
 
     private func go(_ next: Screen) {
@@ -462,7 +392,7 @@ struct CanvasView: View {
             return move(to: next)
         }
         if (screen == .store && next == .settings) || (screen == .settings && next == .store) {
-            return turn(to: next, speed: 0)
+            return turn(to: next)
         }
         goHome?.cancel()
         withAnimation(Motion.camera) {
@@ -473,61 +403,29 @@ struct CanvasView: View {
 
     // MARK: 存放处和设置之间
 
-    /// 减弱动态效果且没在拖：存放处和设置不左右移，只淡入淡出。
-    private var stillSide: Bool { reduceMotion && sideFrom == nil }
-
-    /// 在存放处和设置之间走一段：点齿轮、点返回、往右拖松手、被打断都走这里，都从 `side` 现在的值出发。
-    private func turn(to next: Screen, speed: CGFloat) {
+    /// 在存放处和设置之间走一段：点齿轮、点返回、往右拖松手、被打断都走这里，都从镜头现在的位置出发。
+    private func turn(to next: Screen) {
         goHome?.cancel()
-        sideFrom = nil
+        settingsReady = true
         screen = next
-        // 和上下进出存放处一样，`side` 一帧一帧走到终点，不交给 SwiftUI 的动画：
-        // 交给动画时，从设置返回松手那一帧罐子会直接跳到正中间，存放处却还在从左边进来。
-        let from = side, to: CGFloat = next == .settings ? 1 : 0
-        sideGlide.run { time in
-            let (progress, settled) = Motion.cameraCurve(at: time, speed: Double(speed))
-            var instant = Transaction()
-            instant.disablesAnimations = true
-            withTransaction(instant) { side = settled ? to : from + (to - from) * CGFloat(progress) }
-            return settled
-        }
+        side.go(to: next == .settings ? 1 : 0)
     }
 
     /// 设置页往右拖返回，像系统里的返回手势：先横着往右走才算，设置页跟着手指往右走，存放处从左边跟出来；
     /// 松手看拖了多远、甩得多快决定回存放处还是留在设置。先往别的方向走的这一次就不管了，按钮照常能点。
-    private func backSwipe(width: CGFloat) -> some Gesture {
-        // 用整屏的坐标量手指走了多远：手势挂在设置页上，设置页又跟着手指移，
-        // 按设置页自己的坐标量的话，页面一挪，量出来的距离就变小，页面又被拉回去，来回抖。
-        DragGesture(minimumDistance: 12, coordinateSpace: .global)
-            .updating($swiping) { _, swiping, _ in swiping = true }
-            .onChanged { value in
-                guard screen == .settings, !picking, width > 0 else { return }
-                if sideFrom == nil {
-                    guard !swipeIgnored else { return }
-                    let dx = value.translation.width, dy = value.translation.height
-                    guard dx > 0, dx > abs(dy) else {
-                        swipeIgnored = true
-                        return
-                    }
-                    goHome?.cancel()
-                    sideGlide.stop()
-                    sideFrom = side
-                }
-                var instant = Transaction()
-                instant.disablesAnimations = true
-                withTransaction(instant) { side = min(1, max(0, 1 - value.translation.width / width)) }
-            }
-            .onEnded { value in
-                swipeIgnored = false
-                guard sideFrom != nil else { return }
-                let moved = value.translation.width, toward = value.predictedEndTranslation.width
-                let leave = moved > 0 && (toward > width * 0.3 || moved > width * 0.45)
-                let target: CGFloat = leave ? 0 : 1
-                // 手指的速度换算成"剩下这段每秒走几成"，和上下拖一样只要朝着去的方向的那部分。
-                let left = target - side
-                let speed = width > 0 && abs(left) > 0.01 ? (-value.velocity.width / width) / left : 0
-                turn(to: leave ? .store : .settings, speed: min(8, max(0, speed)))
-            }
+    private func swipeBack(_ value: DragGesture.Value, width: CGFloat) {
+        guard screen == .settings, !picking, !swipeIgnored else { return }
+        let dx = value.translation.width
+        if !side.held {
+            guard dx > abs(value.translation.height) else { return swipeIgnored = true }
+            goHome?.cancel()
+        }
+        side.drag(-dx, of: width, at: value.time)
+    }
+
+    private func endSwipe(_ value: DragGesture.Value) {
+        swipeIgnored = false
+        if side.held { turn(to: side.release(from: 1, at: value.time) == 0 ? .store : .settings) }
     }
 
     /// 设置和改分法两页之间像镜头左右移：改分法页从右边进出，设置页从左边进出。减弱动态效果时只淡入淡出。
@@ -669,14 +567,10 @@ struct CanvasView: View {
 
     // MARK: 存放处露出的一截
 
-    /// 存放处的罐子（羊圈、保险柜）。`rise` 为 0 时只在今天的画面底下露出一截，为 1 时停在存放处画面里，中间按比例走。
-    /// 两头都跟着各自的画面上下移，所以拖动时和两边的画面始终对得上。
+    /// 存放处的罐子（羊圈、保险柜）。镜头在今天时只在画面底下露出一截，在存放处时停在那一页的空位里，中间按比例走。
     private func jar(in size: CGSize) -> some View {
         let period = budget.ledger.plan(on: budget.today)?.period(containing: budget.today)
         let saved = budget.ledger.saved(since: period?.start, before: budget.today)
-        let slot = storeSlot ?? StoreScreen.estimatedSlot(in: size)
-        let peekScale: CGFloat = 0.86, slotScale = slot.height / StoreView.size.height
-        let at = still ? (screen == .store ? 1 : 0) : rise
         // 点罐口也能进存放处。用点按手势而不用 Button：从罐子上开始拖时，Button 会在松手时再算一次点按，
         // 又调一次 `go(.store)`，打断松手后那段动画；按下时还会变暗。点按手势一拖动就不算了。
         return StoreView(skin: skin, portions: saved.portions)
@@ -685,17 +579,54 @@ struct CanvasView: View {
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { go(.store) }
-        // 露出的位置随今天往上走，空位随存放处从下面升上来，两者的差是固定的，所以罐子的位置和大小都是 `rise` 的一次函数：
-        // 放在今天底下露出的位置，再按 `rise` 缩放、挪开。用的是和两边画面一样的普通缩放和位移，
-        // 松手后的动画和画面同一个节奏走。（原来自定义的 GeometryEffect 在松手那一帧直接跳到终点，录屏里看得到。）
-        .scaleEffect(peekScale + (slotScale - peekScale) * at)
-        .position(x: size.width / 2, y: size.height + 78)
-        .offset(x: (slot.midX - size.width / 2) * at, y: (slot.midY - 78 - size.height) * at)
-        // 减弱动态效果时不移动，直接换位置。
-        .transaction { if still { $0.animation = nil } }
-        .allowsHitTesting(screen == .today)
-        .accessibilityLabel("store.open")
-        .accessibilityIdentifier("store")
-        .accessibilityHidden(away)
+            .modifier(Haul(rise: rise, side: side, size: size, slot: storeSlot ?? StoreScreen.estimatedSlot(in: size)))
+            .allowsHitTesting(screen == .today)
+            .accessibilityLabel("store.open")
+            .accessibilityIdentifier("store")
+            .accessibilityHidden(away)
+    }
+}
+
+/// 几天并排时每一天的位置：离镜头几格就往旁边挪几格，远一点的小一点、淡一点。
+/// 左右拖时只有它跟着镜头重算，板子本身不动。
+private struct Berth: ViewModifier {
+    /// 是正看着的那天往后第几天。
+    var ahead: Int
+    var pan: Track
+    var step: CGFloat
+    var middle: CGPoint
+
+    func body(content: Content) -> some View {
+        let place = CGFloat(ahead) - pan.at, near = min(1, abs(place))
+        content
+            .scaleEffect(1 - 0.34 * near)
+            .opacity(1 - 0.2 * near)
+            .position(x: middle.x + place * step, y: middle.y)
+    }
+}
+
+/// 罐子跟着镜头从今天底下走到存放处的空位里。露出的位置随今天往上走，空位随存放处从下面升上来，
+/// 两者的差是固定的，所以它的位置和大小都是 `rise` 的一次函数，和两边的画面始终对得上。
+private struct Haul: ViewModifier {
+    var rise: Track
+    var side: Track
+    var size: CGSize
+    /// 存放处里的空位。
+    var slot: CGRect
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        // 减弱动态效果时，点按钮进出不移动，直接换位置。
+        let at = reduceMotion && !rise.riding ? rise.end : rise.at
+        let aside = reduceMotion && !side.riding ? 0 : side.at * size.width
+        let peek: CGFloat = 0.86, full = slot.height / StoreView.size.height
+        content
+            // 罐子里的每一份、玻璃、盖子合成一层来挪，和 `Page` 一样。
+            .compositingGroup()
+            .scaleEffect(peek + (full - peek) * at)
+            .position(x: size.width / 2, y: size.height + 78)
+            .transformEffect(CGAffineTransform(translationX: (slot.midX - size.width / 2) * at - aside, y: (slot.midY - 78 - size.height) * at))
+            .opacity(reduceMotion ? 1 - side.at : 1)
     }
 }

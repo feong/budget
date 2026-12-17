@@ -35,7 +35,7 @@ final class StoreTests: XCTestCase {
         launch()
         let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.93))
         bottom.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
-        XCTAssertTrue(total.waitForExistence(timeout: 5))
+        XCTAssertTrue(total.comesUp())
         XCTAssertTrue(total.label.hasSuffix("56 份"), total.label)
         XCTAssertTrue(app.staticTexts["saved-period"].label.hasPrefix("这一期 56 份"), app.staticTexts["saved-period"].label)
 
@@ -50,29 +50,30 @@ final class StoreTests: XCTestCase {
         add(shot)
 
         app.swipeDown()
-        XCTAssertTrue(board.waitForExistence(timeout: 5))
-        XCTAssertFalse(total.waitForExistence(timeout: 1))
+        XCTAssertTrue(board.comesUp())
+        XCTAssertFalse(total.isHittable)
 
         // 拖一小段慢慢松手：画面跟着走一点，再弹回今天。
         bottom.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)),
                      withVelocity: .slow, thenHoldForDuration: 0.3)
-        XCTAssertFalse(total.waitForExistence(timeout: 1.5), "拖得不够远，应该回到今天")
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertFalse(total.isHittable, "拖得不够远，应该回到今天")
         XCTAssertTrue(board.isHittable)
-        XCTAssertFalse(total.exists)
 
         // 不滑也能进出。
         app.buttons["store"].tap()
-        XCTAssertTrue(total.waitForExistence(timeout: 5))
+        XCTAssertTrue(total.comesUp())
         app.buttons["store-close"].tap()
-        XCTAssertTrue(board.waitForExistence(timeout: 5))
+        XCTAssertTrue(board.comesUp())
+        XCTAssertFalse(total.isHittable)
         expect("9 份，¥189")
     }
 
     private func openSettings() {
         app.buttons["store"].tap()
-        XCTAssertTrue(app.buttons["settings"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["settings"].comesUp())
         app.buttons["settings"].tap()
-        XCTAssertTrue(app.buttons["settings-count"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["settings-count"].comesUp())
     }
 
     private func snapshot(_ name: String) {
@@ -99,7 +100,7 @@ final class StoreTests: XCTestCase {
         snapshot("edit-count")
         app.buttons["next"].tap()
 
-        XCTAssertTrue(app.buttons["settings-count"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["settings-count"].comesUp())
         XCTAssertTrue(app.buttons["settings-count"].label.contains("每天 3 份 · 一份 ¥64"), app.buttons["settings-count"].label)
         app.buttons["settings-close"].tap()
         app.buttons["store-close"].tap()
@@ -131,7 +132,7 @@ final class StoreTests: XCTestCase {
         app.buttons["返回"].tap()
         XCTAssertTrue(income.waitForExistence(timeout: 5))
         app.buttons["返回"].tap()
-        XCTAssertTrue(app.buttons["settings-count"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["settings-count"].comesUp())
         XCTAssertTrue(app.buttons["settings-count"].label.contains("每天 9 份 · 一份 ¥21"), "没存就不改")
 
         app.buttons["settings-money"].tap()
@@ -141,7 +142,7 @@ final class StoreTests: XCTestCase {
         app.buttons["next"].tap()
         XCTAssertTrue(app.buttons["payday-1"].waitForExistence(timeout: 5))
         app.buttons["next"].tap()
-        XCTAssertTrue(app.buttons["settings-count"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["settings-count"].comesUp())
         XCTAssertTrue(app.buttons["settings-count"].label.contains("每天 9 份 · 一份 ¥279"), app.buttons["settings-count"].label)
         app.buttons["settings-close"].tap()
         app.buttons["store-close"].tap()
@@ -151,14 +152,22 @@ final class StoreTests: XCTestCase {
     func testTheSkinCanBeChangedFromSettings() {
         launch()
         app.buttons["store"].tap()
-        XCTAssertTrue(app.buttons["settings"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["settings"].comesUp())
         app.buttons["settings"].tap()
         app.buttons["settings-skin"].tap()
         let sheep = app.buttons["skin-sheep"]
         XCTAssertTrue(app.buttons["picker-done"].waitForExistence(timeout: 5))
         app.bring(sheep)
         sheep.tap()
-        XCTAssertTrue(app.buttons["settings-skin"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["settings-skin"].comesUp())
         XCTAssertTrue(app.buttons["settings-skin"].label.contains("数羊"), app.buttons["settings-skin"].label)
+    }
+}
+
+extension XCUIElement {
+    /// 等到它真的在屏幕上、点得到。存放处和设置一直留着，平时等在画面外，只看在不在分不出镜头到没到那里。
+    func comesUp(within seconds: TimeInterval = 5) -> Bool {
+        let up = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND hittable == true"), object: self)
+        return XCTWaiter().wait(for: [up], timeout: seconds) == .completed
     }
 }

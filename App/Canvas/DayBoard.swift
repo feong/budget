@@ -4,7 +4,7 @@ import SwiftUI
 
 /// 一天的份额板，加上手指：点一下花一份，滑过几份一次花几份，点空位放回，按住不动打开换皮肤。
 /// 钞票不一样：点和往上抽都是花一张，放回只靠数字旁边的回退按钮。
-struct DayBoard: View {
+struct DayBoard: View, Equatable {
     var skin: any Skin
     var day: Day
     var side: CGFloat
@@ -36,6 +36,12 @@ struct DayBoard: View {
     @GestureState private var touching = false
 
     private enum Gesturing { case idle, collecting, returning(Int), ignored }
+
+    /// 画布每次重算都会给一套新的回调，样子没变就不用跟着重算。账本变了它自己会知道。
+    nonisolated static func == (a: DayBoard, b: DayBoard) -> Bool {
+        a.skin.id == b.skin.id && a.day == b.day && a.side == b.side && a.active == b.active
+            && a.spendable == b.spendable && a.draft == b.draft
+    }
 
     var body: some View {
         let ledger = budget.ledger
