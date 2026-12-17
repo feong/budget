@@ -1,5 +1,5 @@
 #!/bin/bash
-# 构建 Leave a Bite 并安装到已连接的 iPhone。
+# 构建 Leave a Bite 并安装到已连接的 iPhone。装的是开了优化的 Release 版，和 Debug 版共用同一个账本。
 # 用法：
 #   scripts/install-device.sh              # 装到当前唯一一台已连接的 iPhone，并启动
 #   scripts/install-device.sh <UDID>       # 指定设备
@@ -115,7 +115,7 @@ xcodegen generate >/dev/null
 
 mkdir -p build
 echo "构建…"
-if ! xcodebuild -project LeaveABite.xcodeproj -scheme LeaveABite -configuration Debug \
+if ! xcodebuild -project LeaveABite.xcodeproj -scheme LeaveABite -configuration Release \
   -destination "id=$DEVICE" \
   -derivedDataPath build/DerivedData-device \
   -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
@@ -125,7 +125,7 @@ if ! xcodebuild -project LeaveABite.xcodeproj -scheme LeaveABite -configuration 
   exit 1
 fi
 
-APP="build/DerivedData-device/Build/Products/Debug-iphoneos/LeaveABite.app"
+APP="build/DerivedData-device/Build/Products/Release-iphoneos/LeaveABite.app"
 if [ ! -d "$APP" ]; then
   echo "构建结束了，但没有找到 $APP" >&2
   exit 1
