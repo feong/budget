@@ -37,11 +37,18 @@ public struct Ledger: Equatable, Codable, Sendable {
     }
 
     public func spentIndexes(on day: Day) -> Set<Int> {
-        Set(spent[day]?.keys.filter { $0 < portions(on: day) } ?? [])
+        guard let slots = spent[day] else { return [] }
+        let whole = portions(on: day)
+        return Set(slots.keys.filter { $0 < whole })
     }
 
     public func left(on day: Day) -> Int {
-        portions(on: day) - spentIndexes(on: day).count
+        left(on: day, of: portions(on: day))
+    }
+
+    /// 已经知道那天一共 `whole` 份时，还剩几份。
+    private func left(on day: Day, of whole: Int) -> Int {
+        whole - (spent[day]?.keys.count { $0 < whole } ?? 0)
     }
 
     public func leftAmount(on day: Day) -> Decimal {
@@ -146,14 +153,22 @@ public struct Ledger: Equatable, Codable, Sendable {
     }
 
     /// 从 `start`（缺省为第一天）到昨天一共存下多少，含每天的零头。
+    ///
+    /// 同一种分法、同一个发薪周期里，每天几份、一份多少钱、零头多少都一样，所以一段只算一次，一天天只数还剩几份。
+    /// 金额的除法很慢，每天都算的话，一年的账要算十毫秒。
     public func saved(since start: Day? = nil, before end: Day) -> (portions: Int, amount: Decimal) {
         guard let first = plans.first?.from else { return (0, 0) }
         var portions = 0, amount: Decimal = 0
         var day = max(first, start ?? first)
-        while day < end {
-            portions += left(on: day)
-            amount += leftAmount(on: day) + (plan(on: day)?.change(on: day) ?? 0)
-            day = day + 1
+        while day < end, let at = plans.lastIndex(where: { $0.from <= day }) {
+            let plan = plans[at]
+            var stop = min(end, plan.period(containing: day).end)
+            if at + 1 < plans.count { stop = min(stop, plans[at + 1].from) }
+            let whole = plan.portions(on: day)
+            let left = (day.number..<stop.number).reduce(0) { $0 + self.left(on: Day(number: $1), of: whole) }
+            portions += left
+            amount += Decimal(left) * plan.portion(on: day) + Decimal(stop - day) * plan.change(on: day)
+            day = stop
         }
         return (portions, amount)
     }

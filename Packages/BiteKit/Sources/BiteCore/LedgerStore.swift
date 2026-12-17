@@ -55,11 +55,16 @@ public struct LedgerStore: Sendable {
         }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom(Self.date)
-        struct Header: Decodable { var version: Int }
-        if let header = try? decoder.decode(Header.self, from: data), header.version > Ledger.currentVersion {
-            throw Failure.newerVersion(header.version)
+        func check(_ version: Int) throws {
+            if version > Ledger.currentVersion { throw Failure.newerVersion(version) }
         }
-        guard var ledger = try? decoder.decode(Ledger.self, from: data) else { return (Ledger(), true) }
+        guard var ledger = try? decoder.decode(Ledger.self, from: data) else {
+            // 整本读不懂时再单看版本号：更新的版本写的就不碰，否则就是坏了。
+            struct Header: Decodable { var version: Int }
+            try check((try? decoder.decode(Header.self, from: data))?.version ?? 0)
+            return (Ledger(), true)
+        }
+        try check(ledger.version)
         // 旧版的内容照样读得懂。下次有改动时才按新版写回去。
         ledger.version = Ledger.currentVersion
         return (ledger, false)
@@ -76,24 +81,56 @@ public struct LedgerStore: Sendable {
         try encoder.encode(ledger).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
-    /// 时刻写成 "2026-12-16T04:00:00.123Z"。毫秒自己拼：系统的格式会把 .001 这样的小数舍成 .000，先后就乱了。
-    private static func text(_ date: Date) -> String {
-        let milliseconds = Int((date.timeIntervalSince1970 * 1000).rounded())
-        let seconds = Int((Double(milliseconds) / 1000).rounded(.down))
-        let whole = Date(timeIntervalSince1970: Double(seconds)).formatted(.iso8601)
-        return whole.dropLast() + String(format: ".%03dZ", milliseconds - seconds * 1000)
+    // 每花一份就有一个时刻，每次改账都要把它们全部读一遍、写一遍。系统的日期格式一个要好几微秒，
+    // 记上一年，点一下就要多等好几毫秒，所以自己拼、自己拆。
+
+    /// 时刻写成 "2026-12-16T04:00:00.123Z"。
+    static func text(_ date: Date) -> String {
+        let moment = Int((date.timeIntervalSince1970 * 1000).rounded())
+        let day = Day(number: Int((Double(moment) / 86_400_000).rounded(.down)))
+        let rest = moment - day.number * 86_400_000, parts = day.parts
+        func pad(_ value: Int, _ width: Int = 2) -> String {
+            let digits = String(value)
+            return String(repeating: "0", count: max(width - digits.count, 0)) + digits
+        }
+        return "\(pad(parts.year, 4))-\(pad(parts.month))-\(pad(parts.day))"
+            + "T\(pad(rest / 3_600_000)):\(pad(rest / 60_000 % 60)):\(pad(rest / 1000 % 60)).\(pad(rest % 1000, 3))Z"
     }
 
-    /// 第 1 版的时刻只到秒，没有小数。
+    /// 拆开上面写的样子。第 1 版的时刻只到秒，没有小数。别的写法返回 nil。
+    static func moment(_ text: String) -> Date? {
+        var text = text
+        return text.withUTF8 { bytes in
+            func number(_ start: Int, _ count: Int) -> Int? {
+                var value = 0
+                for byte in bytes[start..<start + count] {
+                    guard case 48...57 = byte else { return nil }
+                    value = value * 10 + Int(byte) - 48
+                }
+                return value
+            }
+            func mark(_ index: Int, _ character: Unicode.Scalar) -> Bool { bytes[index] == UInt8(ascii: character) }
+
+            let size = bytes.count
+            guard size == 20 || size == 24 && mark(19, "."), mark(size - 1, "Z"),
+                  mark(4, "-"), mark(7, "-"), mark(10, "T"), mark(13, ":"), mark(16, ":"),
+                  let year = number(0, 4), let month = number(5, 2), let day = number(8, 2),
+                  let hour = number(11, 2), let minute = number(14, 2), let second = number(17, 2),
+                  let milliseconds = size == 24 ? number(20, 3) : 0,
+                  1...12 ~= month, 1...Day.daysInMonth(year: year, month: month) ~= day, hour < 24, minute < 60, second < 60
+            else { return nil }
+            let seconds = ((Day(year, month, day).number * 24 + hour) * 60 + minute) * 60 + second
+            return Date(timeIntervalSince1970: Double(seconds * 1000 + milliseconds) / 1000)
+        }
+    }
+
     private static func date(from decoder: any Decoder) throws -> Date {
         let container = try decoder.singleValueContainer()
         let text = try container.decode(String.self)
-        let parts = text.split(separator: ".")
-        guard let seconds = try? Date(parts.count == 2 ? parts[0] + "Z" : text, strategy: .iso8601) else {
+        guard let date = moment(text) ?? (try? Date(text, strategy: .iso8601)) else {
             throw DecodingError.dataCorruptedError(in: container, debugDescription: "Not a date")
         }
-        let milliseconds = parts.count == 2 ? Double(parts[1].dropLast()) ?? 0 : 0
-        return Date(timeIntervalSince1970: (seconds.timeIntervalSince1970 * 1000 + milliseconds) / 1000)
+        return date
     }
 
     private func coordinate<T>(writing: Bool, _ body: (URL) throws -> T) throws -> T {

@@ -45,6 +45,25 @@ import Testing
         }
     }
 
+    /// 时刻是自己拼、自己拆的，写出来和系统的格式一样，读回来一毫秒不差。
+    @Test func momentsAreWrittenTheWayTheSystemDoes() throws {
+        let style = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        var random = SplitMix(state: 7)
+        for _ in 0..<5000 {
+            let moment = Int.random(in: -2_000_000_000_000...8_000_000_000_000, using: &random)
+            let date = Date(timeIntervalSince1970: Double(moment) / 1000), text = LedgerStore.text(date)
+            #expect(LedgerStore.moment(text) == date, "\(text)")
+            // 系统的格式会把 .001 这样的小数舍成 .000，差不到一毫秒就算一样。
+            #expect(try abs(Date(text, strategy: style).timeIntervalSince(date)) < 0.0011, "\(text)")
+        }
+        #expect(LedgerStore.moment("2026-12-16T04:00:00Z") == Date(timeIntervalSince1970: 1_797_393_600))
+        #expect(LedgerStore.text(Date(timeIntervalSince1970: 1_797_393_600.007)) == "2026-12-16T04:00:00.007Z")
+        for text in ["", "2026-12-16", "2026-02-30T04:00:00Z", "2026-12-16T24:00:00Z", "2026-12-16 04:00:00Z", "2026-12-16T04:00:00.12Z",
+                     "2026-12-16T04:00:00+08", "2026-12-1６T04:00Z"] {
+            #expect(LedgerStore.moment(text) == nil, "\(text)")
+        }
+    }
+
     /// 第 1 版的账本：分法记的是一份多少钱，时刻只到秒。读进来数字不变，改过以后按新版写，旧的分法还在。
     @Test func firstVersionIsReadAndUpgraded() throws {
         let old = """
@@ -91,6 +110,16 @@ import Testing
         try data.write(to: store.url)
         #expect(throws: LedgerStore.Failure.self) { try store.read() }
         #expect(throws: LedgerStore.Failure.self) { try store.update { $0.adopt(makePlan(), today: today) } }
+        #expect(try Data(contentsOf: store.url) == data)
+    }
+
+    /// 更新的版本写的账本，就算内容碰巧都读得懂，也不碰。
+    @Test func readableFileFromANewerVersionIsLeftAlone() throws {
+        try store.update { $0.adopt(makePlan(), today: today) }
+        let data = Data(try String(contentsOf: store.url, encoding: .utf8).replacingOccurrences(of: "\"version\" : 2", with: "\"version\" : 99").utf8)
+        try data.write(to: store.url)
+        #expect(throws: LedgerStore.Failure.self) { try store.read() }
+        #expect(throws: LedgerStore.Failure.self) { try store.update { $0.spend(today: today, at: now) } }
         #expect(try Data(contentsOf: store.url) == data)
     }
 

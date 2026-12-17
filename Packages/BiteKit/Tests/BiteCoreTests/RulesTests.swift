@@ -261,6 +261,35 @@ let now = Date(timeIntervalSince1970: 1_797_000_000)
         #expect(ledger.saved(before: today).amount == 0)
     }
 
+    /// 存下多少是一段一段算的，从哪天算到哪天，都要和一天一天加起来一样。中间换过几次分法，也有旧的「一份多少钱」。
+    @Test func savedMatchesAddingUpDayByDay() {
+        let first = Day(2026, 1, 20)
+        var ledger = Ledger(), random = SplitMix(state: 3)
+        for offset in 0..<150 {
+            let today = first + offset
+            switch offset {
+            case 0: ledger.adopt(makePlan(payday: 31, count: 7), today: today)
+            case 40: ledger.adopt(makePlan(4500, payday: 10, split: .amount(23)), today: today)
+            case 97: ledger.adopt(makePlan(8000, payday: 10, count: 4), today: today)
+            default: break
+            }
+            ledger.spend(Int.random(in: 0...9, using: &random), today: today, at: now)
+        }
+        for start in [nil, first - 5, first, first + 39, first + 40, first + 41, first + 100] {
+            for end in [first - 1, first, first + 1, first + 12, first + 40, first + 45, first + 98, first + 150] {
+                var portions = 0, amount: Decimal = 0, day = max(first, start ?? first)
+                while day < end {
+                    portions += ledger.left(on: day)
+                    amount += ledger.leftAmount(on: day) + ledger.plan(on: day)!.change(on: day)
+                    day = day + 1
+                }
+                let saved = ledger.saved(since: start, before: end)
+                #expect(saved.portions == portions)
+                #expect(abs(NSDecimalNumber(decimal: saved.amount - amount).doubleValue) < 0.000001)
+            }
+        }
+    }
+
     /// 随便操作一年，花掉 + 存下 + 剩余始终等于总额。
     @Test(arguments: 1...12) func moneyIsConserved(seed: Int) {
         var random = SplitMix(state: UInt64(seed))
