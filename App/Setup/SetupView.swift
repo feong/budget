@@ -2,65 +2,103 @@ import BiteCore
 import BiteSkins
 import SwiftUI
 
-/// 第一次打开：每月多少钱，几号发，一份多少钱，挑一个样子。
-/// 从设置里进来改分法时也用它：先填好现在的分法，只走前三步，最后一步存下。
+/// 第一次打开：每月多少钱，几号发，每天分成几份，挑一个样子。
+/// 从设置里进来改的时候也用它：先填好现在的，只走要改的那几步，最后一步存下。
 struct SetupView: View {
     var skin: any Skin
     /// 今天的份额板底边在哪里。最后一步的按钮排在它下面，板本身由画布来画。
     var boardBottom: CGFloat
-    /// 正在试的分法，走到"一份多少钱"才有。
+    /// 正在试的分法，走到"分成几份"才有。
     @Binding var draft: Plan?
     /// 正在试的皮肤。今天的画面跟着它换，点"开始"时才记进账本。
     @Binding var skinDraft: SkinChoice?
-    /// 改分法时传进现在用的分法。nil 表示第一次设置。
-    var editing: Plan? = nil
-    /// 改分法时，返回或存下以后回到设置。
-    var close: (() -> Void)? = nil
+    /// 从设置里进来时，传进现在用的分法和要改哪一部分。nil 表示第一次设置。
+    var editing: Editing?
+    /// 从设置里进来时，返回或存下以后回到设置。
+    var close: (() -> Void)?
 
     @Environment(Budget.self) private var budget
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private enum Step: Int { case money, payday, portion, skin }
+    struct Editing {
+        /// 每天的钱（工资、发薪日），或者每天分成几份。
+        enum Part { case money, count }
+        var plan: Plan
+        var part: Part
+        /// 现在每天几份。
+        var count: Int
+    }
+
+    private enum Step: Int { case money, payday, count, skin }
     private enum Field { case income, reserved }
 
-    @State private var step = Step.money
+    /// 走到哪一步。nil 是还没动过，停在第一步。
+    @State private var step: Step?
     @State private var forward = true
-    @State private var income = ""
-    @State private var reserved = ""
+    @State private var income: String
+    @State private var reserved: String
     @State private var payday: Int?
-    @State private var portion: Decimal?
-    @State private var prefilled = false
+    @State private var count: Int
     @FocusState private var field: Field?
 
-    private var currency: String { editing?.currency ?? Locale.current.currency?.identifier ?? "CNY" }
+    init(skin: any Skin, boardBottom: CGFloat, draft: Binding<Plan?>, skinDraft: Binding<SkinChoice?>,
+         editing: Editing? = nil, close: (() -> Void)? = nil) {
+        self.skin = skin
+        self.boardBottom = boardBottom
+        _draft = draft
+        _skinDraft = skinDraft
+        self.editing = editing
+        self.close = close
+        // 从设置里进来时先填上现在的。一开始就填好，页面滑进来时才是完整的，不会半路才冒出来。
+        let plan = editing?.plan
+        _income = State(initialValue: plan.map { Self.digits($0.income) } ?? "")
+        _reserved = State(initialValue: plan.map { $0.reserved > 0 ? Self.digits($0.reserved) : "" } ?? "")
+        _payday = State(initialValue: plan?.payday)
+        _count = State(initialValue: editing.map { min(max($0.count, Plan.portionRange.lowerBound), Plan.portionRange.upperBound) } ?? 6)
+    }
+
+    private var currency: String { editing?.plan.currency ?? Locale.current.currency?.identifier ?? "CNY" }
     private var ink: Color { skin.palette.ink(scheme) }
 
     private var incomeAmount: Decimal { Decimal(string: income) ?? 0 }
     private var reservedAmount: Decimal { Decimal(string: reserved) ?? 0 }
-    private var choices: [Decimal] { Plan.portionChoices(spendable: max(0, incomeAmount - reservedAmount)) }
+    private var spendable: Decimal { max(0, incomeAmount - reservedAmount) }
+
+    /// 这次要走的几步。
+    private var steps: [Step] {
+        switch editing?.part {
+        case nil: [.money, .payday, .count, .skin]
+        case .money: [.money, .payday]
+        case .count: [.count]
+        }
+    }
+    private var current: Step { step ?? steps[0] }
+
+    /// 新分法从哪天起用：今天没动过（第一次设置也是）就是今天，否则是最后一个动过的日子的第二天。
+    private var start: Day { budget.ledger.nextPlanStart(today: budget.today) }
 
     private var plan: Plan? {
-        guard let payday, let value = portion.flatMap({ choices.contains($0) ? $0 : nil }) ?? choices.first else { return nil }
-        return Plan(from: budget.today, income: incomeAmount, reserved: reservedAmount, payday: payday, portion: value, currency: currency)
+        guard let payday, Plan.canSplit(spendable: spendable) else { return nil }
+        return Plan(from: start, income: incomeAmount, reserved: reservedAmount, payday: payday, split: .count(count), currency: currency)
     }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             Group {
-                switch step {
+                switch current {
                 case .money: money
                 case .payday: paydayPicker
-                case .portion: portionPicker
+                case .count: countPicker
                 case .skin: skinPicker
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .transition(slide)
 
-            if step != .money || editing != nil {
+            if current != steps[0] || editing != nil {
                 Button {
-                    if step == .money { close?() } else { go(to: Step(rawValue: step.rawValue - 1) ?? .money) }
+                    if let before = steps.last(where: { $0.rawValue < current.rawValue }) { go(to: before) } else { close?() }
                 } label: {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 18, weight: .semibold))
@@ -74,17 +112,6 @@ struct SetupView: View {
         .foregroundStyle(ink)
         .fontDesign(.rounded)
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-        .onAppear(perform: prefill)
-    }
-
-    /// 改分法时先填上现在的。
-    private func prefill() {
-        guard let editing, !prefilled else { return }
-        prefilled = true
-        income = Self.digits(editing.income)
-        reserved = editing.reserved > 0 ? Self.digits(editing.reserved) : ""
-        payday = editing.payday
-        portion = editing.portion
     }
 
     private static func digits(_ amount: Decimal) -> String {
@@ -99,11 +126,11 @@ struct SetupView: View {
 
     private func go(to next: Step) {
         field = nil
-        forward = next.rawValue > step.rawValue
+        forward = next.rawValue > current.rawValue
         // 先让方向生效，再换页，离开的那一页才会往对的方向走。
         Task { withAnimation(Motion.camera) {
             step = next
-            draft = next.rawValue >= Step.portion.rawValue ? plan : nil
+            draft = next.rawValue >= Step.count.rawValue ? plan : nil
         } }
     }
 
@@ -121,7 +148,7 @@ struct SetupView: View {
                 .font(.footnote.weight(.medium))
                 .opacity(incomeAmount > 0 && reservedAmount >= incomeAmount ? 0.6 : 0)
                 .accessibilityHidden(reservedAmount < incomeAmount)
-            next("setup.next", enabled: !choices.isEmpty) { go(to: .payday) }
+            next("setup.next", enabled: Plan.canSplit(spendable: spendable)) { go(to: .payday) }
         }
         .padding(.top, 56)
         .onAppear { field = .income }
@@ -179,21 +206,40 @@ struct SetupView: View {
                 .font(.footnote.weight(.medium))
                 .opacity((payday ?? 0) > 28 ? 0.6 : 0)
                 .accessibilityHidden((payday ?? 0) <= 28)
-            next("setup.next", enabled: payday != nil) { go(to: .portion) }
+            VStack(spacing: 14) {
+                // 挑好发薪日，每天的预算就定了。从设置里改时份数不变，顺便写出一份变成多少。
+                if let plan {
+                    if editing != nil {
+                        summary(plan)
+                    } else {
+                        Text("setup.daily \(plan.dailyAmount(on: start).about(currency))")
+                            .font(.title3.weight(.semibold))
+                            .contentTransition(.numericText())
+                            .accessibilityIdentifier("summary")
+                    }
+                } else {
+                    Text(verbatim: " ").font(.title3)
+                }
+                if editing != nil { effective }
+                if let plan, editing != nil {
+                    next("settings.save", enabled: true) { save(plan) }
+                } else {
+                    next("setup.next", enabled: payday != nil) { go(to: .count) }
+                }
+            }
         }
         .padding(.top, 56)
         .sensoryFeedback(.selection, trigger: payday)
     }
 
-    // MARK: 一份多少钱
+    // MARK: 每天分成几份
 
-    private var portionPicker: some View {
+    private var countPicker: some View {
         ZStack(alignment: .top) {
-            title("setup.portion.title").padding(.top, 56)
+            title("setup.count.title").padding(.top, 56)
             if let plan {
-                let count = plan.portions(on: editing == nil ? budget.today : start)
                 VStack(spacing: 14) {
-                    // 第一次设置时，上面画布里的今天就是预览。改分法时画布不在，自己画一块小的。
+                    // 第一次设置时，上面画布里的今天就是预览。从设置里改时画布不在，自己画一块小的。
                     if editing != nil {
                         Board(skin: skin, count: count, spent: [], size: 180)
                             .id(count)
@@ -201,46 +247,55 @@ struct SetupView: View {
                             .padding(.bottom, 8)
                             .accessibilityHidden(true)
                     }
-                    Text("setup.portion.summary \(count) \(plan.dailyAmount(on: editing == nil ? budget.today : start).money(currency))")
-                        .font(.subheadline.weight(.medium))
-                        .opacity(0.6)
-                        .contentTransition(.numericText())
-                        .accessibilityIdentifier("summary")
-                    HStack(spacing: 10) {
-                        ForEach(choices, id: \.self) { value in
+                    summary(plan)
+                    HStack(spacing: 2) {
+                        ForEach(Array(Plan.portionRange), id: \.self) { value in
                             Button { withAnimation(Motion.portion) {
-                                portion = value
+                                count = value
                                 draft = self.plan
                             } } label: {
-                                Text(value.money(currency))
+                                Text(value, format: .number)
                                     .font(.system(size: 19, weight: .semibold, design: .rounded))
-                                    .foregroundStyle(plan.portion == value ? skin.palette.backdrop(scheme) : ink)
-                                    .padding(.horizontal, 20)
-                                    .frame(minHeight: 46)
-                                    .background { Capsule().fill(ink.opacity(plan.portion == value ? 1 : 0.07)) }
+                                    .foregroundStyle(count == value ? skin.palette.backdrop(scheme) : ink)
+                                    .frame(maxWidth: .infinity, minHeight: 46)
+                                    .background { Circle().fill(count == value ? ink : .clear) }
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .accessibilityAddTraits(plan.portion == value ? .isSelected : [])
+                            .accessibilityLabel("setup.count.choice \(value)")
+                            .accessibilityAddTraits(count == value ? .isSelected : [])
+                            .accessibilityIdentifier("count-\(value)")
                         }
                     }
+                    .padding(.horizontal, 16)
                     if editing != nil {
                         effective
                         next("settings.save", enabled: true) { save(plan) }
                             .padding(.top, 6)
                     } else {
+                        Text("setup.count.hint")
+                            .font(.footnote.weight(.medium))
+                            .opacity(0.45)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 32)
                         next("setup.next", enabled: true) { go(to: .skin) }
-                            .padding(.top, 6)
                     }
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.top, editing == nil ? boardBottom + 24 : 116)
+                .padding(.top, editing == nil ? boardBottom + 20 : 116)
             }
         }
-        .sensoryFeedback(.selection, trigger: portion)
+        .sensoryFeedback(.selection, trigger: count)
     }
 
-    /// 新分法从哪天起用：今天没动过就是今天，否则是最后一个动过的日子的第二天。
-    private var start: Day { budget.ledger.nextPlanStart(today: budget.today) }
+    /// 每天约多少钱，分成几份，一份多少。
+    private func summary(_ plan: Plan) -> some View {
+        Text("setup.count.summary \(plan.dailyAmount(on: start).about(currency)) \(count) \(plan.portion(on: start).money(currency))")
+            .font(.subheadline.weight(.medium))
+            .opacity(0.6)
+            .contentTransition(.numericText())
+            .accessibilityIdentifier("summary")
+    }
 
     private var effective: some View {
         Group {

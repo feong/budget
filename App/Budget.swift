@@ -79,6 +79,14 @@ final class Budget {
         change { [today] in $0.putBack(slot, today: today) }
     }
 
+    /// 最近花掉、还能放回的那一份。今天和以后都没花过就是 nil。
+    var lastSpent: Slot? { ledger.lastSpent(today: today) }
+
+    /// 回退一份：把最近花掉的那份放回去。
+    func undo() {
+        change { [today] in $0.undo(today: today) }
+    }
+
     @discardableResult
     private func change<Result>(_ body: (inout Ledger) -> Result) -> Result? {
         guard let store, let (fresh, result) = try? store.update(body) else {
@@ -108,6 +116,7 @@ struct Clock: Sendable {
 /// 调试启动参数，只在 Debug 构建里有：
 /// `-now 2026-12-16T12:00:00+08:00` 指定时刻，`-ledger 名字` 用独立的临时账本，`-seed 1` 重建示例数据，`-reset 1` 清空。
 /// 示例数据默认已经结算到今天；加 `-unsettled 3` 就是最近 3 天还没播结算。`-hold 8` 让结算先停 8 秒再开始落。
+/// `-skin cash` 让示例数据用这种皮肤。
 enum DebugLaunch {
     static var clock: Clock {
         guard let text = UserDefaults.standard.string(forKey: "now"), let date = try? Date(text, strategy: .iso8601) else { return Clock() }
@@ -131,13 +140,14 @@ enum DebugLaunch {
         guard options.bool(forKey: "seed") else { return }
         let history = [3, 6, 4, 9, 2, 5, 7, 3, 6, 8, 4, 5, 9, 6, 2]
         _ = try? store.update { ledger in
-            let plan = Plan(from: today, income: 8000, reserved: 2000, payday: 1, portion: 20, currency: "CNY")
+            let plan = Plan(from: today, income: 8000, reserved: 2000, payday: 1, split: .count(9), currency: "CNY")
             ledger.adopt(plan, today: today - history.count)
             for (offset, count) in history.enumerated() {
                 let day = today - history.count + offset
                 ledger.spend(count, today: day, at: day.start().addingTimeInterval(43_200))
             }
             ledger.settledBefore = today - options.integer(forKey: "unsettled")
+            if let skin = options.string(forKey: "skin").flatMap(SkinID.init) { ledger.skin = .fixed(skin) }
         }
     }
 }

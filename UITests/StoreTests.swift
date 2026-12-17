@@ -65,44 +65,87 @@ final class StoreTests: XCTestCase {
         XCTAssertTrue(total.waitForExistence(timeout: 5))
         app.buttons["store-close"].tap()
         XCTAssertTrue(board.waitForExistence(timeout: 5))
-        expect("9 份，¥180")
+        expect("9 份，¥189")
     }
 
-    /// 今天已经花了一份，所以新的分法从明天起用，今天照旧。
-    func testChangingThePlanOnlyAffectsUntouchedDays() {
-        launch()
-        wedge(0).tap()
-        expect("8 份，¥160")
-
+    private func openSettings() {
         app.buttons["store"].tap()
         XCTAssertTrue(app.buttons["settings"].waitForExistence(timeout: 5))
         app.buttons["settings"].tap()
-        XCTAssertTrue(app.buttons["settings-plan"].waitForExistence(timeout: 5))
-        app.buttons["settings-plan"].tap()
+        XCTAssertTrue(app.buttons["settings-count"].waitForExistence(timeout: 5))
+    }
 
-        let income = app.textFields["income"]
-        XCTAssertTrue(income.waitForExistence(timeout: 5))
-        XCTAssertEqual(income.value as? String, "8000", "先填好现在的分法")
-        app.buttons["next"].tap()
-        XCTAssertTrue(app.buttons["payday-1"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["payday-1"].isSelected)
-        app.buttons["next"].tap()
-        XCTAssertTrue(app.buttons["¥50"].waitForExistence(timeout: 5))
-        app.buttons["¥50"].tap()
+    private func snapshot(_ name: String) {
+        Thread.sleep(forTimeInterval: 1)
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    /// 今天已经花了一份，所以新的分法从明天起用，今天照旧。只改份数，一步就到。
+    func testChangingTheCountOnlyAffectsUntouchedDays() {
+        launch()
+        wedge(0).tap()
+        expect("8 份，¥168")
+
+        openSettings()
+        snapshot("settings")
+        app.buttons["settings-count"].tap()
+        XCTAssertTrue(app.buttons["count-9"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["count-9"].isSelected, "先选好现在的份数")
+        app.buttons["count-3"].tap()
         XCTAssertTrue(app.staticTexts["effective"].label.contains("12月17日"), app.staticTexts["effective"].label)
+        snapshot("edit-count")
         app.buttons["next"].tap()
 
-        XCTAssertTrue(app.buttons["settings-plan"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["settings-plan"].label.contains("一份 ¥50"), app.buttons["settings-plan"].label)
+        XCTAssertTrue(app.buttons["settings-count"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["settings-count"].label.contains("每天 3 份 · 一份 ¥64"), app.buttons["settings-count"].label)
         app.buttons["settings-close"].tap()
         app.buttons["store-close"].tap()
-        expect("8 份，¥160")
+        expect("8 份，¥168")
 
         // 花完今天，看明天：按新的分。
         for index in 1..<9 { wedge(index).tap() }
         expect("0 份，¥0")
         app.buttons["next-day"].tap()
-        expect("3 份，¥150")
+        expect("3 份，¥192")
+    }
+
+    /// 改工资时份数不变，变的是一份多少钱。中途返回什么都不改。
+    func testChangingTheMoneyKeepsTheCount() {
+        launch()
+        openSettings()
+        app.buttons["settings-money"].tap()
+        let income = app.textFields["income"]
+        XCTAssertTrue(income.waitForExistence(timeout: 5))
+        XCTAssertEqual(income.value as? String, "8000", "先填好现在的")
+        income.tap()
+        income.typeText("0")
+        app.buttons["next"].tap()
+        XCTAssertTrue(app.buttons["payday-1"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["payday-1"].isSelected)
+        XCTAssertEqual(app.staticTexts["summary"].label, "每天约 ¥2,516，分成 9 份，一份 ¥279")
+        snapshot("edit-money")
+
+        app.buttons["返回"].tap()
+        XCTAssertTrue(income.waitForExistence(timeout: 5))
+        app.buttons["返回"].tap()
+        XCTAssertTrue(app.buttons["settings-count"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["settings-count"].label.contains("每天 9 份 · 一份 ¥21"), "没存就不改")
+
+        app.buttons["settings-money"].tap()
+        XCTAssertTrue(income.waitForExistence(timeout: 5))
+        income.tap()
+        income.typeText("0")
+        app.buttons["next"].tap()
+        XCTAssertTrue(app.buttons["payday-1"].waitForExistence(timeout: 5))
+        app.buttons["next"].tap()
+        XCTAssertTrue(app.buttons["settings-count"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["settings-count"].label.contains("每天 9 份 · 一份 ¥279"), app.buttons["settings-count"].label)
+        app.buttons["settings-close"].tap()
+        app.buttons["store-close"].tap()
+        expect("9 份，¥2,511")
     }
 
     func testTheSkinCanBeChangedFromSettings() {

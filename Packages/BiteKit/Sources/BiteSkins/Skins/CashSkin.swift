@@ -48,11 +48,13 @@ struct CashSkin: Skin {
     }
 
     func reach(count: Int) -> CGFloat { min(step(count) > 0 ? step(count) : strip, strip) * 0.5 }
-    /// 露在口袋外面的钞票都算，皮夹的边和口袋不算。
-    func grabs(_ point: CGPoint, count: Int) -> Bool {
+    /// 露在口袋外面的钞票都算，皮夹的边和口袋不算。每一张占自己露出来的那一条，点哪头都行；
+    /// 抽走以后那一条露出的是后面那张的下半截，点它就是把抽走的放回来。
+    func slot(at point: CGPoint, count: Int) -> Int? {
         let left = (side - noteSize.width) / 2 - 5
-        return point.x >= left && point.x <= left + noteSize.width + 10
-            && point.y >= top(count) && point.y <= pocket(count).minY
+        guard count > 0, point.x >= left, point.x <= left + noteSize.width + 10,
+              point.y >= top(count), point.y <= pocket(count).minY else { return nil }
+        return step(count) > 0 ? min(Int((point.y - top(count)) / step(count)), count - 1) : 0
     }
 
     func piece(_ index: Int, of count: Int) -> Photo {

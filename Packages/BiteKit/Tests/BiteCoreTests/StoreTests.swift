@@ -33,6 +33,45 @@ import Testing
         #expect(text.contains("\"2026-12-17\""))
     }
 
+    /// 一次滑过几份，先后只差一毫秒，存下再读出来也不能乱。
+    @Test func theOrderOfSpendingSurvivesSaving() throws {
+        let order = [Slot(today, 8), Slot(today, 2), Slot(today, 5), Slot(today, 0)]
+        try store.update { ledger in
+            ledger.adopt(makePlan(), today: today)
+            for slot in order { ledger.spend(slot, today: today, at: now) }
+        }
+        for slot in order.reversed() {
+            #expect(try store.update { $0.undo(today: today) }.result == slot)
+        }
+    }
+
+    /// 第 1 版的账本：分法记的是一份多少钱，时刻只到秒。读进来数字不变，改过以后按新版写，旧的分法还在。
+    @Test func firstVersionIsReadAndUpgraded() throws {
+        let old = """
+        {"version": 1, "skin": "cash", "settledBefore": "2026-12-16",
+         "plans": [{"from": "2026-12-01", "income": 8000, "reserved": 2000, "payday": 1, "portion": 20, "currency": "CNY"}],
+         "spent": {"2026-12-15": {"0": "2026-12-15T04:00:00Z"}, "2026-12-16": {"3": "2026-12-16T04:00:00Z", "1": "2026-12-16T05:00:00Z"}}}
+        """
+        try Data(old.utf8).write(to: store.url)
+        let ledger = try store.read()
+        #expect(ledger.skin == .fixed(.cash))
+        #expect(ledger.portions(on: today) == 9)
+        #expect(ledger.leftAmount(on: today) == 140)
+        #expect(ledger.savedPortions(on: today - 1, today: today) == 8)
+        #expect(ledger.lastSpent(today: today) == Slot(today, 1))
+        // 只是看看，不重写。
+        try store.update { _ in }
+        #expect(try String(contentsOf: store.url, encoding: .utf8) == old)
+
+        let saved = try store.update { $0.adopt(makePlan(count: 5), today: today) }.ledger
+        #expect(try store.read() == saved)
+        #expect(saved.portions(on: today) == 9)
+        #expect(saved.portions(on: today + 1) == 5)
+        #expect(saved.savedPortions(on: today - 1, today: today) == 8)
+        // 旧的 App 看到新版号会停下来，不会把它当成坏文件重写。
+        #expect(try String(contentsOf: store.url, encoding: .utf8).contains("\"version\" : 2"))
+    }
+
     @Test func damagedFileIsBackedUpBeforeRewriting() throws {
         try Data("{ not json".utf8).write(to: store.url)
         #expect(try store.read() == Ledger())

@@ -2,11 +2,12 @@ import BiteCore
 import BiteSkins
 import SwiftUI
 
-/// 设置：只从存放处的齿轮进来。两行：分法（工资、发薪日、一份多少钱）和样子。
+/// 设置：只从存放处的齿轮进来。三行：每天的钱（工资、发薪日）、分成几份、样子，各改各的。
 /// 改分法从第一个还没动过的日子起生效，已经花过的日子不变。
 struct SettingsView: View {
     var skin: any Skin
-    var editPlan: () -> Void
+    var editMoney: () -> Void
+    var editCount: () -> Void
     var pickSkin: () -> Void
     var close: () -> Void
 
@@ -15,7 +16,7 @@ struct SettingsView: View {
 
     var body: some View {
         let ledger = budget.ledger, today = budget.today
-        let plan = ledger.plan(on: ledger.nextPlanStart(today: today)) ?? ledger.plan(on: today)
+        let start = ledger.nextPlanStart(today: today)
         let ink = skin.palette.ink(scheme)
         VStack(spacing: 0) {
             HStack {
@@ -36,9 +37,12 @@ struct SettingsView: View {
                 .padding(.bottom, 28)
 
             VStack(spacing: 12) {
-                if let plan {
-                    row(title: "settings.plan", id: "settings-plan", action: editPlan) {
-                        Text("settings.plan.value \(plan.income.money(plan.currency)) \(plan.payday) \(plan.portion.money(plan.currency))")
+                if let plan = ledger.plan(on: start) {
+                    row(title: "settings.money", id: "settings-money", action: editMoney) {
+                        Text("settings.money.value \(plan.income.money(plan.currency)) \(plan.payday) \(plan.dailyAmount(on: start).about(plan.currency))")
+                    }
+                    row(title: "settings.count", id: "settings-count", action: editCount) {
+                        Text("settings.count.value \(plan.portions(on: start)) \(plan.portion(on: start).money(plan.currency))")
                     }
                 }
                 row(title: "settings.skin", id: "settings-skin", action: pickSkin) {

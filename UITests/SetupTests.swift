@@ -25,14 +25,18 @@ final class SetupTests: XCTestCase {
         app.buttons["payday-31"].tap()
         snapshot("3")
         app.buttons["payday-1"].tap()
+        // 发薪日定了，每天的预算就出来了。
+        XCTAssertEqual(app.staticTexts["summary"].label, "每天约 ¥194")
         app.buttons["next"].tap()
 
-        XCTAssertTrue(app.buttons["¥50"].waitForExistence(timeout: 5))
-        app.buttons["¥50"].tap()
-        XCTAssertTrue(app.staticTexts["summary"].label.hasSuffix("分成 3 份"), app.staticTexts["summary"].label)
-        snapshot("50")
-        app.buttons["¥20"].tap()
-        XCTAssertTrue(app.staticTexts["summary"].label.hasSuffix("分成 9 份"), app.staticTexts["summary"].label)
+        // 选的是分成几份，一份多少钱跟着算出来。
+        XCTAssertTrue(app.buttons["count-3"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["count-6"].isSelected)
+        app.buttons["count-3"].tap()
+        XCTAssertEqual(app.staticTexts["summary"].label, "每天约 ¥194，分成 3 份，一份 ¥64")
+        snapshot("count-3")
+        app.buttons["count-9"].tap()
+        XCTAssertEqual(app.staticTexts["summary"].label, "每天约 ¥194，分成 9 份，一份 ¥21")
         snapshot("4")
         app.buttons["next"].tap()
 
@@ -46,13 +50,13 @@ final class SetupTests: XCTestCase {
 
         let board = app.descendants(matching: .any)["board"]
         XCTAssertTrue(board.waitForExistence(timeout: 5))
-        XCTAssertEqual(board.value as? String, "9 份，¥180")
+        XCTAssertEqual(board.value as? String, "9 份，¥189")
         snapshot("5")
 
         app.launchArguments = common
         app.launch()
         XCTAssertTrue(board.waitForExistence(timeout: 10))
-        XCTAssertEqual(board.value as? String, "9 份，¥180")
+        XCTAssertEqual(board.value as? String, "9 份，¥189")
         board.press(forDuration: 1)
         XCTAssertTrue(app.buttons["skin-sheep"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["skin-sheep"].isSelected, "设置里挑的皮肤记进了账本")

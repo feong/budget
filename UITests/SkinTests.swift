@@ -20,14 +20,14 @@ final class SkinTests: XCTestCase {
 
     func testHoldingTodayOpensThePickerWithoutSpending() {
         launch(seed: true)
-        XCTAssertEqual(board.value as? String, "9 份，¥180")
+        XCTAssertEqual(board.value as? String, "9 份，¥189")
         // 按在一瓣上不动：抬起来的那瓣落回去，不花。
         board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).press(forDuration: 1)
         XCTAssertTrue(app.buttons["skin-orange"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["skin-orange"].isSelected)
         app.buttons["picker-done"].tap()
         XCTAssertTrue(board.waitForExistence(timeout: 5))
-        XCTAssertEqual(board.value as? String, "9 份，¥180")
+        XCTAssertEqual(board.value as? String, "9 份，¥189")
     }
 
     func testChoosingACardKeepsPortionsAndIsRemembered() {
@@ -38,14 +38,14 @@ final class SkinTests: XCTestCase {
         app.bring(cash)
         cash.tap()
         XCTAssertTrue(board.waitForExistence(timeout: 5))
-        XCTAssertEqual(board.value as? String, "9 份，¥180")
+        XCTAssertEqual(board.value as? String, "9 份，¥189")
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = "skin-cash"
         shot.lifetime = .keepAlways
         add(shot)
 
         launch(seed: false)
-        XCTAssertEqual(board.value as? String, "9 份，¥180")
+        XCTAssertEqual(board.value as? String, "9 份，¥189")
         board.press(forDuration: 1)
         XCTAssertTrue(app.buttons["skin-cash"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["skin-cash"].isSelected)

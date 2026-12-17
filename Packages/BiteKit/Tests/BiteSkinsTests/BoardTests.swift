@@ -21,10 +21,36 @@ import Testing
 
     @Test(arguments: everyBoard) func tappingTheMiddleOfAPortionHitsThatPortion(id: SkinID, count: Int) {
         let skin = Skins.skin(id)
-        let spots = skin.spots(count: count), reach = skin.reach(count: count)
+        let spots = skin.spots(count: count)
         for i in 0..<count {
-            #expect(Touch.target(at: spots[i], spots: spots, spent: [], reach: reach) == .spend(i))
-            #expect(Touch.target(at: spots[i], spots: spots, spent: [i], reach: reach) == .putBack(i))
+            #expect(Touch.target(at: spots[i], on: skin, count: count, spent: []) == .spend(i))
+            #expect(Touch.target(at: spots[i], on: skin, count: count, spent: [i]) == .putBack(i))
+        }
+    }
+
+    /// 板上随便哪一点，点一下花掉哪份，再点一下放回的就是那份，不会变成花掉旁边的。离中心远的地方也一样。
+    @Test(arguments: everyBoard) func tappingTheSamePlaceTwicePutsItBack(id: SkinID, count: Int) {
+        let skin = Skins.skin(id)
+        var touched: Set<Int> = []
+        for x in stride(from: CGFloat(1), to: Board.side, by: 4) {
+            for y in stride(from: CGFloat(1), to: Board.side, by: 4) {
+                let point = CGPoint(x: x, y: y)
+                guard let index = skin.slot(at: point, count: count) else { continue }
+                touched.insert(index)
+                #expect(Touch.target(at: point, on: skin, count: count, spent: []) == .spend(index))
+                #expect(Touch.target(at: point, on: skin, count: count, spent: [index]) == .putBack(index))
+            }
+        }
+        #expect(touched == Set(0..<count))
+    }
+
+    /// 钞票露出来的是一长条，点左头、右头和点中间一样。
+    @Test(arguments: 1...10) func aNoteCanBeTappedAnywhereAlongItsStrip(count: Int) {
+        let skin = Skins.skin(.cash)
+        for (index, spot) in skin.spots(count: count).enumerated() {
+            for dx in [-110, -60, 0, 60, 110] as [CGFloat] {
+                #expect(skin.slot(at: CGPoint(x: spot.x + dx, y: spot.y), count: count) == index, "\(count) \(index) \(dx)")
+            }
         }
     }
 
@@ -32,11 +58,11 @@ import Testing
     @Test(arguments: everyBoard) func onlyTouchingSomethingCounts(id: SkinID, count: Int) {
         let skin = Skins.skin(id)
         for spot in skin.spots(count: count) {
-            #expect(skin.grabs(spot, count: count))
+            #expect(skin.slot(at: spot, count: count) != nil)
         }
         let side = Board.side
         for corner in [CGPoint(x: 2, y: 2), CGPoint(x: side - 2, y: 2), CGPoint(x: 2, y: side - 2), CGPoint(x: side - 2, y: side - 2)] {
-            #expect(!skin.grabs(corner, count: count), "\(id) \(count) \(corner)")
+            #expect(skin.slot(at: corner, count: count) == nil, "\(id) \(count) \(corner)")
         }
     }
 
@@ -68,18 +94,6 @@ import Testing
             if before.first?.size == places.first?.size { #expect(places.dropLast().map(\.center) == before.map(\.center)) }
             #expect(places.allSatisfy { room.contains($0.center) }, "\(count)")
         }
-    }
-
-    @Test func aLooseTapTakesTheNearestPortionLeft() {
-        let spots = [CGPoint(x: 50, y: 50), CGPoint(x: 150, y: 50), CGPoint(x: 250, y: 50)]
-        func target(_ x: CGFloat, _ spent: Set<Int>) -> Touch? {
-            Touch.target(at: CGPoint(x: x, y: 50), spots: spots, spent: spent, reach: 30)
-        }
-        #expect(target(0, []) == .spend(0))
-        #expect(target(0, [0]) == .spend(1))
-        #expect(target(40, [0]) == .putBack(0))
-        #expect(target(0, [0, 1, 2]) == nil)
-        #expect(Touch.target(at: .zero, spots: [], spent: [], reach: 30) == nil)
     }
 
     @Test func aFastSlideStillFindsEveryPortionOnTheWay() {

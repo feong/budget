@@ -9,8 +9,8 @@ final class TodayTests: XCTestCase {
         continueAfterFailure = false
     }
 
-    private func launch(now: String = "2026-12-16T12:00:00+08:00", seed: Bool = true) {
-        app.launchArguments = ["-ledger", "uitest", "-seed", seed ? "1" : "0", "-now", now,
+    private func launch(now: String = "2026-12-16T12:00:00+08:00", seed: Bool = true, skin: String = "orange") {
+        app.launchArguments = ["-ledger", "uitest", "-seed", seed ? "1" : "0", "-now", now, "-skin", skin,
                                "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
         XCTAssertTrue(board.waitForExistence(timeout: 10))
@@ -32,11 +32,103 @@ final class TodayTests: XCTestCase {
     func testTapSpendsAndTappingTheGapPutsItBack() {
         launch()
         XCTAssertEqual(board.label, "今天还剩")
-        expect("9 份，¥180")
+        expect("9 份，¥189")
         wedge(2).tap()
-        expect("8 份，¥160")
+        expect("8 份，¥168")
         wedge(2).tap()
-        expect("9 份，¥180")
+        expect("9 份，¥189")
+    }
+
+    private var undo: XCUIElement { app.buttons["undo"] }
+
+    /// 数字旁边的按钮：没花过时没有；点一下退一份，从最近花掉的那份退起。
+    func testTheButtonBesideTheNumberTakesBackTheLastOne() {
+        launch()
+        XCTAssertFalse(undo.exists, "还没花过，没有可回退的")
+        wedge(2).tap()
+        wedge(5).tap()
+        wedge(0).press(forDuration: 0.1, thenDragTo: wedge(1), withVelocity: .slow, thenHoldForDuration: 0.2)
+        expect("5 份，¥105")
+        XCTAssertTrue(undo.waitForExistence(timeout: 3))
+        snapshot("undo")
+        undo.tap()
+        expect("6 份，¥126", "一次滑掉两份，也是一份一份退")
+        undo.tap()
+        expect("7 份，¥147")
+        undo.tap()
+        expect("8 份，¥168")
+        // 退回来的是后花的第 5 瓣，第 2 瓣还空着：点它是放回。
+        wedge(5).tap()
+        expect("7 份，¥147", "第 5 瓣回来了，再点是花掉")
+        wedge(2).tap()
+        expect("8 份，¥168", "第 2 瓣还空着，点它是放回")
+        undo.tap()
+        expect("9 份，¥189")
+        XCTAssertFalse(undo.waitForExistence(timeout: 1), "退完了按钮就收起来")
+    }
+
+    /// 最近花的是明天的：镜头过去看着它回来，再回到今天。接着退就是今天的。
+    func testTakingBackTomorrowsGoesThereAndComesBack() {
+        launch()
+        for index in 0..<9 { wedge(index).tap() }
+        app.buttons["next-day"].tap()
+        expect("9 份，¥189", "到了明天")
+        wedge(4).tap()
+        expect("8 份，¥168")
+        expect("0 份，¥0", "回到今天")
+        undo.tap()
+        expect("9 份，¥189", "明天的那份回来了")
+        expect("0 份，¥0", "又回到今天")
+        undo.tap()
+        expect("1 份，¥21", "接着退今天的")
+    }
+
+    /// 从按钮上开始往上拖是去存放处，不是回退。
+    func testDraggingFromTheButtonDoesNotTakeAnythingBack() {
+        launch()
+        wedge(2).tap()
+        expect("8 份，¥168")
+        undo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.1)))
+        XCTAssertTrue(app.buttons["store-close"].waitForExistence(timeout: 5))
+        app.buttons["store-close"].tap()
+        expect("8 份，¥168")
+    }
+
+    /// 每种皮肤：同一个地方点一下花掉，再点一下放回，点得偏一点也一样。
+    func testTappingTheSamePlaceTwiceWorksInEverySkin() {
+        // 都是第 2 份上偏离中心的一点，板子上的比例。
+        for (skin, dx, dy) in [("cash", 0.22, 0.175), ("sheep", 0.36, 0.53), ("blueberry", 0.33, 0.46),
+                               ("strawberry", 0.29, 0.48), ("pomegranate", 0.40, 0.36), ("orange", 0.80, 0.22)] {
+            launch(skin: skin)
+            let place = board.coordinate(withNormalizedOffset: CGVector(dx: dx, dy: dy))
+            place.tap()
+            expect("8 份，¥168", skin)
+            snapshot("gap-\(skin)")
+            place.tap()
+            expect("9 份，¥189", "\(skin) 再点一下要放回")
+        }
+    }
+
+    /// 今天花完了，从板子上靠近中间的空位开始拖去明天：是翻页，不能当成点了空位放回一份。
+    func testPagingFromAnEmptyPlaceNearTheMiddlePutsNothingBack() {
+        launch()
+        for index in 0..<9 { wedge(index).tap() }
+        expect("0 份，¥0")
+        for _ in 0..<2 {
+            board.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.5))
+                .press(forDuration: 0.05, thenDragTo: board.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)))
+            expect("9 份，¥189", "到了明天")
+            app.buttons["previous-day"].tap()
+            expect("0 份，¥0", "今天什么都没放回")
+        }
+    }
+
+    private func snapshot(_ name: String) {
+        Thread.sleep(forTimeInterval: 0.8)
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
     }
 
     /// 点在橘子外面的空白处什么都不花。
@@ -46,15 +138,15 @@ final class TodayTests: XCTestCase {
             board.coordinate(withNormalizedOffset: corner).tap()
         }
         Thread.sleep(forTimeInterval: 1)
-        expect("9 份，¥180", "点空白不该花")
+        expect("9 份，¥189", "点空白不该花")
         wedge(3).tap()
-        expect("8 份，¥160")
+        expect("8 份，¥168")
     }
 
     func testSlidingAcrossSpendsSeveralAtOnce() {
         launch()
         wedge(0).press(forDuration: 0.1, thenDragTo: wedge(2), withVelocity: .slow, thenHoldForDuration: 0.2)
-        expect("6 份，¥120")
+        expect("6 份，¥126")
     }
 
     /// 往任何方向甩出去都算花掉，滑出橘子也一样。
@@ -65,13 +157,13 @@ final class TodayTests: XCTestCase {
             start.press(forDuration: 0.02, thenDragTo: start.withOffset(CGVector(dx: dx, dy: dy)), withVelocity: .fast, thenHoldForDuration: 0)
         }
         flick(0, dx: 0, dy: -200)
-        expect("8 份，¥160", "往上")
+        expect("8 份，¥168", "往上")
         flick(4, dx: 0, dy: 220)
-        expect("7 份，¥140", "往下")
+        expect("7 份，¥147", "往下")
         flick(2, dx: 80, dy: 0)
-        expect("6 份，¥120", "往右")
+        expect("6 份，¥126", "往右")
         flick(6, dx: -80, dy: 0)
-        expect("5 份，¥100", "往左")
+        expect("5 份，¥105", "往左")
     }
 
     /// 往中心推不算花，哪怕一下甩穿整个橘子。
@@ -82,26 +174,26 @@ final class TodayTests: XCTestCase {
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: dx, dy: dy)), withVelocity: .fast, thenHoldForDuration: 0)
         }
         Thread.sleep(forTimeInterval: 1)
-        expect("9 份，¥180")
+        expect("9 份，¥189")
         wedge(0).tap()
-        expect("8 份，¥160", "之后还能正常花")
+        expect("8 份，¥168", "之后还能正常花")
     }
 
     func testTomorrowOpensOnceTodayIsGone() {
         launch()
         app.buttons["next-day"].tap()
-        expect("9 份，¥180", "今天没花完，镜头不该过去")
+        expect("9 份，¥189", "今天没花完，镜头不该过去")
         for index in 0..<9 { wedge(index).tap() }
         expect("0 份，¥0")
         app.buttons["next-day"].tap()
-        expect("9 份，¥180")
+        expect("9 份，¥189")
         wedge(4).tap()
-        expect("8 份，¥160")
+        expect("8 份，¥168")
         // 停一会儿自己回到今天。
         expect("0 份，¥0")
         // 过了零点，明天变成今天，缺口还在。
         launch(now: "2026-12-17T09:00:00+08:00", seed: false)
-        expect("8 份，¥160")
+        expect("8 份，¥168")
     }
 
     /// 左右拖，只要没按在还能花的一份上就翻页：跟点两边露出的几天一样。今天没花完拖不过去，往回最多到今天。
@@ -112,19 +204,19 @@ final class TodayTests: XCTestCase {
             start.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: to, dy: 0.12)))
         }
         drag(from: 0.85, to: 0.15)
-        expect("9 份，¥180", "今天没花完，拖不过去")
+        expect("9 份，¥189", "今天没花完，拖不过去")
         for index in 0..<9 { wedge(index).tap() }
         expect("0 份，¥0")
         drag(from: 0.85, to: 0.15)
-        expect("9 份，¥180", "到了明天")
+        expect("9 份，¥189", "到了明天")
         drag(from: 0.85, to: 0.15)
-        expect("9 份，¥180", "明天是最后一个能去的日子，再往后拖停在明天，不弹回今天")
+        expect("9 份，¥189", "明天是最后一个能去的日子，再往后拖停在明天，不弹回今天")
         // 明天还没花，从板子角上的空白往右拖：没按在哪一瓣上，是翻页，一份都不花。
         let corner = board.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.04))
         corner.press(forDuration: 0.05, thenDragTo: board.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.04)))
         expect("0 份，¥0", "从板子空白处拖回了今天")
         drag(from: 0.85, to: 0.15)
-        expect("9 份，¥180", "明天一份都没少")
+        expect("9 份，¥189", "明天一份都没少")
         drag(from: 0.15, to: 0.85)
         expect("0 份，¥0", "回到今天")
         drag(from: 0.15, to: 0.85)
@@ -132,7 +224,7 @@ final class TodayTests: XCTestCase {
         // 今天花完了，在板子上左右拖也换日子，不会放回一份。
         let onBoard = board.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
         onBoard.press(forDuration: 0.05, thenDragTo: board.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)))
-        expect("9 份，¥180", "从花完的板子上拖到了明天")
+        expect("9 份，¥189", "从花完的板子上拖到了明天")
         drag(from: 0.15, to: 0.85)
         expect("0 份，¥0", "回到今天，什么都没放回")
     }

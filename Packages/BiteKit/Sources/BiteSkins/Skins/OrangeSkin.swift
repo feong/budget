@@ -25,8 +25,14 @@ struct OrangeSkin: Skin {
     }
 
     func reach(count: Int) -> CGFloat { radius * 0.34 }
-    /// 整个橘子都算，皮外面不算。
-    func grabs(_ point: CGPoint, count: Int) -> Bool { hypot(point.x - center.x, point.y - center.y) <= radius }
+    /// 整个橘子都算，按方向看是哪一瓣；皮外面不算。
+    func slot(at point: CGPoint, count: Int) -> Int? {
+        let dx = point.x - center.x, dy = point.y - center.y
+        guard count > 0, hypot(dx, dy) <= radius else { return nil }
+        // 从正上方顺时针转了几成。
+        let turn = (atan2(dy, dx) + .pi / 2) / (2 * .pi)
+        return min(Int((turn < 0 ? turn + 1 : turn) * Double(count)), count - 1)
+    }
     var hub: Hub? { Hub(center: center, radius: radius * 0.22) }
 
     /// 这一瓣从中心到外沿占到的方框。

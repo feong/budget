@@ -54,21 +54,46 @@ public struct LedgerStore: Sendable {
             return (Ledger(), false)
         }
         let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
+        decoder.dateDecodingStrategy = .custom(Self.date)
         struct Header: Decodable { var version: Int }
         if let header = try? decoder.decode(Header.self, from: data), header.version > Ledger.currentVersion {
             throw Failure.newerVersion(header.version)
         }
-        guard let ledger = try? decoder.decode(Ledger.self, from: data) else { return (Ledger(), true) }
+        guard var ledger = try? decoder.decode(Ledger.self, from: data) else { return (Ledger(), true) }
+        // 旧版的内容照样读得懂。下次有改动时才按新版写回去。
+        ledger.version = Ledger.currentVersion
         return (ledger, false)
     }
 
     private func write(_ ledger: Ledger, to url: URL) throws {
         let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
+        encoder.dateEncodingStrategy = .custom { date, encoder in
+            var container = encoder.singleValueContainer()
+            try container.encode(Self.text(date))
+        }
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         // 锁屏小组件在锁屏时也要能读。
         try encoder.encode(ledger).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    /// 时刻写成 "2026-12-16T04:00:00.123Z"。毫秒自己拼：系统的格式会把 .001 这样的小数舍成 .000，先后就乱了。
+    private static func text(_ date: Date) -> String {
+        let milliseconds = Int((date.timeIntervalSince1970 * 1000).rounded())
+        let seconds = Int((Double(milliseconds) / 1000).rounded(.down))
+        let whole = Date(timeIntervalSince1970: Double(seconds)).formatted(.iso8601)
+        return whole.dropLast() + String(format: ".%03dZ", milliseconds - seconds * 1000)
+    }
+
+    /// 第 1 版的时刻只到秒，没有小数。
+    private static func date(from decoder: any Decoder) throws -> Date {
+        let container = try decoder.singleValueContainer()
+        let text = try container.decode(String.self)
+        let parts = text.split(separator: ".")
+        guard let seconds = try? Date(parts.count == 2 ? parts[0] + "Z" : text, strategy: .iso8601) else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Not a date")
+        }
+        let milliseconds = parts.count == 2 ? Double(parts[1].dropLast()) ?? 0 : 0
+        return Date(timeIntervalSince1970: (seconds.timeIntervalSince1970 * 1000 + milliseconds) / 1000)
     }
 
     private func coordinate<T>(writing: Bool, _ body: (URL) throws -> T) throws -> T {

@@ -24,6 +24,8 @@ struct DayBoard: View {
     @State private var returned = 0
     /// 上一个触点，画布坐标。
     @State private var last = CGPoint.zero
+    /// 手指按下时，板子在屏幕上的位置。
+    @State private var frame = CGRect.zero
     @State private var touched = false
     /// 正把一份往中心推，这时松手不花。
     @State private var pushedIn = false
@@ -37,24 +39,27 @@ struct DayBoard: View {
     var body: some View {
         let ledger = budget.ledger
         let count = (ledger.plan(on: day) ?? draft)?.portions(on: day) ?? 0, gone = ledger.spentIndexes(on: day)
-        board(count: count, gone: gone)
-            .contentShape(Rectangle())
-            .gesture(touch(count: count, gone: gone), isEnabled: active)
-            .onChange(of: touching) { _, touching in
-                guard !touching else { return }
-                Task { if !self.touching, !held.isEmpty { finish(.ignored, moved: 0) } }
-            }
-            .modifier(Taps(held: held.count, gone: gone.count, returned: returned, active: active))
-            .accessibilityElement()
-            .accessibilityLabel("board.label")
-            .accessibilityValue(reading(left: count - gone.count))
-            .accessibilityAdjustableAction(adjust)
-            .accessibilityActions {
-                // 不靠长按也能换皮肤。
-                if let longPressed { Button("board.action.skin", action: longPressed) }
-            }
-            .accessibilityIdentifier(active ? "board" : "board-\(day)")
-            .accessibilityHidden(!active)
+        GeometryReader { proxy in
+            board(count: count, gone: gone)
+                .contentShape(Rectangle())
+                .gesture(touch(count: count, gone: gone, in: proxy), isEnabled: active)
+        }
+        .frame(width: side, height: side)
+        .onChange(of: touching) { _, touching in
+            guard !touching else { return }
+            Task { if !self.touching, !held.isEmpty { finish(.ignored, moved: 0) } }
+        }
+        .modifier(Taps(held: held.count, gone: gone.count, returned: returned, active: active))
+        .accessibilityElement()
+        .accessibilityLabel("board.label")
+        .accessibilityValue(reading(left: count - gone.count))
+        .accessibilityAdjustableAction(adjust)
+        .accessibilityActions {
+            // 不靠长按也能换皮肤。
+            if let longPressed { Button("board.action.skin", action: longPressed) }
+        }
+        .accessibilityIdentifier(active ? "board" : "board-\(day)")
+        .accessibilityHidden(!active)
     }
 
     private func board(count: Int, gone: Set<Int>) -> some View {
@@ -73,18 +78,20 @@ struct DayBoard: View {
         return Text("board.value \(left) \(money)")
     }
 
-    private func touch(count: Int, gone: Set<Int>) -> some Gesture {
-        DragGesture(minimumDistance: 0)
+    private func touch(count: Int, gone: Set<Int>, in proxy: GeometryProxy) -> some Gesture {
+        // 用整屏的坐标量手指。从空位上左右拖是翻页，板子跟着手指走，按板子自己的坐标量手指几乎没动，
+        // 松手时会当成点了空位，多放回一份。
+        DragGesture(minimumDistance: 0, coordinateSpace: .global)
             .updating($touching) { _, touching, _ in touching = true }
             .onChanged { value in
-                let scale = Board.side / side
-                let start = CGPoint(x: value.startLocation.x * scale, y: value.startLocation.y * scale)
-                let point = CGPoint(x: value.location.x * scale, y: value.location.y * scale)
+                // 板子在哪只看按下的那一刻。
+                if case .idle = gesture { frame = proxy.frame(in: .global) }
+                let start = onCanvas(value.startLocation), point = onCanvas(value.location)
                 let spots = skin.spots(count: count), reach = skin.reach(count: count)
                 switch gesture {
                 case .idle:
-                    // 点在空白处什么都不发生，只有碰到东西才花或放回。
-                    begin(skin.grabs(start, count: count) ? Touch.target(at: start, spots: spots, spent: gone, reach: reach) : nil)
+                    // 点在空白处什么都不发生，碰到还在的就花，碰到空位就放回。
+                    begin(Touch.target(at: start, on: skin, count: count, spent: gone))
                     waitForLongPress()
                 case .collecting, .returning, .ignored: break
                 }
@@ -99,6 +106,12 @@ struct DayBoard: View {
             .onEnded { value in
                 finish(gesture, moved: hypot(value.translation.width, value.translation.height))
             }
+    }
+
+    /// 屏幕上的一点换成画布坐标。
+    private func onCanvas(_ point: CGPoint) -> CGPoint {
+        let scale = Board.side / max(frame.width, 1)
+        return CGPoint(x: (point.x - frame.minX) * scale, y: (point.y - frame.minY) * scale)
     }
 
     private func begin(_ target: Touch?) {

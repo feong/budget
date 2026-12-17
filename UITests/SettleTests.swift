@@ -39,7 +39,7 @@ final class SettleTests: XCTestCase {
         let started = Date()
         expectGone(settlement, within: Self.hold + 4)
         XCTAssertLessThan(Date().timeIntervalSince(started), Self.hold + 3)
-        XCTAssertEqual(board.value as? String, "9 份，¥180")
+        XCTAssertEqual(board.value as? String, "9 份，¥189")
 
         launch(seed: false)
         XCTAssertTrue(board.waitForExistence(timeout: 10))
@@ -66,7 +66,7 @@ final class SettleTests: XCTestCase {
         XCTAssertFalse(settlement.waitForExistence(timeout: 1.5), "示例数据已经结算到今天")
         wedge(0).tap()
         wedge(4).tap()
-        let spent = expectation(for: NSPredicate(format: "value == %@", "7 份，¥140"), evaluatedWith: board)
+        let spent = expectation(for: NSPredicate(format: "value == %@", "7 份，¥147"), evaluatedWith: board)
         XCTAssertEqual(XCTWaiter().wait(for: [spent], timeout: 4), .completed)
 
         launch(now: "2026-12-17T09:00:00+08:00", seed: false)
@@ -77,6 +77,6 @@ final class SettleTests: XCTestCase {
         shot.lifetime = .keepAlways
         add(shot)
         expectGone(settlement, within: Self.hold + 4)
-        XCTAssertEqual(board.value as? String, "9 份，¥180")
+        XCTAssertEqual(board.value as? String, "9 份，¥189")
     }
 }

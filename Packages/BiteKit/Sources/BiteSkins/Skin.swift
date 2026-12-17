@@ -12,10 +12,10 @@ public protocol Skin: Sendable {
 
     /// 每一份的中心。数组长度必须等于 `count`。
     func spots(count: Int) -> [CGPoint]
-    /// 手指落在空位中心多近以内算"放回去"。
+    /// 手指滑过时，离一份的中心多近才算经过了它。
     func reach(count: Int) -> CGFloat
-    /// 手指落在这里算不算碰到了东西。只有碰到了才花或放回，点空白什么都不发生。
-    func grabs(_ point: CGPoint, count: Int) -> Bool
+    /// 手指点在这里是碰到了第几份的位置，不管那一份还在不在：在就花掉，空着就放回。点在空白处返回 nil，什么都不发生。
+    func slot(at point: CGPoint, count: Int) -> Int?
     /// 围成一圈的皮肤有中心：把一份往中心推不算花，它会弹回原位。排成行的没有，返回 nil。
     var hub: Hub? { get }
 
@@ -37,10 +37,14 @@ public protocol Skin: Sendable {
 
 public extension Skin {
     var hub: Hub? { nil }
-    /// 默认：离最近的一份不太远。一个个分开的皮肤（蓝莓、草莓、羊）用这个；连成一整块的（橘子、石榴、钱包）各自按外形判断。
-    func grabs(_ point: CGPoint, count: Int) -> Bool {
-        let spots = spots(count: count), limit = reach(count: count) * 1.6
-        return spots.contains { hypot($0.x - point.x, $0.y - point.y) <= limit }
+    /// 默认：最近的一份，离得不太远。一个个分开的皮肤（蓝莓、草莓、羊）用这个；连成一整块的（橘子、石榴、钱包）各自按外形判断。
+    func slot(at point: CGPoint, count: Int) -> Int? {
+        nearest(to: point, count: count, within: reach(count: count) * 1.6)
+    }
+    /// 中心离 `point` 最近的那一份，比 `limit` 还远就不算。
+    internal func nearest(to point: CGPoint, count: Int, within limit: CGFloat) -> Int? {
+        let away = spots(count: count).map { hypot($0.x - point.x, $0.y - point.y) }
+        return away.indices.min { away[$0] < away[$1] }.flatMap { away[$0] <= limit ? $0 : nil }
     }
     func front(count: Int) -> Photo? { nil }
     var snug: CGFloat { 0.6 }

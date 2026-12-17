@@ -2,8 +2,12 @@ import Foundation
 import Testing
 @testable import BiteCore
 
-func makePlan(_ spendable: Decimal = 6000, payday: Int = 1, portion: Decimal = 20) -> Plan {
-    Plan(from: Day(2026, 1, 1), income: spendable + 2000, reserved: 2000, payday: payday, portion: portion, currency: "CNY")
+func makePlan(_ spendable: Decimal = 6000, payday: Int = 1, count: Int = 9) -> Plan {
+    makePlan(spendable, payday: payday, split: .count(count))
+}
+
+func makePlan(_ spendable: Decimal = 6000, payday: Int = 1, split: Plan.Split) -> Plan {
+    Plan(from: Day(2026, 1, 1), income: spendable + 2000, reserved: 2000, payday: payday, split: split, currency: "CNY")
 }
 
 func makeLedger(_ plan: Plan = makePlan(), today: Day = Day(2026, 12, 16)) -> Ledger {
@@ -76,29 +80,44 @@ let now = Date(timeIntervalSince1970: 1_797_000_000)
     }
 
     @Test func theExampleFromThePlan() {
+        // 6000 分到 31 天是每天 193.5，分成 9 份，一份 21；30 天的月份每天 200，一份 22。份数不变。
         let plan = makePlan()
         #expect(plan.portions(on: Day(2026, 12, 16)) == 9)
-        #expect(abs(NSDecimalNumber(decimal: plan.change(on: Day(2026, 12, 16))).doubleValue - 13.548) < 0.001)
+        #expect(plan.portion(on: Day(2026, 12, 16)) == 21)
+        #expect(abs(NSDecimalNumber(decimal: plan.change(on: Day(2026, 12, 16))).doubleValue - 4.548) < 0.001)
+        #expect(plan.portions(on: Day(2026, 11, 16)) == 9)
+        #expect(plan.portion(on: Day(2026, 11, 16)) == 22)
+        #expect(plan.change(on: Day(2026, 11, 16)) == 2)
+    }
+
+    /// 以前按"一份多少钱"分的旧账，还是照原来的算。
+    @Test func plansWithAFixedAmountStillCountAsTheyDid() {
+        let plan = makePlan(split: .amount(20))
+        #expect(plan.portions(on: Day(2026, 12, 16)) == 9)
+        #expect(plan.portion(on: Day(2026, 12, 16)) == 20)
         #expect(plan.portions(on: Day(2026, 11, 16)) == 10)
         #expect(plan.change(on: Day(2026, 11, 16)) == 0)
     }
 
-    @Test func choicesAlwaysExistAndStayInRangeForEveryMonthLength() {
-        var amount: Decimal = 1
+    /// 选了几份，每个月就都是几份，不论这个月有几天；一份取整舍掉的只是零头。
+    @Test func theChosenCountHoldsInEveryMonth() {
+        #expect(!Plan.canSplit(spendable: 0))
+        var amount: Decimal = 4
         while amount < 100_000_000 {
-            let choices = Plan.portionChoices(spendable: amount)
-            #expect(!choices.isEmpty, "\(amount)")
-            for value in choices {
-                let plan = makePlan(amount, portion: value)
+            #expect(Plan.canSplit(spendable: amount), "\(amount)")
+            for count in Plan.portionRange {
+                let plan = makePlan(amount, count: count)
                 for day in [Day(2027, 2, 5), Day(2028, 2, 5), Day(2026, 11, 5), Day(2026, 12, 5)] {
-                    #expect(Plan.portionRange.contains(plan.portions(on: day)), "\(amount) \(value) \(day)")
+                    let each = plan.portion(on: day)
+                    #expect(plan.portions(on: day) == count, "\(amount) \(count) \(day)")
+                    #expect(each > 0)
                     #expect(plan.change(on: day) >= 0)
+                    let step: Decimal = each >= 10 ? 1 : each >= 1 ? Decimal(string: "0.1")! : Decimal(string: "0.01")!
+                    #expect(plan.change(on: day) < step * Decimal(count), "\(amount) \(count) \(day)")
                 }
             }
             amount = amount * 1.07
         }
-        #expect(Plan.portionChoices(spendable: 6000) == [20, 50])
-        #expect(Plan.portionChoices(spendable: 0).isEmpty)
     }
 }
 
@@ -111,7 +130,7 @@ let now = Date(timeIntervalSince1970: 1_797_000_000)
         #expect(ledger.spend(Slot(today, 4), today: today, at: now) == false)
         #expect(ledger.spend(Slot(today, 9), today: today, at: now) == false)
         #expect(ledger.left(on: today) == 8)
-        #expect(ledger.leftAmount(on: today) == 160)
+        #expect(ledger.leftAmount(on: today) == 168)
         #expect(ledger.putBack(Slot(today, 4), today: today) == true)
         #expect(ledger.putBack(Slot(today, 4), today: today) == false)
         #expect(ledger.left(on: today) == 9)
@@ -165,7 +184,8 @@ let now = Date(timeIntervalSince1970: 1_797_000_000)
         // 过了一天，昨天的圈留着，今天（原来的明天）照常有圈。
         #expect(ledger.ringParts(today, today + 1) == [0, 9])
         #expect(ledger.ringParts(today + 1, today + 1) == [6, 9])
-        #expect(ledger.ringParts(today + 2, today + 1) == [9, 9])
+        // 以后还没动过的，照旧没有圈。
+        #expect(ledger.ringParts(today + 2, today + 1) == nil)
     }
 
     @Test func overspendingRunsThroughLaterDaysAndPastPayday() {
@@ -199,20 +219,37 @@ let now = Date(timeIntervalSince1970: 1_797_000_000)
         #expect(ledger.lastSpent(today: today) == Slot(today, 2))
     }
 
+    /// 回退是倒着来的：同一刻连着花掉几份、一直花到明天，也按花的先后一份一份退回来。
+    @Test func undoWalksBackInTheOrderThingsWereSpent() {
+        var ledger = makeLedger(makePlan(count: 4))
+        let order = [Slot(today, 3), Slot(today, 0), Slot(today, 2), Slot(today, 1), Slot(today + 1, 2), Slot(today + 1, 0)]
+        #expect(order.count { ledger.spend($0, today: today, at: now) } == order.count)
+        let returned = order.map { _ in ledger.undo(today: today) }
+        #expect(returned == order.reversed())
+        let more = ledger.undo(today: today)
+        #expect(more == nil)
+        #expect(ledger.spent.isEmpty)
+        // 过去的日子锁定，退不回去。
+        ledger.spend(2, today: today, at: now)
+        let locked = ledger.undo(today: today + 1)
+        #expect(locked == nil)
+        #expect(ledger.left(on: today) == 2)
+    }
+
     @Test func newPlanStartsAfterTheLastTouchedDay() {
         var ledger = makeLedger()
-        ledger.adopt(makePlan(portion: 50), today: today)
+        ledger.adopt(makePlan(count: 3), today: today)
         #expect(ledger.plans.count == 1)
         #expect(ledger.portions(on: today) == 3)
 
         ledger.spend(4, today: today, at: now) // 今天 3 份加明天 1 份
-        ledger.adopt(makePlan(portion: 20), today: today)
+        ledger.adopt(makePlan(count: 9), today: today)
         #expect(ledger.plans.last?.from == today + 2)
         #expect(ledger.portions(on: today) == 3)
         #expect(ledger.left(on: today + 1) == 2)
         #expect(ledger.portions(on: today + 2) == 9)
         // 再改一次，替换掉还没生效的那个。
-        ledger.adopt(makePlan(portion: 50), today: today)
+        ledger.adopt(makePlan(count: 3), today: today)
         #expect(ledger.plans.count == 2)
     }
 
@@ -237,8 +274,8 @@ let now = Date(timeIntervalSince1970: 1_797_000_000)
                 case 7...8: if let slot = ledger.lastSpent(today: today) { ledger.putBack(slot, today: today) }
                 default:
                     let amount = Decimal(Int.random(in: 1000...20000, using: &random))
-                    let choice = Plan.portionChoices(spendable: amount).randomElement(using: &random)!
-                    ledger.adopt(makePlan(amount, payday: seed * 2 + 5, portion: choice), today: today)
+                    let count = Int.random(in: Plan.portionRange, using: &random)
+                    ledger.adopt(makePlan(amount, payday: seed * 2 + 5, count: count), today: today)
                 }
             }
         }
@@ -247,7 +284,7 @@ let now = Date(timeIntervalSince1970: 1_797_000_000)
         for offset in 0..<400 {
             let day = first + offset, plan = ledger.plan(on: day)!
             given += plan.dailyAmount(on: day)
-            used += Decimal(ledger.spentIndexes(on: day).count) * plan.portion
+            used += Decimal(ledger.spentIndexes(on: day).count) * plan.portion(on: day)
             // 每天的份数一旦动过就不变，花掉的序号不会超出当天份数。
             #expect(ledger.spentIndexes(on: day).count == ledger.spent[day]?.count ?? 0)
         }

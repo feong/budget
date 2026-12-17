@@ -29,23 +29,30 @@ public struct Period: Hashable, Sendable {
 
 /// 一种分法，从 `from` 那天起生效。
 public struct Plan: Hashable, Codable, Sendable {
+    /// 每天怎么拆成几份。
+    public enum Split: Hashable, Sendable {
+        /// 每天固定分成几份，一份多少钱由当天的日额算出来。
+        case count(Int)
+        /// 以前的分法：固定一份多少钱，一天几份跟着日额变。不再新建，只为了让旧账照原来的算。
+        case amount(Decimal)
+    }
+
     public var from: Day
     public var income: Decimal
     /// 先留出来的：房租等固定支出。
     public var reserved: Decimal
     public var payday: Int
-    /// 一份多少钱。
-    public var portion: Decimal
+    public var split: Split
     public var currency: String
 
     public static let portionRange = 3...10
 
-    public init(from: Day, income: Decimal, reserved: Decimal, payday: Int, portion: Decimal, currency: String) {
+    public init(from: Day, income: Decimal, reserved: Decimal, payday: Int, split: Split, currency: String) {
         self.from = from
         self.income = income
         self.reserved = reserved
         self.payday = payday
-        self.portion = portion
+        self.split = split
         self.currency = currency
     }
 
@@ -60,31 +67,75 @@ public struct Plan: Hashable, Codable, Sendable {
     }
 
     public func portions(on day: Day) -> Int {
-        guard portion > 0 else { return 0 }
-        return min((dailyAmount(on: day) / portion).floored, Self.portionRange.upperBound)
+        switch split {
+        case .count(let count): portion(on: day) > 0 ? count : 0
+        case .amount(let amount): amount > 0 ? min((dailyAmount(on: day) / amount).floored, Self.portionRange.upperBound) : 0
+        }
+    }
+
+    /// 那天一份多少钱。按份数分时往下取到好数的整数：十块以上到元，一块以上到角，再小到分。
+    public func portion(on day: Day) -> Decimal {
+        switch split {
+        case .amount(let amount): return amount
+        case .count(let count):
+            guard count > 0 else { return 0 }
+            let exact = dailyAmount(on: day) / Decimal(count)
+            return exact.roundedDown(to: exact >= 10 ? 0 : exact >= 1 ? 1 : 2)
+        }
     }
 
     /// 除不尽的零头，当天直接存下。
     public func change(on day: Day) -> Decimal {
-        dailyAmount(on: day) - Decimal(portions(on: day)) * portion
+        dailyAmount(on: day) - Decimal(portions(on: day)) * portion(on: day)
     }
 
-    /// 可选的面额：1、2、5 乘以 10 的幂，并且不论这个周期是 28 天还是 31 天，每天都落在 3–10 份。
-    public static func portionChoices(spendable: Decimal) -> [Decimal] {
-        (-2...9).flatMap { power in
-            [1, 2, 5].map { Decimal(sign: .plus, exponent: power, significand: $0) }
+    /// 这些钱够不够分：哪怕是 31 天的月份、分得最细，一份也不会是零。
+    public static func canSplit(spendable: Decimal) -> Bool {
+        (spendable / 31 / Decimal(portionRange.upperBound)).roundedDown(to: 2) > 0
+    }
+}
+
+extension Plan {
+    private enum CodingKeys: String, CodingKey { case from, income, reserved, payday, count, portion, currency }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        from = try values.decode(Day.self, forKey: .from)
+        income = try values.decode(Decimal.self, forKey: .income)
+        reserved = try values.decode(Decimal.self, forKey: .reserved)
+        payday = try values.decode(Int.self, forKey: .payday)
+        currency = try values.decode(String.self, forKey: .currency)
+        // 第 1 版的账本里只有 `portion`（一份多少钱）。
+        if let count = try values.decodeIfPresent(Int.self, forKey: .count) {
+            split = .count(count)
+        } else {
+            split = .amount(try values.decode(Decimal.self, forKey: .portion))
         }
-        .filter { value in
-            (spendable / 31 / value).floored >= portionRange.lowerBound
-                && (spendable / 28 / value).floored <= portionRange.upperBound
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(from, forKey: .from)
+        try values.encode(income, forKey: .income)
+        try values.encode(reserved, forKey: .reserved)
+        try values.encode(payday, forKey: .payday)
+        try values.encode(currency, forKey: .currency)
+        switch split {
+        case .count(let count): try values.encode(count, forKey: .count)
+        case .amount(let amount): try values.encode(amount, forKey: .portion)
         }
     }
 }
 
 extension Decimal {
-    var floored: Int {
+    /// 小数点后留几位，多的舍去。
+    func roundedDown(to places: Int) -> Decimal {
         var source = self, result = Decimal()
-        NSDecimalRound(&result, &source, 0, .down)
-        return NSDecimalNumber(decimal: result).intValue
+        NSDecimalRound(&result, &source, places, .down)
+        return result
+    }
+
+    var floored: Int {
+        NSDecimalNumber(decimal: roundedDown(to: 0)).intValue
     }
 }

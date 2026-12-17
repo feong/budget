@@ -9,7 +9,7 @@ struct CanvasView: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private enum Screen { case today, store, settings, editPlan }
+    private enum Screen { case today, store, settings, editMoney, editCount }
 
     /// 镜头对着今天往后第几天。
     @State private var focus = 0
@@ -19,13 +19,15 @@ struct CanvasView: View {
     @State private var paging = false
     /// 往后去不了时，被拒的那一天轻轻晃一下。按第几天各记各的次数，只有被拒的那块会晃。
     @State private var nudges: [Int: Int] = [:]
+    /// 点数字旁边的按钮回退了几次，只用来触发手感。
+    @State private var undone = 0
     /// 设置的最后一步正在试的分法。今天的橘子先按它来画，点"开始"后还是同一个橘子。
     @State private var draft: Plan?
     /// 设置最后一步正在试的皮肤。点"开始"时才记进账本。
     @State private var draftSkin: SkinChoice?
     /// 长按今天的画面后，正在挑皮肤。
     @State private var picking = false
-    /// 镜头停在哪：今天、存放处、设置、改分法。
+    /// 镜头停在哪：今天、存放处、设置、改每天的钱、改分成几份。
     @State private var screen = Screen.today
     /// 正在播的零点结算。
     @State private var settling: Settling?
@@ -122,7 +124,7 @@ struct CanvasView: View {
                             .offset(x: stillSide ? 0 : -self.side * size.width, y: still ? 0 : (1 - rise) * travel)
                             .opacity(reduceMotion ? rise * (1 - self.side) : 1)
                             .allowsHitTesting(screen == .store)
-                            .accessibilityHidden(screen == .settings || screen == .editPlan)
+                            .accessibilityHidden(screen != .store && screen != .today)
                             // 进出今天靠 `rise`，进出设置靠 `side`，都用不到退场动画。
                             .transition(.identity)
                             .zIndex(1)
@@ -136,7 +138,7 @@ struct CanvasView: View {
                         .zIndex(1.5)
                     // 在存放处时设置页就等在右边画面外，点齿轮或往右拖返回时两页一起走。
                     if screen == .store || screen == .settings {
-                        SettingsView(skin: skin) { go(.editPlan) } pickSkin: { pickSkin() } close: { go(.store) }
+                        SettingsView(skin: skin) { go(.editMoney) } editCount: { go(.editCount) } pickSkin: { pickSkin() } close: { go(.store) }
                             // 点得到的范围和返回手势要放在位移和 allowsHitTesting 里面：放在外面时，
                             // 按的是没挪开的整屏，等在画面外的设置页会把存放处（连齿轮）整个挡住。
                             .contentShape(Rectangle())
@@ -145,17 +147,17 @@ struct CanvasView: View {
                             .opacity(reduceMotion ? self.side : 1)
                             .allowsHitTesting(screen == .settings)
                             .accessibilityHidden(screen != .settings)
-                            .transition(sideways)
+                            // 去改分法时往左让开，回来时从左边回来；进出存放处不靠它，靠 `side`。
+                            .transition(sideways(.leading))
                             .zIndex(1)
                     }
-                    switch screen {
-                    case .today, .store, .settings:
-                        EmptyView()
-                    case .editPlan:
-                        if let plan = budget.ledger.plan(on: budget.ledger.nextPlanStart(today: budget.today)) {
+                    if screen == .editMoney || screen == .editCount {
+                        let start = budget.ledger.nextPlanStart(today: budget.today)
+                        if let plan = budget.ledger.plan(on: start) {
                             SetupView(skin: skin, boardBottom: 0, draft: .constant(nil), skinDraft: .constant(nil),
-                                      editing: plan) { go(.settings) }
-                                .transition(sideways)
+                                      editing: .init(plan: plan, part: screen == .editMoney ? .money : .count,
+                                                     count: plan.portions(on: start))) { go(.settings) }
+                                .transition(sideways(.trailing))
                                 .zIndex(1)
                         }
                     }
@@ -255,6 +257,7 @@ struct CanvasView: View {
         }
         .onAppear(perform: checkSettlement)
         .sensoryFeedback(.impact(weight: .medium), trigger: picking) { _, now in now }
+        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: undone)
         // 退到后台时系统可能把读好的照片清掉，回来再读一遍；都还在的话几乎不花时间。
         .task(id: [skin.id.rawValue, "\(scheme)", "\(phase == .background)"] + counts.map(String.init)) {
             if phase != .background { await warmUp() }
@@ -337,10 +340,7 @@ struct CanvasView: View {
         let local = CGPoint(x: (point.x - (size.width - side) / 2) * scale, y: (point.y - (size.height * 0.385 - side / 2)) * scale)
         let ledger = budget.ledger, day = focusDay
         let count = (ledger.plan(on: day) ?? draft)?.portions(on: day) ?? 0
-        guard skin.grabs(local, count: count),
-              case .spend? = Touch.target(at: local, spots: skin.spots(count: count), spent: ledger.spentIndexes(on: day),
-                                          reach: skin.reach(count: count))
-        else { return false }
+        guard case .spend? = Touch.target(at: local, on: skin, count: count, spent: ledger.spentIndexes(on: day)) else { return false }
         return true
     }
 
@@ -395,7 +395,7 @@ struct CanvasView: View {
             return start.y < center - side / 2 || start.y > center + side / 2
         case .store:
             return true
-        case .settings, .editPlan:
+        case .settings, .editMoney, .editCount:
             return false
         }
     }
@@ -530,10 +530,9 @@ struct CanvasView: View {
             }
     }
 
-    /// 改分法页从右边进来、往右退场；减弱动态效果时只淡入淡出。
-    private var sideways: AnyTransition {
-        reduceMotion ? .opacity : .asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity),
-                                             removal: .move(edge: .trailing).combined(with: .opacity))
+    /// 设置和改分法两页之间像镜头左右移：改分法页从右边进出，设置页从左边进出。减弱动态效果时只淡入淡出。
+    private func sideways(_ edge: Edge) -> AnyTransition {
+        reduceMotion ? .opacity : .move(edge: edge).combined(with: .opacity)
     }
 
     // MARK: 零点结算
@@ -579,30 +578,75 @@ struct CanvasView: View {
         }
     }
 
+    /// 回退一份：最近花掉的那份回到原处。它在以后的某天时，镜头先过去，看着它回来，停一会儿再回今天。
+    private func undo() {
+        guard !paging, let last = budget.lastSpent else { return }
+        let ahead = last.day - budget.today, far = ahead != focus
+        if far { withAnimation(Motion.camera) { focus = ahead } }
+        // 账马上就改，连着点几下也不会算错；只是要换一天时画面晚一点，等镜头快到了那份再回来。
+        withAnimation(far ? Motion.portion.delay(0.25) : Motion.portion) { budget.undo() }
+        undone += 1
+        afterSpending(on: ahead)
+    }
+
     // MARK: 数字
 
     private var reading: some View {
         let ledger = budget.ledger
         let left = ledger.left(on: focusDay)
         let ink = skin.palette.ink(scheme)
+        // 旁白已经在板子上读过份数和金额，这里的字都不再读，只留回退按钮。
         return VStack(spacing: 0) {
-            Text(left, format: .number)
-                .font(.system(size: 92, weight: .semibold, design: .rounded))
-                .foregroundStyle(ink)
-                .contentTransition(.numericText(value: Double(left)))
-                .accessibilityIdentifier("left")
+            HStack(spacing: 10) {
+                // 左边空出和按钮一样宽的地方，数字才在正中间。数字占的宽度固定，从 10 变成 9 时按钮不动。
+                Color.clear.frame(width: 48, height: 48)
+                Text(left, format: .number)
+                    .font(.system(size: 92, weight: .semibold, design: .rounded))
+                    .foregroundStyle(ink)
+                    .contentTransition(.numericText(value: Double(left)))
+                    .frame(width: 124)
+                    .accessibilityHidden(true)
+                undoButton(ink)
+            }
             Text(ledger.leftAmount(on: focusDay).money(ledger.plan(on: focusDay)?.currency ?? "CNY"))
                 .font(.system(size: 19, weight: .medium, design: .rounded))
                 .foregroundStyle(ink.opacity(0.55))
                 .contentTransition(.numericText())
+                .accessibilityHidden(true)
             caption
                 .font(.system(size: 15, weight: .medium, design: .rounded))
                 .foregroundStyle(ink.opacity(0.55))
                 .frame(height: 22)
                 .padding(.top, 6)
+                .accessibilityHidden(true)
         }
         .animation(Motion.portion, value: left)
-        .accessibilityHidden(true)
+    }
+
+    /// 数字旁边的回退按钮：点一下，最近花掉的那份放回去，再点再退一份。没有可回退的就不出现，地方照样留着。
+    private func undoButton(_ ink: Color) -> some View {
+        let shown = budget.lastSpent != nil
+        return ZStack {
+            if shown {
+                // 和罐口一样用点按手势而不用 Button：从这里开始往上拖时，按钮跟着画面一起走，一直在手指底下，
+                // Button 会在松手时当成点了一下。
+                Image(systemName: "arrow.uturn.backward")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(ink.opacity(0.7))
+                    .frame(width: 48, height: 48)
+                    .background { Circle().fill(ink.opacity(0.07)) }
+                    .contentShape(Circle())
+                    .onTapGesture(perform: undo)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { undo() }
+                    .accessibilityLabel("undo")
+                    .accessibilityIdentifier("undo")
+                    .transition(.opacity.combined(with: .scale(scale: 0.6)))
+            }
+        }
+        .frame(width: 48, height: 48)
+        .animation(Motion.portion, value: shown)
     }
 
     @ViewBuilder private var caption: some View {

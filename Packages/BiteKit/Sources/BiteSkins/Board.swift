@@ -74,18 +74,15 @@ private struct Departure: ViewModifier {
     }
 }
 
-/// 手指落在哪一份上。整块画面都能点，不要求点得准。
+/// 手指落在哪一份上：还在的就花掉，空着的就放回。
 public enum Touch: Equatable, Sendable {
     case spend(Int)
     case putBack(Int)
 
-    /// `point` 用画布坐标。只有明确点在空位里才算放回，否则取最近的、还在的那一份。
-    public static func target(at point: CGPoint, spots: [CGPoint], spent: Set<Int>, reach: CGFloat) -> Touch? {
-        func distance(_ i: Int) -> CGFloat { hypot(spots[i].x - point.x, spots[i].y - point.y) }
-        guard let nearest = spots.indices.min(by: { distance($0) < distance($1) }) else { return nil }
-        if !spent.contains(nearest) { return .spend(nearest) }
-        if distance(nearest) <= reach { return .putBack(nearest) }
-        return spots.indices.filter { !spent.contains($0) }.min { distance($0) < distance($1) }.map(Touch.spend)
+    /// `point` 用画布坐标。只看落在谁的位置上，不会因为那里空了就改成旁边的：
+    /// 同一个地方点两下，一定是花掉再放回。点在空白处返回 nil。
+    public static func target(at point: CGPoint, on skin: any Skin, count: Int, spent: Set<Int>) -> Touch? {
+        skin.slot(at: point, count: count).map { spent.contains($0) ? .putBack($0) : .spend($0) }
     }
 
     /// 手指从 `start` 到 `now`，是不是主要在往中心走。横着滑向旁边那份不算。

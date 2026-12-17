@@ -13,9 +13,11 @@ public struct Slot: Hashable, Codable, Sendable {
 
 /// 全部状态：用过的分法，和哪天的第几份在什么时候花掉了。其余数字都由此算出。
 public struct Ledger: Equatable, Codable, Sendable {
-    public static let currentVersion = 1
+    /// 第 2 版起分法按一天几份记，花掉的时刻精确到毫秒。第 1 版的账本照样读得懂，读进来就算第 2 版；
+    /// 旧的 App 看到第 2 版会停下来，不会当成坏文件重写。
+    public static let currentVersion = 2
 
-    public private(set) var version = Ledger.currentVersion
+    public internal(set) var version = Ledger.currentVersion
     public private(set) var plans: [Plan] = []
     public private(set) var spent: [Day: [Int: Date]] = [:]
     public var skin: SkinChoice = .fixed(.orange)
@@ -43,7 +45,7 @@ public struct Ledger: Equatable, Codable, Sendable {
     }
 
     public func leftAmount(on day: Day) -> Decimal {
-        Decimal(left(on: day)) * (plan(on: day)?.portion ?? 0)
+        Decimal(left(on: day)) * (plan(on: day)?.portion(on: day) ?? 0)
     }
 
     // MARK: 花和放回
@@ -63,8 +65,15 @@ public struct Ledger: Equatable, Codable, Sendable {
               (0..<portions(on: slot.day)).contains(slot.index),
               spent[slot.day]?[slot.index] == nil
         else { return false }
-        spent[slot.day, default: [:]][slot.index] = now
+        spent[slot.day, default: [:]][slot.index] = moment(now, today: today)
         return true
+    }
+
+    /// 记下的时刻一份比一份晚至少一毫秒，一次滑过几份也分得出先后，回退时才能倒着一份一份来。
+    private func moment(_ now: Date, today: Day) -> Date {
+        func whole(_ date: Date) -> Double { (date.timeIntervalSince1970 * 1000).rounded() }
+        let latest = spent.lazy.filter { $0.key >= today }.flatMap(\.value.values).max().map(whole) ?? -.infinity
+        return Date(timeIntervalSince1970: max(whole(now), latest + 1) / 1000)
     }
 
     /// 连花几份，从今天起按顺序往后取。返回实际花掉的。
@@ -120,6 +129,13 @@ public struct Ledger: Equatable, Codable, Sendable {
         let whole = portions(on: day)
         guard whole > 0, day <= today || usedAhead(on: day, today: today) != nil else { return nil }
         return (left(on: day), whole)
+    }
+
+    /// 回退一份：把最近花掉的那份放回去，返回放回了哪一份。没有可放回的返回 nil。
+    @discardableResult
+    public mutating func undo(today: Day) -> Slot? {
+        guard let slot = lastSpent(today: today), putBack(slot, today: today) else { return nil }
+        return slot
     }
 
     // MARK: 存下的

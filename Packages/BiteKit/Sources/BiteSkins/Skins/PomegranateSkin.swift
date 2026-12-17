@@ -43,8 +43,10 @@ struct PomegranateSkin: Skin {
     }
 
     func reach(count: Int) -> CGFloat { seed(count) }
-    /// 整个石榴都算，皮外面不算。
-    func grabs(_ point: CGPoint, count: Int) -> Bool { hypot(point.x - center.x, point.y - center.y) <= radius }
+    /// 整个石榴都算，取最近的一粒或一个空窝；皮外面不算。
+    func slot(at point: CGPoint, count: Int) -> Int? {
+        hypot(point.x - center.x, point.y - center.y) <= radius ? nearest(to: point, count: count, within: .infinity) : nil
+    }
 
     func piece(_ index: Int, of count: Int) -> Photo {
         Photo(small(count) ? Cell("pomegranate-small", index, of: 10) : Cell("pomegranate-big", index, of: 5),
