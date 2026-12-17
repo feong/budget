@@ -1,0 +1,97 @@
+// 一张钞票，平放着从正上方看。图案是自己设计的示意纹样（不写面额，不参照任何真钞），由外面画好贴上来：
+// spots 的前 16 格是空的，后面一格一个像素，xyz 是颜色，w 是油墨多厚（1 以上是烫上去的金属条）。
+// 参数：c、d 是图案的宽和高（像素）。h 是 1 时改拍钞票捆：一叠钞票，中间一道纸腰封，从正前方看，variant 是第几捆。
+#define CEILING 60.0f
+
+constant float2 PAPER = float2(118, 59);
+
+static float4 print(float2 p, constant Shot &s, constant float4 *spots) {
+    float2 at = float2(p.x + PAPER.x, PAPER.y - p.y) / (PAPER * 2) * float2(s.c, s.d) - 0.5f;
+    int2 size = int2(s.c, s.d), i = int2(floor(at));
+    float2 f = at - float2(i);
+    float4 sum = 0;
+    for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++) {
+        int2 k = clamp(i + int2(x, y), int2(0), size - 1);
+        sum += spots[16 + k.y * size.x + k.x] * (x ? f.x : 1 - f.x) * (y ? f.y : 1 - f.y);
+    }
+    return sum;
+}
+
+/// 纸不是死平的：上沿微微翘起来，整张有一点起伏。
+static float bend(float2 p) {
+    float top = PAPER.y - p.y;
+    return 2.4f * exp(-top / 11) + 0.5f * sin(p.x / 31 + 0.6f) + 0.35f * noise3(float3(p / 26, 2));
+}
+
+static float sheet(float3 p, constant Shot &s, constant float4 *spots) {
+    float z = p.z - bend(p.xy);
+    float d = slab(box2(p.xy, PAPER, 9), z, -0.55f, 0.45f, 0.42f);
+    if (abs(d) < 0.8f && z > 0) {
+        float4 ink = print(p.xy, s, spots);
+        d -= 0.10f * saturate(ink.w) + 0.035f * (noise3(float3(p.xy / 0.7f, 1)) - 0.5f);
+    }
+    return d * 0.9f;
+}
+
+static float bundle(float3 p, constant Shot &s, thread int &part) {
+    // x 宽，y 深，z 高。每一捆的腰封、每一张的边都歪得不一样。
+    float layer = floor(p.z / 0.62f), odd = hash11(layer + 3.7f + s.variant * 5.3f), mine = hash11(s.variant * 2.7f + 0.4f) - 0.5f;
+    p.xy = turn(p.xy, mine * 0.05f);
+    float3 q = p - float3((odd - 0.5f) * 0.8f, 0, 8.2f);
+    float stack = box3(q, float3(19.2f, 10, 8.2f), 0.9f) + 0.16f * abs(sin(p.z / 0.62f * PI)) * step(abs(q.z), 7.6f);
+    float band = box3(p - float3(mine * 3, 0, 8.2f), float3(4.6f, 10.5f, 8.5f), 1.1f);
+    part = band < stack ? 1 : 0;
+    return min(stack, band) * 0.8f;
+}
+
+static float scene(float3 p, constant Shot &s, constant float4 *spots) {
+    int part = 0;
+    if (s.h > 0) {
+        float d = s.flags & 1 ? bundle(p, s, part) : 1e5f;
+        if (s.flags & 4) d = min(d, p.z);
+        return d;
+    }
+    float d = s.flags & 1 ? sheet(p, s, spots) : 1e5f;
+    if (s.flags & 4) d = min(d, p.z + 0.9f);
+    return d;
+}
+
+static Matter look(float3 p, float3 n, constant Shot &s, constant float4 *spots) {
+    Matter m;
+    if (s.h > 0) {
+        int part = 0;
+        float d = s.flags & 1 ? bundle(p, s, part) : 1e5f;
+        if (s.flags & 4 && p.z < d) { m.layer = 3; m.color = 0.8f; m.spec = 0; return m; }
+        m.layer = 1;
+        m.rough = 0.62f;
+        if (part == 1) {
+            // 腰封是牛皮纸，横着有细细的纤维。
+            m.color = mix(hex(0xBE8A58), hex(0xD2A26F), noise3(float3(p.x / 0.5f, p.y, p.z / 0.16f)));
+            return m;
+        }
+        float shade = hash11(floor(p.z / 0.62f) + 1.3f + s.variant * 3.1f);
+        m.color = mix(hex(0x9CCBAE), hex(0xD4ECDA), shade);
+        if (n.z > 0.7f) {
+            // 顶上那张的图案，简单几笔就够。
+            float ring = abs(length((p.xy - float2(0, 0)) * float2(1, 1)) - 6.5f);
+            float edge = -box2(p.xy, float2(20, 10), 1);
+            m.color = mix(hex(0xCFE9D6), hex(0x4E9270), max(1 - smoothstep(0.3f, 0.7f, ring), 1 - smoothstep(0.2f, 0.6f, abs(edge - 1.8f))));
+        }
+        return m;
+    }
+    float d = s.flags & 1 ? sheet(p, s, spots) : 1e5f;
+    if (s.flags & 4 && p.z + 0.9f < d) { m.layer = 3; m.color = hex(0xD6ECDC); m.spec = 0.02f; m.rough = 0.6f; return m; }
+    float4 ink = print(p.xy, s, spots);
+    m.layer = 1;
+    m.color = ink.xyz * (0.97f + 0.06f * noise3(float3(p.xy / 1.1f, 3)));
+    m.rough = mix(0.62f, 0.40f, saturate(ink.w));
+    m.spec = 0.04f;
+    if (ink.w > 1.4f) {
+        // 烫金属的安全条，斜着看颜色会变。
+        float hue = p.y / 34 + p.x / 60;
+        m.metal = 1;
+        m.rough = 0.30f;
+        m.color = mix(float3(1.75f, 1.36f, 0.72f), float3(0.78f, 1.50f, 1.22f), 0.5f + 0.5f * sin(hue * 6.28f));
+    }
+    return m;
+}

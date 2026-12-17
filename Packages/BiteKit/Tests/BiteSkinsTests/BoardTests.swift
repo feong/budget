@@ -1,5 +1,6 @@
 import BiteCore
 import Foundation
+import SwiftUI
 import Testing
 @testable import BiteSkins
 
@@ -36,6 +37,36 @@ import Testing
         let side = Board.side
         for corner in [CGPoint(x: 2, y: 2), CGPoint(x: side - 2, y: 2), CGPoint(x: 2, y: side - 2), CGPoint(x: side - 2, y: side - 2)] {
             #expect(!skin.grabs(corner, count: count), "\(id) \(count) \(corner)")
+        }
+    }
+
+    /// 每种皮肤在每种份数下要用的照片都在，浅色深色都有。缺了就用 `SkinStudio` 补拍。
+    @Test(arguments: SkinID.allCases, Board.counts) func everyPhotoHasBeenTaken(id: SkinID, count: Int) {
+        let skin = Skins.skin(id)
+        var photos = [skin.back(count: count, scheme: .light), skin.back(count: count, scheme: .dark)] + skin.store.photos
+        photos += (0..<count).map { skin.piece($0, of: count) }
+        if let front = skin.front(count: count) { photos.append(front) }
+        for cell in photos.map(\.cell) + (0..<8).map { skin.token($0) } {
+            #expect(Darkroom.photo(cell) != nil, "\(cell)")
+        }
+    }
+
+    /// 再存一份，前面存下的不会跳到别处；画得下的份数都画出来。
+    @MainActor @Test(arguments: SkinID.allCases) func savingOneMoreLeavesTheRestInPlace(id: SkinID) {
+        let skin = Skins.skin(id)
+        #expect(Heap.places(0, of: skin).isEmpty)
+        let room = switch skin.store {
+        case .jar: Heap.jar
+        case .pen: Heap.pen
+        case .safe: Heap.safe
+        }
+        for count in 1...Heap.mostDrawn {
+            let places = Heap.places(count, of: skin)
+            #expect(places.count == count)
+            let before = Heap.places(count - 1, of: skin)
+            // 换小一号时整堆重新码过，那一次不比。
+            if before.first?.size == places.first?.size { #expect(places.dropLast().map(\.center) == before.map(\.center)) }
+            #expect(places.allSatisfy { room.contains($0.center) }, "\(count)")
         }
     }
 

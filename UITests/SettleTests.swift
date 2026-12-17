@@ -5,13 +5,15 @@ import XCTest
 @MainActor
 final class SettleTests: XCTestCase {
     private let app = XCUIApplication()
+    /// 结算先停这么久再开始落。测试启动后要三四秒才看得见画面，不停一下就已经播完了。
+    private static let hold: TimeInterval = 8
 
     override func setUp() async throws {
         continueAfterFailure = false
     }
 
     private func launch(now: String = "2026-12-16T12:00:00+08:00", seed: Bool, unsettled: Int = 0) {
-        app.launchArguments = ["-ledger", "uitest-settle", "-seed", seed ? "1" : "0", "-unsettled", "\(unsettled)", "-now", now,
+        app.launchArguments = ["-ledger", "uitest-settle", "-seed", seed ? "1" : "0", "-unsettled", "\(unsettled)", "-now", now, "-hold", "\(Self.hold)",
                                "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
     }
@@ -35,8 +37,8 @@ final class SettleTests: XCTestCase {
         XCTAssertTrue(settlement.waitForExistence(timeout: 10))
         XCTAssertEqual(settlement.label, "昨天存下 7 份")
         let started = Date()
-        expectGone(settlement, within: 4)
-        XCTAssertLessThan(Date().timeIntervalSince(started), 3.5)
+        expectGone(settlement, within: Self.hold + 4)
+        XCTAssertLessThan(Date().timeIntervalSince(started), Self.hold + 3)
         XCTAssertEqual(board.value as? String, "9 份，¥180")
 
         launch(seed: false)
@@ -49,7 +51,8 @@ final class SettleTests: XCTestCase {
         XCTAssertTrue(settlement.waitForExistence(timeout: 10))
         XCTAssertEqual(settlement.label, "这 3 天存下 10 份")
         settlement.tap()
-        expectGone(settlement, within: 1)
+        // 每秒才看一次，所以给 2 秒；自己播完要比这久得多。
+        expectGone(settlement, within: 2)
         XCTAssertTrue(board.waitForExistence(timeout: 2))
 
         launch(seed: false)
@@ -73,7 +76,7 @@ final class SettleTests: XCTestCase {
         shot.name = "settle"
         shot.lifetime = .keepAlways
         add(shot)
-        expectGone(settlement, within: 4)
+        expectGone(settlement, within: Self.hold + 4)
         XCTAssertEqual(board.value as? String, "9 份，¥180")
     }
 }

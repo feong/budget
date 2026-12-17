@@ -1,0 +1,155 @@
+// 每个场景前面都接这一段：参数、随机数、噪声、拼形状的小工具，和材质的写法。
+// 长度单位是点，和皮肤画布（340 × 340）一致。地面是 z = 0，屏幕往上是 +y，朝着看的人是 +z。
+#include <metal_stdlib>
+using namespace metal;
+
+struct Shot {
+    uint width, height, pass, spp;
+    float scale, midX, midY, elevation;   // 每点多少像素；画面中心；镜头仰角（90° 是从正上方往下看）
+    int count, variant; uint flags; float backdrop;
+    float a, b, c, d, e, f, g, h;         // 各场景自己用的参数
+};
+
+constant float PI = M_PI_F;
+
+// MARK: 随机数和噪声
+
+static uint scramble(thread uint &s) {
+    s = s * 747796405u + 2891336453u;
+    uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+    return (w >> 22u) ^ w;
+}
+static float roll(thread uint &s) { return float(scramble(s) >> 8) * 0x1p-24f; }
+
+static float hash11(float p) { p = fract(p * .1031f); p *= p + 33.33f; p *= p + p; return fract(p); }
+static float hash12(float2 p) {
+    float3 q = fract(p.xyx * .1031f);
+    q += dot(q, q.yzx + 33.33f);
+    return fract((q.x + q.y) * q.z);
+}
+static float hash13(float3 p) {
+    p = fract(p * .1031f);
+    p += dot(p, p.zyx + 31.32f);
+    return fract((p.x + p.y) * p.z);
+}
+static float2 hash22(float2 p) {
+    float3 q = fract(p.xyx * float3(.1031f, .1030f, .0973f));
+    q += dot(q, q.yzx + 33.33f);
+    return fract((q.xx + q.yz) * q.zy);
+}
+static float3 hash33(float3 p) {
+    p = fract(p * float3(.1031f, .1030f, .0973f));
+    p += dot(p, p.yxz + 33.33f);
+    return fract((p.xxy + p.yxx) * p.zyx);
+}
+
+/// 平滑的三维噪声，0…1。
+static float noise3(float3 p) {
+    float3 i = floor(p), f = p - i;
+    f = f * f * f * (f * (f * 6 - 15) + 10);
+    return mix(mix(mix(hash13(i), hash13(i + float3(1, 0, 0)), f.x),
+                   mix(hash13(i + float3(0, 1, 0)), hash13(i + float3(1, 1, 0)), f.x), f.y),
+               mix(mix(hash13(i + float3(0, 0, 1)), hash13(i + float3(1, 0, 1)), f.x),
+                   mix(hash13(i + float3(0, 1, 1)), hash13(i + float3(1, 1, 1)), f.x), f.y), f.z);
+}
+static float fbm(float3 p, int octaves) {
+    float sum = 0, weight = 0.5f;
+    for (int k = 0; k < octaves; k++) { sum += weight * noise3(p); p = p * 2.03f + 17.1f; weight *= 0.5f; }
+    return sum / (1 - weight * 2);
+}
+
+struct Cells { float near, next; float2 id; float2 toward; };
+/// 一格一个随机点：最近的点多远、第二近的多远、是哪一格。`wild` 是点离格子中央能偏多少。
+static Cells cells(float2 p, float wild) {
+    float2 base = floor(p), f = p - base;
+    Cells c = { 8, 8, 0, 0 };
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+        float2 g = float2(x, y), o = 0.5f + (hash22(base + g) - 0.5f) * wild, r = g + o - f;
+        float d = length(r);
+        if (d < c.near) { c.next = c.near; c.near = d; c.id = base + g; c.toward = r; }
+        else if (d < c.next) c.next = d;
+    }
+    return c;
+}
+/// 三维里最近的随机点多远。
+static float pits(float3 p, float wild) {
+    float3 base = floor(p), f = p - base;
+    float best = 8;
+    for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+        float3 g = float3(x, y, z), r = g + 0.5f + (hash33(base + g) - 0.5f) * wild - f;
+        best = min(best, dot(r, r));
+    }
+    return sqrt(best);
+}
+
+// MARK: 形状
+
+static float smin(float a, float b, float k) { float h = max(k - abs(a - b), 0.0f) / k; return min(a, b) - h * h * k * 0.25f; }
+static float smax(float a, float b, float k) { return -smin(-a, -b, k); }
+/// 取交集，棱磨成半径 `r` 的圆角。
+static float roundmax(float a, float b, float r) {
+    float2 u = max(float2(a, b) + r, 0.0f);
+    return min(max(a, b), -r) + length(u);
+}
+static float box2(float2 p, float2 half_, float r) {
+    float2 q = abs(p) - half_ + r;
+    return min(max(q.x, q.y), 0.0f) + length(max(q, 0.0f)) - r;
+}
+static float box3(float3 p, float3 half_, float r) {
+    float3 q = abs(p) - half_ + r;
+    return min(max(q.x, max(q.y, q.z)), 0.0f) + length(max(q, 0.0f)) - r;
+}
+static float ellipsoid(float3 p, float3 r) {
+    float k0 = length(p / r), k1 = length(p / (r * r));
+    return k0 < 1e-4f ? -min(r.x, min(r.y, r.z)) : k0 * (k0 - 1) / k1;
+}
+static float capsule(float3 p, float3 a, float3 b, float r) {
+    float3 pa = p - a, ba = b - a;
+    return length(pa - ba * saturate(dot(pa, ba) / dot(ba, ba))) - r;
+}
+/// 一头粗一头细的圆角锥，沿 +y 从半径 `r1` 到 `r2`。
+static float roundcone(float3 p, float r1, float r2, float tall) {
+    float2 q = float2(length(p.xz), p.y);
+    float b = (r1 - r2) / tall, a = sqrt(1 - b * b), k = dot(q, float2(-b, a));
+    if (k < 0) return length(q) - r1;
+    if (k > a * tall) return length(q - float2(0, tall)) - r2;
+    return dot(q, float2(a, b)) - r1;
+}
+/// 平面图形 `d` 拉成厚板，上下从 `low` 到 `high`，棱角圆成 `r`。
+static float slab(float d, float z, float low, float high, float r) {
+    float2 w = float2(d, abs(z - (low + high) * 0.5f) - (high - low) * 0.5f) + r;
+    return min(max(w.x, w.y), 0.0f) + length(max(w, 0.0f)) - r;
+}
+static float2 turn(float2 p, float a) { float c = cos(a), s = sin(a); return float2(c * p.x - s * p.y, s * p.x + c * p.y); }
+
+/// 把屏幕上用的十六进制颜色换成线性值。
+static float3 hex(uint v) {
+    float3 c = float3(v >> 16 & 255, v >> 8 & 255, v & 255) / 255.0f;
+    return select(pow((c + 0.055f) / 1.055f, 2.4f), c / 12.92f, c <= 0.04045f);
+}
+
+// MARK: 材质
+
+/// 不透光；果肉那样透一点光；玻璃和宝石那样能看穿；绒毛。
+enum Kind { SOLID, FLESH, CLEAR, FUZZ };
+
+struct Matter {
+    Kind kind = SOLID;
+    /// 记到哪一层：1 是会被花掉的那一份，2 是垫在下面的容器，3 是承接影子的桌面。
+    int layer = 2;
+    float3 color = float3(0.8f);
+    /// FLESH：光在里面能走多远（点），红绿蓝各一个。
+    float3 reach = float3(1);
+    float rough = 0.5f;
+    /// 正对着看时表面反射几成。
+    float spec = 0.04f;
+    float metal = 0;
+    /// CLEAR：折射率、每点吸收多少、里面有多浑。
+    float ior = 1.4f;
+    float3 absorb = float3(0);
+    float cloud = 0;
+    /// 绒面在边缘泛起的一层光。
+    float3 sheen = float3(0);
+    /// 第一眼看到它就当没看到，比如把罐子剖成两半时露出来的剖面。
+    bool unseen = false;
+};

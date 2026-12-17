@@ -32,18 +32,3 @@ struct Rows: Sendable {
 
     static func rows(_ count: Int) -> Int { (count + perRow - 1) / perRow }
 }
-
-extension Path {
-    /// 一圈尖角，`points` 个尖，内圈半径是外圈的 `inner` 倍。草莓叶、蓝莓萼片、石榴冠都用它。
-    static func star(_ center: CGPoint, _ radius: CGFloat, points: Int, inner: CGFloat, turn: Double = 0) -> Path {
-        var path = Path()
-        for k in 0..<(points * 2) {
-            let angle = -Double.pi / 2 + turn + Double(k) * .pi / Double(points)
-            let distance = k % 2 == 0 ? radius : radius * inner
-            let point = CGPoint(x: center.x + cos(angle) * distance, y: center.y + sin(angle) * distance)
-            if k == 0 { path.move(to: point) } else { path.addLine(to: point) }
-        }
-        path.closeSubpath()
-        return path
-    }
-}

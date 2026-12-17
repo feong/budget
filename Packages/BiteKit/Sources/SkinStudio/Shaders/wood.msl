@@ -1,0 +1,14 @@
+// 木头：年轮被纵着剖开，留下一道道顺着长边走的纹，中间夹着细短的导管。
+// `p` 的 x 顺着木纹；返回颜色在浅和深之间的位置，`dent` 是表面的细微起伏。
+struct Timber { float ring, fleck, dent; };
+static Timber timber(float3 p, float odd) {
+    p += odd * float3(13.7f, 5.1f, 9.3f);
+    float bend = (noise3(float3(p.x / 95, p.y / 34, p.z / 34)) - 0.5f) * 30 + (noise3(float3(p.x / 34, p.y / 13, p.z / 13)) - 0.5f) * 4.5f;
+    float at = (p.y + bend + p.z * 0.45f) / 8.2f, lap = fract(at), layer = hash11(floor(at));
+    // 一圈年轮：慢慢变深，到头一下子变浅。
+    float ring = pow(lap, 2.6f) * (1 - smoothstep(0.90f, 1.0f, lap)) * mix(0.45f, 1.0f, layer);
+    float fibre = noise3(float3(p.x / 22, p.y / 0.75f, p.z / 0.75f));
+    Cells pore = cells(float2(p.x / 7.5f, (p.y + bend * 0.6f + p.z * 0.45f) / 0.95f), 0.9f);
+    float fleck = (1 - smoothstep(0.10f, 0.30f, pore.near)) * step(0.62f, hash12(pore.id));
+    return { saturate(ring * 0.9f + (fibre - 0.5f) * 0.34f + 0.06f), fleck, (fibre - 0.5f) * 0.05f + fleck * 0.06f };
+}

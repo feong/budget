@@ -73,7 +73,7 @@ struct StoreScreen: View {
                     .accessibilityIdentifier("saved-period")
 
                 Spacer(minLength: 12)
-                MonthCalendar(ledger: ledger, today: today, ink: ink, mark: skin.palette.accent.base, monthsBack: $monthsBack)
+                MonthCalendar(ledger: ledger, today: today, ink: ink, mark: skin.palette.accent, monthsBack: $monthsBack)
                     .padding(.horizontal, 16)
                     .padding(.bottom, 12)
             }

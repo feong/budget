@@ -1,0 +1,412 @@
+// 每个场景后面都接这一段：影棚的灯，和沿着光线一步步走的路径追踪。
+// 场景要写好：scene（到最近表面的距离）、look（那里是什么材质）；有核的透明体再写 core、coreLook；有绒毛的再写 fuzz。
+
+#ifndef STRIDE
+#define STRIDE 0.8f
+#endif
+#ifndef CEILING
+#define CEILING 120.0f
+#endif
+#ifndef BOUNCES
+#define BOUNCES 14
+#endif
+/// 光在透明体里最多贴着壁弹几次，再多就让它漏出去。
+#ifndef ECHOES
+#define ECHOES 48
+#endif
+#define SKIN 0.03f
+
+#ifndef HAS_CORE
+static float core(float3, constant Shot &, constant float4 *) { return 1e5f; }
+static Matter coreLook(float3, float3, constant Shot &, constant float4 *) { return Matter(); }
+#endif
+#ifndef HAS_FUZZ
+/// 绒毛的外廓（毛尖以内是负的）、毛里面裹着的硬东西、这一点的毛：xyz 是颜色，w 是有多密（0…1）。
+static float coat(float3, constant Shot &, constant float4 *) { return 1e5f; }
+static float solid(float3, constant Shot &, constant float4 *) { return 1e5f; }
+static float4 fuzz(float3, constant Shot &, constant float4 *) { return 0; }
+#endif
+/// 毛最密的地方，光平均走多少点就会碰到一根。
+#ifndef FUZZ_REACH
+#define FUZZ_REACH 0.6f
+#endif
+
+struct Eye { float3 right, up, toward; };
+static Eye eye(constant Shot &s) {
+    float c = cos(s.elevation), n = sin(s.elevation);
+    return { float3(1, 0, 0), float3(0, n, c), float3(0, -c, n) };
+}
+
+// MARK: 灯
+
+// 主灯是一块大柔光箱，在屏幕左上方、稍稍靠近看的人；右下有一点补光。灯跟着镜头走，所以每种皮肤受光的方向都一样。
+constant float3 KEY = float3(-0.33f, 0.58f, 0.82f);
+constant float2 KEY_HALF = float2(0.50f, 0.36f);
+constant float3 KEY_GLOW = float3(7.2f, 6.95f, 6.6f);
+
+static float keyShape(float3 d, float3 k, float3 kx, float3 ky) {
+    float along = dot(d, k);
+    if (along <= 0.05f) return 0;
+    float2 at = float2(dot(d, kx), dot(d, ky)) / along;
+    return 1 - smoothstep(-0.10f, 0.02f, box2(at, KEY_HALF, 0.16f));
+}
+
+/// 往 `d` 方向（镜头坐标）看出去有多亮。
+static float3 sky(float3 d, bool withKey, float backdrop) {
+    float up = d.y * 0.5f + 0.5f;
+    float3 c = mix(float3(0.50f, 0.47f, 0.45f), float3(0.66f, 0.69f, 0.74f), smoothstep(0.0f, 1.0f, up));
+    // 正对镜头的方向压暗一点，平面才不会灰成一片。
+    c *= 1 - 0.30f * smoothstep(0.80f, 1.0f, d.z);
+    c += float3(0.80f, 0.74f, 0.66f) * 0.9f * pow(max(dot(d, normalize(float3(0.85f, -0.35f, 0.35f))), 0.0f), 10.0f);
+    if (withKey) {
+        float3 k = normalize(KEY), kx = normalize(cross(float3(0, 1, 0), k)), ky = cross(k, kx);
+        c += KEY_GLOW * keyShape(d, k, kx, ky);
+    }
+    if (backdrop >= 0) {
+        // 拍玻璃：四周压暗，罐子才有清楚的边；左右各立一条长灯，罐壁上才有两道竖着的反光。
+        c *= 0.45f;
+        if (d.z > 0.05f) {
+            float2 a = float2(d.x, d.y) / d.z;
+            c += float3(5.2f) * (1 - smoothstep(-0.12f, 0.06f, box2(a - float2(-1.55f, 0.0f), float2(0.34f, 1.5f), 0.1f)));
+            c += float3(2.6f) * (1 - smoothstep(-0.10f, 0.05f, box2(a - float2(1.75f, -0.1f), float2(0.15f, 1.3f), 0.05f)));
+        }
+        // 背后换成纯黑、纯白各拍一次，两张相减就知道玻璃透过去多少。
+        c = mix(c, float3(backdrop), smoothstep(0.10f, -0.30f, d.z));
+    }
+    return c;
+}
+
+// MARK: 往前走
+
+static float march(float3 o, float3 d, float side, float most, constant Shot &s, constant float4 *spots) {
+    float t = 0, h = 0;
+    for (int i = 0; i < 900; i++) {
+        float3 p = o + d * t;
+        if (side > 0 && p.z > CEILING && d.z > 0) return -1;
+        h = side * scene(p, s, spots);
+        if (h < 0.006f) return t;
+        t += max(h * STRIDE, 0.008f);
+        if (t > most) return -1;
+    }
+    // 贴着一面墙擦过去时步子迈不开，走到头还没碰上。离得很近就算碰上了，不然墙边会漏出一道缝。
+    return side > 0 && h > 0.25f ? -1 : t;
+}
+
+static float3 normalAt(float3 p, constant Shot &s, constant float4 *spots) {
+    const float2 e = float2(1, -1) * 0.05f;
+    return normalize(e.xyy * scene(p + e.xyy, s, spots) + e.yyx * scene(p + e.yyx, s, spots)
+                     + e.yxy * scene(p + e.yxy, s, spots) + e.xxx * scene(p + e.xxx, s, spots));
+}
+static float3 coreNormal(float3 p, constant Shot &s, constant float4 *spots) {
+    const float2 e = float2(1, -1) * 0.05f;
+    return normalize(e.xyy * core(p + e.xyy, s, spots) + e.yyx * core(p + e.yyx, s, spots)
+                     + e.yxy * core(p + e.yxy, s, spots) + e.xxx * core(p + e.xxx, s, spots));
+}
+
+static void frame(float3 n, thread float3 &x, thread float3 &y) {
+    float g = copysign(1.0f, n.z), a = -1 / (g + n.z), b = n.x * n.y * a;
+    x = float3(1 + g * n.x * n.x * a, g * b, -g * n.x);
+    y = float3(b, g + n.y * n.y * a, -n.y);
+}
+static float3 scatter(float3 n, thread uint &seed) {
+    float r = roll(seed), a = roll(seed) * 2 * PI, s = sqrt(r);
+    float3 x, y;
+    frame(n, x, y);
+    return normalize(x * cos(a) * s + y * sin(a) * s + n * sqrt(max(1 - r, 0.0f)));
+}
+static float3 anywhere(thread uint &seed) {
+    float z = 1 - 2 * roll(seed), a = roll(seed) * 2 * PI, r = sqrt(max(1 - z * z, 0.0f));
+    return float3(r * cos(a), r * sin(a), z);
+}
+/// 表面不是绝对光滑：按粗糙度 `a` 随机挑一个微小的镜面朝向。
+static float3 facet(float3 v, float3 n, float a, thread uint &seed) {
+    float3 x, y;
+    frame(n, x, y);
+    float3 l = float3(dot(v, x), dot(v, y), dot(v, n));
+    float3 h = normalize(float3(a * l.x, a * l.y, max(l.z, 1e-4f)));
+    float len = h.x * h.x + h.y * h.y;
+    float3 t1 = len > 1e-8f ? float3(-h.y, h.x, 0) / sqrt(len) : float3(1, 0, 0), t2 = cross(h, t1);
+    float r = sqrt(roll(seed)), phi = 2 * PI * roll(seed), p1 = r * cos(phi), p2 = r * sin(phi), m = 0.5f * (1 + h.z);
+    p2 = (1 - m) * sqrt(max(1 - p1 * p1, 0.0f)) + m * p2;
+    float3 k = p1 * t1 + p2 * t2 + sqrt(max(1 - p1 * p1 - p2 * p2, 0.0f)) * h;
+    k = normalize(float3(a * k.x, a * k.y, max(k.z, 0.0f)));
+    return x * k.x + y * k.y + n * k.z;
+}
+static float smith(float c, float a) { float t = c * c; return 2 * c / (c + sqrt(a * a + (1 - a * a) * t)); }
+static float fresnel(float c, float ratio) {
+    float g = ratio * ratio - 1 + c * c;
+    if (g < 0) return 1;
+    g = sqrt(g);
+    float a = (g - c) / (g + c), b = (c * (g + c) - 1) / (c * (g - c) + 1);
+    return 0.5f * a * a * (1 + b * b);
+}
+static float top3(float3 v) { return max(v.x, max(v.y, v.z)); }
+
+/// 绒毛是一团有疏有密的雾。从 `q` 往 `d` 走到下一次碰上毛为止：1 碰到一根，2 碰到裹在里面的硬东西，3 走出去了。
+static int drift(thread float3 &q, float3 d, thread float3 &hue, thread uint &seed, constant Shot &s, constant float4 *spots) {
+    for (int i = 0; i < 600; i++) {
+        float left = -log(max(1 - roll(seed), 1e-7f)) * FUZZ_REACH;
+        for (int k = 0; k < 60 && left > 0; k++) {
+            float wall = solid(q, s, spots);
+            if (wall < 0.01f) return 2;
+            if (coat(q, s, spots) > 0.02f) return 3;
+            float go = min(left, max(wall * 0.8f, 0.02f));
+            q += d * go;
+            left -= go;
+        }
+        float4 here = fuzz(q, s, spots);
+        if (roll(seed) < here.w) { hue = here.xyz; return 1; }
+    }
+    return 1;
+}
+
+struct Beam { float3 d, glow; };
+/// 从 `p` 往主灯上随便挑一点看过去：没被挡住的话，能收到多少光。`n` 给 0 表示在绒毛里，哪个方向都行。
+static Beam aim(float3 p, float3 n, thread uint &seed, Eye e, constant Shot &s, constant float4 *spots) {
+    float3 k = normalize(KEY), kx = normalize(cross(float3(0, 1, 0), k)), ky = cross(k, kx);
+    float2 at = (float2(roll(seed), roll(seed)) * 2 - 1) * KEY_HALF;
+    float3 v = k + kx * at.x + ky * at.y;
+    float far = length(v);
+    v /= far;
+    Beam b = { e.right * v.x + e.up * v.y + e.toward * v.z, 0 };
+    if (any(n != 0) && dot(n, b.d) <= 0) return b;
+    float shape = keyShape(v, k, kx, ky);
+    if (shape <= 0) return b;
+#ifdef HAS_FUZZ
+    // 穿过绒毛时，可能被其中一根挡住。
+    float3 q = p, hue = 0;
+    for (int i = 0; i < 6; i++) {
+        if (coat(q, s, spots) < 0.02f) {
+            if (drift(q, b.d, hue, seed, s, spots) != 3) return b;
+            continue;
+        }
+        float t = march(q, b.d, 1, 2000, s, spots);
+        if (t < 0) break;
+        q += b.d * (t + 0.03f);
+        if (solid(q, s, spots) < 0.02f) return b;
+    }
+#else
+    if (march(p, b.d, 1, 2000, s, spots) >= 0) return b;
+#endif
+    b.glow = KEY_GLOW * shape * (4 * KEY_HALF.x * KEY_HALF.y) / (far * far * far);
+    return b;
+}
+
+/// 光钻进果肉里四处乱撞，再从别的地方出来。`p`、`n` 换成出来的位置。被吸收掉就返回 false。
+static bool wander(thread float3 &p, thread float3 &n, thread float3 &power, Matter m, thread uint &seed,
+                   constant Shot &s, constant float4 *spots) {
+    float3 a = clamp(m.color, 0.001f, 0.999f);
+    float3 single = 1 - exp(-5.09406f * a + 2.61188f * a * a - 4.31805f * a * a * a);
+    float3 thick = 1 / max(m.reach * (1.9f - a + 3.5f * (a - 0.8f) * (a - 0.8f)), 1e-3f);
+    float3 o = p - n * SKIN, d = scatter(-n, seed);
+    if (scene(o, s, spots) > 0) { power *= a; return true; }
+    for (int i = 0; i < 160; i++) {
+        float3 odds = power * single;
+        float sum = odds.x + odds.y + odds.z;
+        if (sum < 1e-5f) return false;
+        odds /= sum;
+        float pick = roll(seed), sigma = pick < odds.x ? thick.x : pick < odds.x + odds.y ? thick.y : thick.z;
+        float far = -log(max(1 - roll(seed), 1e-7f)) / sigma, t = march(o, d, -1, far, s, spots);
+        bool out = t >= 0;
+        if (!out) t = far;
+        float3 pass = exp(-thick * t);
+        if (out) {
+            power *= pass / max(dot(odds, pass), 1e-8f);
+            p = o + d * t;
+            n = normalAt(p, s, spots);
+            return true;
+        }
+        power *= thick * pass * single / max(dot(odds, thick * pass), 1e-8f);
+        o += d * t;
+        d = anywhere(seed);
+        if (i > 12) {
+            float live = clamp(top3(power), 0.05f, 0.98f);
+            if (roll(seed) > live) return false;
+            power /= live;
+        }
+    }
+    return false;
+}
+
+/// 在透明体里面走：折射、全反射、被染色、碰到里面的核。走出来返回 true。
+static bool within(thread float3 &o, thread float3 &d, thread float3 &power, Matter m, thread uint &seed,
+                   constant Shot &s, constant float4 *spots) {
+    for (int i = 0; i < 48; i++) {
+        float far = m.cloud > 0 ? -log(max(1 - roll(seed), 1e-7f)) / m.cloud : 1e5f, t = 0;
+        int met = 0;
+        for (int k = 0; k < 220; k++) {
+            float3 p = o + d * t;
+            float wall = -scene(p, s, spots), seedling = core(p, s, spots), h = min(wall, seedling);
+            if (h < 0.006f) { met = wall <= seedling ? 1 : 2; break; }
+            t += max(h * STRIDE, 0.008f);
+            if (t >= far) { t = far; met = 3; break; }
+        }
+        if (met == 0) met = 1;
+        power *= exp(-m.absorb * t);
+        if (top3(power) < 0.002f) return false;
+        o += d * t;
+        if (met == 3) { power *= m.color; d = anywhere(seed); continue; }
+        if (met == 2) {
+            float3 n = coreNormal(o, s, spots);
+            power *= coreLook(o, n, s, spots).color;
+            d = scatter(n, seed);
+            o += n * SKIN;
+            continue;
+        }
+        float3 n = -normalAt(o, s, spots);
+        if (dot(n, d) > 0) n = -n;
+        float c = -dot(d, n);
+        if (i < ECHOES && roll(seed) < fresnel(c, 1 / m.ior)) { d = reflect(d, n); o += n * SKIN; continue; }
+        float3 out = refract(d, n, m.ior);
+        if (any(out != 0)) d = normalize(out);
+        o -= n * SKIN;
+        return true;
+    }
+    return false;
+}
+
+/// 沿着一条光线走到底，返回带回来的光。`layer` 记下第一眼看到的是哪一层。
+static float3 follow(float3 o, float3 d, thread uint &seed, thread int &layer, Eye e, constant Shot &s, constant float4 *spots) {
+    float3 power = 1, light = 0;
+    bool withKey = true;
+    int tangles = 0;
+    for (int bounce = 0; bounce < BOUNCES; bounce++) {
+        float t = march(o, d, 1, 4000, s, spots);
+        if (t < 0) {
+            if (layer < 0 && s.backdrop < 0) { layer = 0; return 0; }
+            light += power * sky(float3(dot(d, e.right), dot(d, e.up), dot(d, e.toward)), withKey, s.backdrop);
+            break;
+        }
+        float3 p = o + d * t, n = normalAt(p, s, spots);
+        Matter m = look(p, n, s, spots);
+        if (layer < 0 && m.unseen) { layer = 0; return 0; }
+        // 调试：256 看朝向，512 看本色，坏掉的值显示成洋红。
+        if (s.flags & 768) {
+            layer = m.layer;
+            float3 shown = s.flags & 256 ? n * 0.5f + 0.5f : m.color;
+            return all(isfinite(shown)) ? shown : float3(1, 0, 1);
+        }
+
+        if (m.kind == FUZZ) {
+            float3 q = p + d * 0.03f, hue = 0;
+            int met = drift(q, d, hue, seed, s, spots);
+            o = q;
+            if (met == 1) {
+                if (layer < 0) layer = look(q, n, s, spots).layer;
+                power *= hue;
+                Beam b = aim(q, 0, seed, e, s, spots);
+                light += min(power * b.glow / (4 * PI), 12.0f);
+                d = anywhere(seed);
+                withKey = false;
+                float live = clamp(top3(power), 0.05f, 0.995f);
+                if (roll(seed) > live) break;
+                power /= live;
+            }
+            if (met != 2) {
+                // 毛里要弹很多次才够白，不算在次数里，另外设一个上限。
+                if (++tangles < 400) bounce--;
+                continue;
+            }
+            p = q;
+            n = normalize(float3(solid(q + float3(0.05f, 0, 0), s, spots) - solid(q - float3(0.05f, 0, 0), s, spots),
+                                 solid(q + float3(0, 0.05f, 0), s, spots) - solid(q - float3(0, 0.05f, 0), s, spots),
+                                 solid(q + float3(0, 0, 0.05f), s, spots) - solid(q - float3(0, 0, 0.05f), s, spots)));
+            m = look(p, n, s, spots);
+            if (m.kind == FUZZ) break;
+        }
+
+        if (layer < 0) layer = m.layer;
+        if (dot(n, d) > 0) n = normalize(n - d * (dot(n, d) + 0.02f));
+        float c = saturate(-dot(d, n));
+
+        if (m.kind == CLEAR) {
+            // 玻璃越斜着看越厚，边上自然深一圈。
+            if (bounce == 0 && s.backdrop >= 0) power *= mix(float3(1), float3(0.50f, 0.58f, 0.58f), pow(1 - c, 3.0f));
+            float a = max(m.rough * m.rough, 0.0005f);
+            float3 h = m.rough > 0.02f ? facet(-d, n, a, seed) : n;
+            float ch = saturate(-dot(d, h));
+            if (roll(seed) < fresnel(ch, m.ior)) {
+                d = reflect(d, h);
+                if (dot(d, n) <= 0) break;
+                o = p + n * SKIN;
+                withKey = true;
+                continue;
+            }
+            d = normalize(refract(d, h, 1 / m.ior));
+            o = p - n * SKIN;
+            if (!within(o, d, power, m, seed, s, spots)) break;
+            withKey = true;
+            continue;
+        }
+
+        float a = max(m.rough * m.rough, 0.0008f);
+        float3 zero = mix(float3(m.spec), m.color, m.metal);
+        float3 edge = zero + (max(float3(1 - m.rough), zero) - zero) * pow(1 - c, 5.0f);
+        float odds = m.metal >= 1 ? 1 : clamp(top3(edge), 0.05f, 0.95f);
+        if (roll(seed) < odds) {
+            float3 h = facet(-d, n, a, seed), r = reflect(d, h), before = power;
+            float out = dot(r, n);
+            if (out <= 0) break;
+            power *= (zero + (1 - zero) * pow(1 - saturate(dot(r, h)), 5.0f)) / odds * smith(out, a);
+            if (m.metal < 1) power = min(power, 8.0f);
+            o = p + n * SKIN;
+            withKey = true;
+            if (m.rough > 0.34f) {
+                // 粗糙的表面反光散得很开，直接朝灯看，比碰运气干净得多。
+                withKey = false;
+                Beam b = aim(o, n, seed, e, s, spots);
+                if (top3(b.glow) > 0) {
+                    float3 k = normalize(b.d - d);
+                    float nl = dot(n, b.d), nv = max(c, 0.02f), nh = saturate(dot(n, k)), q = nh * nh * (a * a - 1) + 1;
+                    float3 bright = zero + (1 - zero) * pow(1 - saturate(dot(b.d, k)), 5.0f);
+                    light += min(before * bright / odds * (a * a / (PI * q * q)) * smith(nl, a) * smith(nv, a) / (4 * nv) * b.glow, 10.0f);
+                }
+            }
+            d = r;
+        } else {
+            power *= (1 - edge) / max(1 - odds, 0.05f);
+            power *= 1 + m.sheen * pow(1 - c, 3.0f);
+            if (m.kind == FLESH) { if (!wander(p, n, power, m, seed, s, spots)) break; }
+            else power *= m.color;
+            o = p + n * SKIN;
+            Beam b = aim(o, n, seed, e, s, spots);
+            light += min(power * b.glow * max(dot(n, b.d), 0.0f) / PI, 12.0f);
+            d = scatter(n, seed);
+            withKey = false;
+        }
+        if (bounce > 2) {
+            float live = clamp(top3(power), 0.05f, 0.95f);
+            if (roll(seed) > live) break;
+            power /= live;
+        }
+    }
+    return light;
+}
+
+// MARK: 一轮
+
+/// 每个像素射出几条光线，按第一眼看到的东西分开累加：会花掉的一份、容器、桌面。
+kernel void expose(uint2 at [[thread_position_in_grid]], constant Shot &s [[buffer(0)]], constant float4 *spots [[buffer(1)]],
+                   device float4 *portion [[buffer(2)]], device float4 *holder [[buffer(3)]], device float4 *table [[buffer(4)]]) {
+    uint index = at.y * s.width + at.x;
+    uint seed = index * 1973u + s.pass * 92837111u + 689287499u;
+    scramble(seed);
+    seed ^= at.x * 73856093u ^ at.y * 19349663u;
+    Eye e = eye(s);
+    float4 sum[4] = { 0, 0, 0, 0 };
+    for (uint k = 0; k < s.spp; k++) {
+        // 帐篷形的取样，边缘柔和。
+        float2 u = float2(roll(seed), roll(seed)) * 2;
+        float2 jitter = select(1 - sqrt(2 - u), sqrt(u) - 1, u < 1) * 0.9f;
+        float2 px = float2(at) + 0.5f + jitter - float2(s.width, s.height) * 0.5f;
+        float2 view = float2(px.x, -px.y) / s.scale + float2(s.midX, s.midY);
+        float3 o = e.right * view.x + e.up * view.y + e.toward * 600, d = -e.toward;
+        int layer = -1;
+        float3 light = follow(o, d, seed, layer, e, s, spots);
+        if (!all(isfinite(light))) light = 0;
+        sum[clamp(layer, 0, 3)] += float4(min(light, 14.0f), 1);
+    }
+    portion[index] += sum[1];
+    holder[index] += sum[2];
+    table[index] += sum[3];
+}

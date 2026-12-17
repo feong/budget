@@ -60,6 +60,8 @@ struct CanvasView: View {
     @State private var sideGlide = Glide()
 
     private var skin: any Skin { Skins.skin((draftSkin ?? budget.ledger.skin).skin(on: budget.today)) }
+    /// 今天和后面两天的份数。照片按它们提前读好。
+    private var counts: [Int] { (0...2).map { budget.ledger.portions(on: budget.today + $0) } }
     private var focusDay: Day { budget.today + focus }
 
     var body: some View {
@@ -159,8 +161,8 @@ struct CanvasView: View {
                     }
                 }
                 if let settling {
-                    SettleView(skin: skin, dropped: settling.dropped, days: settling.days, before: settling.before,
-                               after: settling.after, amount: settling.amount) {
+                    SettleView(skin: skin, dropped: settling.dropped, days: settling.days, after: settling.after,
+                               amount: settling.amount) {
                         withAnimation(.easeOut(duration: 0.25)) {
                             budget.settle()
                             self.settling = nil
@@ -253,10 +255,24 @@ struct CanvasView: View {
         }
         .onAppear(perform: checkSettlement)
         .sensoryFeedback(.impact(weight: .medium), trigger: picking) { _, now in now }
+        // 退到后台时系统可能把读好的照片清掉，回来再读一遍；都还在的话几乎不花时间。
+        .task(id: [skin.id.rawValue, "\(scheme)", "\(phase == .background)"] + counts.map(String.init)) {
+            if phase != .background { await warmUp() }
+        }
         .alert("problem.title", isPresented: $budget.saveFailed) {
             Button("problem.ok") {}
         } message: {
             Text("problem.message")
+        }
+    }
+
+    /// 在后台把照片读好：先读正在用的皮肤，歇一下再读别的，长按换皮肤时一排卡片才能马上出来。
+    private func warmUp() async {
+        let mine = skin, counts = counts, scheme = scheme
+        await Task.detached(priority: .userInitiated) { Skins.load(mine, counts: counts, scheme: scheme, store: true) }.value
+        try? await Task.sleep(for: .seconds(1))
+        for id in SkinID.allCases where id != mine.id && !Task.isCancelled {
+            await Task.detached(priority: .utility) { Skins.load(Skins.skin(id), counts: [counts[0]], scheme: scheme, store: false) }.value
         }
     }
 
@@ -525,7 +541,6 @@ struct CanvasView: View {
     private struct Settling {
         var dropped: Int
         var days: Int
-        var before: Int
         var after: Int
         var amount: String
     }
@@ -539,7 +554,6 @@ struct CanvasView: View {
         let start = ledger.plan(on: today)?.period(containing: today).start
         let amount = ledger.saved(since: since, before: today).amount
         settling = Settling(dropped: dropped, days: today - since,
-                            before: ledger.saved(since: start, before: since).portions,
                             after: ledger.saved(since: start, before: today).portions,
                             amount: amount.money(ledger.plan(on: today)?.currency ?? "CNY"))
     }

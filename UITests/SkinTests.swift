@@ -34,9 +34,8 @@ final class SkinTests: XCTestCase {
         launch(seed: true)
         board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1)
         let cash = app.buttons["skin-cash"]
-        XCTAssertTrue(cash.waitForExistence(timeout: 5))
-        // 卡片排成一行，往左滑到钞票那张。
-        for _ in 0..<6 where !cash.isHittable { app.swipeLeft() }
+        XCTAssertTrue(app.buttons["picker-done"].waitForExistence(timeout: 5))
+        app.bring(cash)
         cash.tap()
         XCTAssertTrue(board.waitForExistence(timeout: 5))
         XCTAssertEqual(board.value as? String, "9 份，¥180")
@@ -50,5 +49,15 @@ final class SkinTests: XCTestCase {
         board.press(forDuration: 1)
         XCTAssertTrue(app.buttons["skin-cash"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["skin-cash"].isSelected)
+    }
+}
+
+extension XCUIApplication {
+    /// 卡片排成一行，快滑到跟前才会有。一张一张滑，直到这张的中心进了屏幕。
+    func bring(_ card: XCUIElement) {
+        for _ in 0..<8 {
+            let middle = card.exists ? card.frame.midX : .infinity
+            if middle > frame.maxX { swipeLeft(velocity: .slow) } else if middle < 0 { swipeRight(velocity: .slow) } else { return }
+        }
     }
 }

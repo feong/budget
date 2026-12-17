@@ -1,0 +1,116 @@
+// 摊开的皮夹，平放着从正上方看。外面是荔枝纹的皮，边上一道压下去的槽里走着线；里面衬着翻毛的绒。
+// 标志位 1 是口袋，2 是整个皮夹的底板，4 是桌面。参数：a、b 口袋的半宽半高，c 圆角；d 底板的半高，e 底板中心比口袋中心高多少。
+// 世界坐标的原点在口袋正中。
+#define CEILING 30.0f
+
+constant float DESK = -9;
+
+/// 荔枝皮：大大小小的鼓包挤在一起，中间是细沟。
+static float pebble(float2 p) {
+    p += (float2(noise3(float3(p / 9, 1)), noise3(float3(p / 9, 5))) - 0.5f) * 3;
+    Cells k = cells(p / 3.1f, 0.95f);
+    float x = saturate((k.next - k.near) / 0.42f);
+    return 1 - (1 - x) * (1 - x);
+}
+
+/// 离边 `inset` 的一圈线，展开成一条直线：x 是沿着线走了多远，好等距地落针；y 是离线多远。
+static float2 seam(float2 p, float2 half_, float r, float inset) {
+    float2 h = half_ - inset, a = abs(p);
+    float c = r - inset;
+    float2 q = a - h + c;
+    float edge = min(max(q.x, q.y), 0.0f) + length(max(q, 0.0f)) - c, along;
+    if (q.x > 0 && q.y > 0) along = (h.y - c) + atan2(q.y, q.x) * c;
+    else if (q.x > q.y) along = a.y;
+    else along = (h.y - c) + c * PI / 2 + (h.x - c) - a.x;
+    return float2(along, edge);
+}
+
+/// 口袋正中压出来的印：一圈细线里面八瓣橘子，少一瓣。返回压下去几成。
+static float crest(float2 p) {
+    float r = length(p);
+    if (r > 18) return 0;
+    float ring = 1 - smoothstep(0.55f, 1.1f, abs(r - 15.6f));
+    float a = atan2(p.x, p.y), each = PI / 4, id = floor(a / each);
+    float2 q = r * float2(cos(a - (id + 0.5f) * each), sin(a - (id + 0.5f) * each));
+    float edge = max(abs(q.y) * cos(each / 2) - (q.x - 2.6f) * sin(each / 2), r - 12.2f);
+    float wedge = id == 0 ? 0 : 1 - smoothstep(-0.5f, 0.3f, edge);
+    return max(ring, wedge);
+}
+
+static float pocket(float3 p, constant Shot &s) {
+    float2 half_ = float2(s.a, s.b);
+    float edge = box2(p.xy, half_, s.c);
+    float d = slab(edge, p.z, DESK + 0.2f, 5, 4.5f);
+    if (d > 3) return d;
+    float near = 1 - smoothstep(1.0f, 3.0f, abs(d));
+    float line = seam(p.xy, half_, s.c, 9).y, groove = exp(-line * line / 1.1f), press = crest(p.xy);
+    // 边上磨得光滑，中间才是荔枝纹。
+    d -= near * 0.34f * (pebble(p.xy) - 0.5f) * smoothstep(1.0f, 5.0f, -edge) * (1 - groove) * (1 - 0.8f * press);
+    return d + near * (groove * 0.75f + press * 0.9f);
+}
+
+static float yarn(float3 p, constant Shot &s) {
+    float2 at = seam(p.xy, float2(s.a, s.b), s.c, 9);
+    const float pitch = 7.6f;
+    float x = at.x - pitch * round(at.x / pitch);
+    // 每一针两头扎下去，中间鼓起来，还带一点斜。
+    float3 q = float3(x, at.y + x * 0.10f, p.z - 5.0f + 0.075f * x * x);
+    return (length(float3(max(abs(q.x) - 2.2f, 0.0f), q.y, q.z)) - 0.82f) * 0.8f;
+}
+
+constant float HEM = 6.5f;
+/// 底板：一圈皮边，里面低一点，是绒。
+static float panel(float3 p, constant Shot &s, thread float &edge) {
+    edge = box2(p.xy - float2(0, s.e), float2(s.a, s.d), s.c);
+    float d = slab(edge, p.z, DESK + 0.2f, -3.2f, 2.6f);
+    if (d > 3) return d;
+    float near = 1 - smoothstep(1.0f, 3.0f, abs(d));
+    d = smax(d, -slab(edge + HEM, p.z, -4.6f, 20, 1.2f), 1.0f);
+    if (edge > -HEM) d -= near * 0.22f * (pebble(p.xy) - 0.5f);
+    else d -= near * (0.30f * (fbm(float3(p.xy / 1.5f, 4), 2) - 0.5f) + 0.5f * (noise3(float3(p.xy / 19, 9)) - 0.5f));
+    return d;
+}
+
+static float scene(float3 p, constant Shot &s, constant float4 *) {
+    float d = 1e5f, edge = 0;
+    if (s.flags & 1) d = min(pocket(p, s), yarn(p, s));
+    if (s.flags & 2) d = min(d, panel(p, s, edge));
+    if (s.flags & 4) d = min(d, p.z - DESK);
+    return d;
+}
+
+static Matter look(float3 p, float3 n, constant Shot &s, constant float4 *) {
+    Matter m;
+    float edge = 0;
+    float hide = s.flags & 1 ? pocket(p, s) : 1e5f, stitch = s.flags & 1 ? yarn(p, s) : 1e5f, base = s.flags & 2 ? panel(p, s, edge) : 1e5f;
+    if (s.flags & 4 && p.z - DESK < min(min(hide, stitch), base)) { m.layer = 3; m.color = 0.8f; m.spec = 0; return m; }
+    if (stitch < min(hide, base)) {
+        m.layer = 1;
+        m.color = hex(0xF2DDBB) * mix(0.8f, 1.05f, noise3(p * 2.2f));
+        m.rough = 0.7f;
+        m.sheen = float3(0.4f);
+        return m;
+    }
+    float3 light_ = hex(0xB4703F), deep = hex(0x7E4522);
+    if (base < hide && edge < -HEM) {
+        // 绒：顺着摸过的方向一片深一片浅。
+        float nap = fbm(float3(p.x / 34, p.y / 60, 3), 3) * 0.75f + noise3(float3(p.xy / 1.1f, 6)) * 0.25f;
+        m.color = mix(hex(0x8A5736), hex(0xA87048), smoothstep(0.25f, 0.75f, nap));
+        m.rough = 0.95f;
+        m.spec = 0.01f;
+        m.sheen = float3(0.55f, 0.45f, 0.35f);
+        return m;
+    }
+    m.layer = hide < base ? 1 : 2;
+    if (hide < base) edge = box2(p.xy, float2(s.a, s.b), s.c);
+    float rim = -edge, wear = fbm(float3(p.xy / 30, 2), 3);
+    float crease = pebble(p.xy) * smoothstep(1.0f, 5.0f, rim) + (1 - smoothstep(1.0f, 5.0f, rim));
+    m.color = mix(deep, light_, saturate(crease * 0.75f + (wear - 0.5f) * 0.7f + 0.12f));
+    // 边缘常被手磨，颜色深一点也更亮。压出来的印也深一点。
+    float dark = (1 - smoothstep(0.0f, 4.0f, rim)) * 0.55f;
+    if (hide < base) dark = max(dark, crest(p.xy) * 0.45f);
+    m.color = mix(m.color, deep, dark);
+    m.rough = mix(0.30f, 0.44f, smoothstep(1.0f, 6.0f, rim));
+    m.spec = 0.05f;
+    return m;
+}

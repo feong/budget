@@ -107,12 +107,15 @@ struct Clock: Sendable {
 #if DEBUG
 /// 调试启动参数，只在 Debug 构建里有：
 /// `-now 2026-12-16T12:00:00+08:00` 指定时刻，`-ledger 名字` 用独立的临时账本，`-seed 1` 重建示例数据，`-reset 1` 清空。
-/// 示例数据默认已经结算到今天；加 `-unsettled 3` 就是最近 3 天还没播结算。
+/// 示例数据默认已经结算到今天；加 `-unsettled 3` 就是最近 3 天还没播结算。`-hold 8` 让结算先停 8 秒再开始落。
 enum DebugLaunch {
     static var clock: Clock {
         guard let text = UserDefaults.standard.string(forKey: "now"), let date = try? Date(text, strategy: .iso8601) else { return Clock() }
         return Clock(offset: date.timeIntervalSinceNow)
     }
+
+    /// 结算先停几秒。UI 测试启动后要三四秒才看得见画面，不停一下就已经播完了。
+    static var hold: Double { UserDefaults.standard.double(forKey: "hold") }
 
     static var store: LedgerStore? {
         UserDefaults.standard.string(forKey: "ledger").map {

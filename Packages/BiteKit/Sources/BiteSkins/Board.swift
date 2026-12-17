@@ -3,8 +3,10 @@ import SwiftUI
 
 /// 一天的几份。App、小组件和 Siri 弹出的画面都用它。
 public struct Board: View {
-    /// 皮肤作画的画布边长。
+    /// 皮肤的画布边长。
     public static let side: CGFloat = 340
+    /// 一天最少、最多几份。照片按这些份数拍。
+    package nonisolated static let counts = Plan.portionRange
 
     var skin: any Skin
     var count: Int
@@ -24,35 +26,27 @@ public struct Board: View {
     }
 
     public var body: some View {
-        render(skin)
-            .frame(width: Self.side, height: Self.side)
-            .scaleEffect(size / Self.side)
-            .frame(width: size, height: size)
-    }
-
-    private func render(_ skin: some Skin) -> AnyView {
         let spots = skin.spots(count: count)
-        return AnyView(
-            ZStack {
-                skin.back(count: count, scheme: scheme)
-                ForEach(0..<count, id: \.self) { index in
-                    skin.hole(index, of: count, scheme: scheme)
-                        .opacity(spent.contains(index) ? 1 : 0)
-                }
-                ForEach(0..<count, id: \.self) { index in
-                    skin.piece(index, of: count)
-                        .modifier(Departure(
-                            gone: spent.contains(index),
-                            held: held.contains(index),
-                            exit: reduceMotion ? Exit(offset: .zero) : skin.exit(index, of: count),
-                            lift: skin.lift(index, of: count),
-                            anchor: UnitPoint(x: spots[index].x / Self.side, y: spots[index].y / Self.side)
-                        ))
-                }
-                skin.front(count: count, scheme: scheme)
+        // 还没有分法时一份都没有，画一个最少份数的空盘子。
+        let laid = min(max(count, Self.counts.lowerBound), Self.counts.upperBound)
+        ZStack {
+            PhotoView(photo: skin.back(count: laid, scheme: scheme))
+            ForEach(0..<count, id: \.self) { index in
+                PhotoView(photo: skin.piece(index, of: count))
+                    .modifier(Departure(
+                        gone: spent.contains(index),
+                        held: held.contains(index),
+                        exit: reduceMotion ? Exit(offset: .zero) : skin.exit(index, of: count),
+                        lift: skin.lift(index, of: count),
+                        anchor: UnitPoint(x: spots[index].x / Self.side, y: spots[index].y / Self.side)
+                    ))
             }
-            .frame(width: Self.side, height: Self.side)
-        )
+            if let front = skin.front(count: laid) { PhotoView(photo: front) }
+        }
+        .frame(width: Self.side, height: Self.side)
+        .colorMultiply(skin.palette.light(scheme))
+        .scaleEffect(size / Self.side)
+        .frame(width: size, height: size)
     }
 }
 
@@ -67,6 +61,12 @@ private struct Departure: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .background {
+                // 照片里拍的是贴着底的影子；拿起来了，底下再多一层散开的。只有拿着的才有，其余的不用白算。
+                if held && !gone {
+                    content.colorMultiply(.black).blur(radius: 8).offset(x: 4, y: 11).opacity(0.3).transition(.opacity)
+                }
+            }
             .scaleEffect(gone ? exit.scale : held ? 1.06 : 1, anchor: anchor)
             .rotationEffect(gone ? exit.turn : .zero, anchor: anchor)
             .offset(gone ? exit.offset : held ? lift : .zero)

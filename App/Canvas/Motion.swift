@@ -19,8 +19,6 @@ enum Motion {
         let left = decay * (cos(damped * time) + lean * sin(damped * time))
         return (1 - left, decay * (1 + abs(lean)) < 0.001)
     }
-    /// 零点结算：一份从上面落进存放处。越落越快，不是弹簧。
-    static let drop = Animation.easeIn(duration: 0.45)
     /// 零点结算：盖上盖子、关上栅栏、关门转拨盘。稍沉一点，几乎不回弹。
     static let close = Animation.spring(duration: 0.6, bounce: 0.1)
 }

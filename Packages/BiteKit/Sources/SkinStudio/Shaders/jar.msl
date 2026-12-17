@@ -1,0 +1,80 @@
+// 玻璃罐和木盖，从正前方稍稍往下看。罐子剖成前后两半分开拍，App 里把存下的东西画在两层之间。
+// 世界坐标：x 往右，y 往画面深处，z 往上；罐底在 z = 0，正好落在画布的 (140, 318)。
+#define CEILING 400.0f
+#define BOUNCES 18
+// 罐壁薄，光困在里面来回弹，肩膀上会出一排条纹。真玻璃没有这么匀，看不出来。
+#define ECHOES 8
+
+constant float WIDE = 131, TALL = 246, MOUTH = 97;
+
+/// 圆角矩形，但圆角和直边接得更顺，玻璃的反光不会在接头处断开。
+static float smoothbox(float2 p, float2 half_, float r) {
+    float2 q = abs(p) - half_ + r, u = max(q, 0.0f);
+    return min(max(q.x, q.y), 0.0f) + pow(pow(u.x, 2.7f) + pow(u.y, 2.7f), 1 / 2.7f) - r;
+}
+
+/// 罐身是一条轮廓线绕着中轴转一圈。`at` 是（离中轴多远，多高）。
+static float figure(float2 at, float shrink, float base) {
+    float mid = (TALL + base) * 0.5f, half_ = (TALL - base) * 0.5f;
+    float round_ = at.y > mid ? 66 : 44, bow = (at.y - mid) / half_;
+    // 罐壁不是笔直的，中间微微鼓出来，反光才会顺着走，不在肩膀那里断开。
+    float body = smoothbox(float2(at.x + 5 * bow * bow, at.y - mid), float2(WIDE - shrink, half_), round_ - shrink * 0.6f);
+    float neck = box2(float2(at.x, at.y - TALL), float2(MOUTH - shrink, 16), 3);
+    return smin(body, neck, 13);
+}
+
+static float glass(float3 p, constant Shot &s) {
+    float2 at = float2(length(p.xy), p.z);
+    float d = figure(at, 0, 0);
+    d = smin(d, length(at - float2(MOUTH + 1, TALL + 13)) - 4.6f, 4);
+    float hollow = min(figure(at, 5.5f, 11), box2(at - float2(0, TALL + 30), float2(MOUTH - 5.5f, 40), 2));
+    d = smax(d, -hollow, 2);
+    if (s.variant == 1) d = max(d, p.y);
+    if (s.variant == 2) d = max(d, -p.y);
+    return d;
+}
+
+static float lid(float3 p) {
+    float2 at = float2(length(p.xy), p.z - (TALL + 24));
+    float top = box2(at - float2(0, 8), float2(107, 14), 6);
+    // 车出来的一道细槽。
+    top = max(top, -(length(at - float2(107.6f, 6)) - 1.5f));
+    float plug = box2(at - float2(0, -8), float2(MOUTH - 7, 7), 3);
+    return min(top, plug);
+}
+
+static float scene(float3 p, constant Shot &s, constant float4 *) {
+    float d = 1e5f;
+    if (s.flags & 1) d = min(d, glass(p, s));
+    if (s.flags & 2) d = min(d, lid(p));
+    if (s.flags & 4) d = min(d, p.z);
+    return d;
+}
+
+static Matter look(float3 p, float3 n, constant Shot &s, constant float4 *) {
+    Matter m;
+    float a = s.flags & 1 ? glass(p, s) : 1e5f, b = s.flags & 2 ? lid(p) : 1e5f;
+    if (s.flags & 4 && p.z < min(a, b)) { m.layer = 3; m.color = 0.8f; m.spec = 0; return m; }
+    if (a < b) {
+        m.kind = CLEAR;
+        m.layer = 1;
+        m.ior = 1.47f;
+        m.rough = 0;
+        m.absorb = float3(0.0110f, 0.0036f, 0.0052f);
+        m.unseen = s.variant == 2 && p.y < 0.5f;
+        return m;
+    }
+    if (p.z < TALL + 17.5f) {
+        // 塞进罐口的那一圈软木。
+        float grain = fbm(p * 0.5f, 3);
+        m.color = mix(hex(0xD9AE78), hex(0x9C6C3C), smoothstep(0.45f, 0.75f, grain));
+        m.rough = 0.8f;
+        return m;
+    }
+    Timber w = timber(float3(p.x, p.y + p.z * 0.6f, p.z), 6);
+    m.color = mix(hex(0xF0CFA0), hex(0xC58F57), w.ring);
+    m.color = mix(m.color, hex(0x7F5430), w.fleck * 0.5f);
+    m.rough = 0.42f;
+    m.spec = 0.04f;
+    return m;
+}

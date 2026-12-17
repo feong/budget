@@ -1,0 +1,194 @@
+// 木砧板上的草莓，从正上方看。板上按草莓的样子挖了浅槽，像小孩的木头拼图，拿走一颗就露出来。
+// 果肉透光，籽陷在小窝里；萼片薄，光能穿过去。
+#define CEILING 46.0f
+
+constant float FOOT = -15, TIP = 8, SHOULDER = 22.5f, TALL = 23, GROOVE = -6;
+/// 果身的正中离果尖（圆角的圆心）多高。落点对着这里。
+constant float WAIST = 19;
+
+// 参数：a、b 木板的半宽半高，c、d 中心，e 圆角，f 是 1 时带把手；g 是 1 时果子随便翻滚，h 是 1 时换胡桃木。
+static float3 seat(int i, constant Shot &s, constant float4 *spots) {
+    return s.g > 0 ? float3(spots[i].xy, FOOT + SHOULDER + 2) : float3(spots[i].x, spots[i].y - WAIST - 1, GROOVE + SHOULDER + 0.6f);
+}
+
+/// 每一颗自己的胖瘦、歪斜。+y 是蒂，往看的人这边抬起来一点。
+static float3 pose(float3 p, int i, constant Shot &s) {
+    if (s.g > 0) {
+        // 罐子里的：躺着、歪着、蒂朝哪边都有。第一颗还是端正的。
+        float3 r = hash33(float3(s.variant * 3.7f, 5.3f, 1.9f)) * 2 - 1;
+        if (s.variant > 0) { p.xy = turn(p.xy, r.x * 2.6f); p.yz = turn(p.yz, r.y * 0.9f); }
+        p.y += WAIST;
+        p.xz = turn(p.xz, r.z * PI);
+        return p;
+    }
+    float2 r = hash22(float2(i * 1.7f + s.variant * 3.1f, 2.9f)) * 2 - 1;
+    p.xy = turn(p.xy, r.x * 0.10f);
+    p.yz = turn(p.yz, -0.30f + r.y * 0.06f);
+    p.xz = turn(p.xz, hash11(i * 2.3f + s.variant * 1.9f) * 6.28f);
+    return p;
+}
+
+// 果身是一头小一头大的圆角锥。果皮上的位置用"从果尖沿着皮走了多远"来量，籽才会一粒粒平平地贴在皮上。
+constant float LEAN = (TIP - SHOULDER) / TALL;
+constant float UPRIGHT = 0.77624f;                  // sqrt(1 - LEAN * LEAN)
+constant float NOSE = TIP * 0.88868f;               // 圆圆的果尖这一段多长
+constant float CHEEK = NOSE + UPRIGHT * TALL;       // 走完斜着的一段
+constant float WIDEST = 2.25291f;                   // 果肩从这个角度开始（从正上方量起）
+
+struct Peel { float off, along; };
+/// 离果皮多远，以及从果尖沿着皮走了多远。
+static Peel peel(float3 p) {
+    float2 q = float2(length(p.xz), p.y);
+    float k = dot(q, float2(-LEAN, UPRIGHT));
+    if (k < 0) return { length(q) - TIP, TIP * atan2(q.x, -q.y) };
+    if (k > UPRIGHT * TALL) return { length(q - float2(0, TALL)) - SHOULDER, CHEEK + SHOULDER * (WIDEST - atan2(q.x, q.y - TALL)) };
+    return { dot(q, float2(UPRIGHT, LEAN)) - TIP, NOSE + k };
+}
+/// 沿着皮走了这么远的地方，果身有多粗。
+static float girth(float along) {
+    if (along < NOSE) return TIP * sin(along / TIP);
+    if (along > CHEEK) return SHOULDER * sin(WIDEST - (along - CHEEK) / SHOULDER);
+    return mix(TIP, SHOULDER, (along - NOSE) / (CHEEK - NOSE)) * UPRIGHT;
+}
+
+struct Seeds { float far; float2 at; };
+/// 离最近的一粒籽多远（籽长 4、宽 2.6）。一圈圈错开排。
+static Seeds seeds(float3 p, float along) {
+    const float row = 9.4f, first = 4.2f;
+    Seeds best = { 1e3f, 0 };
+    float base = round((along - first) / row), phi = atan2(p.x, p.z);
+    for (int k = -1; k <= 1; k++) {
+        float r = base + k, here = first + r * row;
+        if (r < 0 || here > CHEEK + SHOULDER * 1.45f) continue;
+        float wide = girth(here), n = max(3.0f, round(2 * PI * wide / 10.4f)), each = 2 * PI / n, half_ = fract(r * 0.5f);
+        float slot = round(phi / each - half_) + half_;
+        // 绕了一整圈又回到同一粒。
+        float id = slot >= n * 0.5f ? slot - n : slot;
+        float2 nudge = (hash22(float2(id, r)) - 0.5f) * float2(1.6f, 1.4f);
+        float2 at = float2((phi - slot * each) * wide + nudge.x, along - here + nudge.y);
+        float far = length(at);
+        if (far < best.far) best = { far, at };
+    }
+    return best;
+}
+
+static float fruit(float3 p) {
+    Peel skin = peel(p);
+    float d = skin.off;
+    if (d > 8) return d - 3;
+    d -= 1.6f * smoothstep(-6.0f, 8.0f, p.y) * (1 - smoothstep(10.0f, 30.0f, p.y));
+    float near = 1 - smoothstep(2.0f, 4.0f, abs(d));
+    if (near > 0) {
+        Seeds s = seeds(p, skin.along);
+        d += near * 1.25f * exp(-dot(s.at / float2(2.7f, 3.3f), s.at / float2(2.7f, 3.3f)));
+        d -= near * 1.05f * (1 - smoothstep(0.35f, 1.0f, length(s.at / float2(1.25f, 1.95f))));
+        // 小窝的坡比较陡，步子迈小一点。
+        d *= 1 - 0.25f * near;
+    }
+    return d;
+}
+
+/// 蒂上的一圈萼片，贴着果肩散开，尖上翘起来；中间一截梗。`along` 是沿叶子走了多远，`off` 是离叶脉多远。
+static float leaves(float3 p, thread float &along, thread float &off) {
+    const float count = 9, each = 2 * PI / count;
+    float best = 1e3f;
+    float phi = atan2(p.x, p.z), base = round(phi / each);
+    for (int k = -1; k <= 1; k++) {
+        float id = base + k, odd = hash11(id < 0 ? id + count + 3.3f : id >= count ? id - count + 3.3f : id + 3.3f);
+        float2 q = turn(p.zx, -(id + (odd - 0.5f) * 0.4f) * each);
+        float reach = mix(16.0f, 21.0f, odd), s = q.x;
+        float t = saturate(s / reach), lift = 0.9f + (odd * 4.5f + 2.2f) * t * t * t;
+        float top = TALL + sqrt(max(SHOULDER * SHOULDER - min(s, 19.0f) * min(s, 19.0f), 1.0f)) + lift;
+        float wide = 4.9f * pow(sin(PI * pow(saturate((s + 2.5f) / (reach + 2.5f)), 0.78f)), 0.75f);
+        float bowl = (q.y * q.y) * 0.035f - 0.55f * exp(-q.y * q.y / 0.35f);
+        float3 w = float3(abs(q.y) - wide, abs(p.y - top - bowl) - 0.30f, s - reach);
+        float d = (length(max(w, 0.0f)) + min(max(w.x, max(w.y, w.z)), 0.0f) - 0.35f) * 0.62f;
+        if (d < best) { best = d; along = t; off = q.y; }
+    }
+    float top = TALL + SHOULDER;
+    float stem = capsule(p, float3(0, top - 1, 0), float3(2.4f, top + 7.5f, 1.5f), 1.35f);
+    if (stem < best) { along = 0; off = 2; }
+    return smin(best, stem, 1.6f);
+}
+
+static float plank(float3 p, constant Shot &s, constant float4 *spots) {
+    float2 mid = float2(s.c, s.d), half_ = float2(s.a, s.b);
+    float flat_ = box2(p.xy - mid, half_, s.e);
+    if (s.f > 0) {
+        float2 q = p.xy - mid - float2(half_.x + 4, 0);
+        flat_ = smin(flat_, box2(q, float2(21, 16), 15.5f), 16);
+        flat_ = max(flat_, -(length(q - float2(8, 0)) - 6));
+    }
+    float d = slab(flat_, p.z, FOOT, 0, 4.5f);
+    if (d > 4) return d;
+    for (int i = 0; i < s.count; i++) {
+        float2 q = p.xy - spots[i].xy + float2(0, WAIST + 4);
+        float shape = roundcone(float3(q.x, q.y, 0), TIP + 1.6f, SHOULDER + 1.4f, TALL - 0.5f);
+        d = smax(d, -slab(shape, p.z, GROOVE, 40, 5), 1.6f);
+    }
+    if (abs(d) < 1) d += timber(p, 2).dent;
+    return d;
+}
+
+static float fruits(float3 p, constant Shot &s, constant float4 *spots, thread int &mine, thread bool &green) {
+    float best = 1e5f;
+    for (int i = 0; i < s.count; i++) {
+        float3 q = p - seat(i, s, spots);
+        float far = length(q - float3(0, s.g > 0 ? 0 : WAIST, 0)) - 42;
+        if (far > 5) { best = min(best, far); continue; }
+        q = pose(q, i, s);
+        float along = 0, off = 0, red = fruit(q), leaf = leaves(q, along, off);
+        if (min(red, leaf) < best) { best = min(red, leaf); mine = i; green = leaf < red; }
+    }
+    return best;
+}
+
+static float scene(float3 p, constant Shot &s, constant float4 *spots) {
+    float d = 1e5f;
+    int mine = 0; bool green = false;
+    if (s.flags & 1) d = min(d, fruits(p, s, spots, mine, green));
+    if (s.flags & 2) d = min(d, plank(p, s, spots));
+    if (s.flags & 4) d = min(d, p.z - FOOT);
+    return d;
+}
+
+static Matter look(float3 p, float3 n, constant Shot &s, constant float4 *spots) {
+    Matter m;
+    int mine = 0; bool green = false;
+    float berry = s.flags & 1 ? fruits(p, s, spots, mine, green) : 1e5f, board = s.flags & 2 ? plank(p, s, spots) : 1e5f;
+    if (s.flags & 4 && p.z - FOOT < min(berry, board)) { m.layer = 3; m.color = 0.8f; m.spec = 0; return m; }
+    if (berry < board) {
+        float3 q = pose(p - seat(mine, s, spots), mine, s);
+        m.layer = 1;
+        if (green) {
+            float along = 0, off = 0;
+            leaves(q, along, off);
+            m.color = mix(hex(0x6DAE42), hex(0x458F2E), smoothstep(0.1f, 0.9f, along) * 0.8f);
+            m.color = mix(m.color, hex(0x9CCB62), exp(-off * off / 0.25f) * 0.5f * step(0.02f, along));
+            m.rough = 0.42f;
+            m.sheen = float3(0.25f, 0.35f, 0.10f);
+            return m;
+        }
+        Seeds k = seeds(q, peel(q).along);
+        if (length(k.at / float2(1.25f, 1.95f)) < 0.92f) {
+            m.color = mix(hex(0xF6CE63), hex(0xD99A2E), hash11(k.at.x + q.y));
+            m.rough = 0.34f;
+            return m;
+        }
+        m.kind = FLESH;
+        float ripe = smoothstep(TALL + 22.0f, TALL + 8.0f, q.y + (noise3(q * 0.18f) - 0.5f) * 8);
+        m.color = mix(hex(0xFF7458), hex(0xE00F1C), ripe);
+        m.color = mix(m.color, hex(0xC90C1C), smoothstep(8.0f, -8.0f, q.y) * 0.6f);
+        m.reach = float3(6.5f, 1.3f, 1.1f);
+        m.rough = 0.15f;
+        m.spec = 0.05f;
+        return m;
+    }
+    Timber w = timber(p, 2);
+    float3 pale = s.h > 0 ? hex(0x8A5B3A) : hex(0xF1D3A6), deep = s.h > 0 ? hex(0x54311D) : hex(0xCF9A5E);
+    m.color = mix(pale, deep, w.ring);
+    m.color = mix(m.color, deep * 0.62f, w.fleck * 0.55f);
+    m.rough = 0.40f;
+    m.spec = 0.035f;
+    return m;
+}

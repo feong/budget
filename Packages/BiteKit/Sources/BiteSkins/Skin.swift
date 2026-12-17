@@ -1,17 +1,11 @@
 import BiteCore
 import SwiftUI
 
-/// 一种皮肤：东西长什么样、怎么摆、花掉时怎么离开、存到哪里。
+/// 一种皮肤：几张照片，加上怎么摆、花掉时怎么离开、存到哪里。
 ///
-/// 所有内容都画在边长 `Board.side` 的方形画布里，由外面统一缩放。
-/// 每一份都按它在画布里的实际位置来画；`spots` 告诉外面它的中心，用来判断点中了谁、以谁为轴放大。
+/// 所有照片都摆在边长 `Board.side` 的方形画布里，由外面统一缩放。
+/// `spots` 是每一份的中心，用来判断点中了谁、以谁为轴放大。照片叫什么、占多大也在这里定，`SkinStudio` 照着拍。
 public protocol Skin: Sendable {
-    associatedtype Piece: View
-    associatedtype Hole: View
-    associatedtype Back: View
-    associatedtype Front: View
-    associatedtype Token: View
-
     var id: SkinID { get }
     var palette: Palette { get }
     var store: StoreKind { get }
@@ -25,14 +19,15 @@ public protocol Skin: Sendable {
     /// 围成一圈的皮肤有中心：把一份往中心推不算花，它会弹回原位。排成行的没有，返回 nil。
     var hub: Hub? { get }
 
-    @ViewBuilder func piece(_ index: Int, of count: Int) -> Piece
-    @ViewBuilder func hole(_ index: Int, of count: Int, scheme: ColorScheme) -> Hole
-    /// 垫在所有份下面、不能花的部分，比如橘子皮。
-    @ViewBuilder func back(count: Int, scheme: ColorScheme) -> Back
+    /// 一份，连同它落在下面的影子。
+    func piece(_ index: Int, of count: Int) -> Photo
+    /// 垫在所有份下面、不能花的部分，比如橘子皮。花掉后露出的空位也拍在里面。
+    func back(count: Int, scheme: ColorScheme) -> Photo
     /// 挡在所有份前面的部分，比如钱包的袋口。
-    @ViewBuilder func front(count: Int, scheme: ColorScheme) -> Front
-    /// 单独一份，画满边长 1 的方框（乘以 `size`）。存放处里用它。
-    @ViewBuilder func token(size: CGFloat) -> Token
+    func front(count: Int) -> Photo?
+
+    /// 存下的堆在罐子里，相邻两份隔开的距离是一份大小的几倍。瘦长的要挨得更近，才不显得空。
+    var snug: CGFloat { get }
 
     /// 手指按住时抬起的位移。
     func lift(_ index: Int, of count: Int) -> CGSize
@@ -47,8 +42,12 @@ public extension Skin {
         let spots = spots(count: count), limit = reach(count: count) * 1.6
         return spots.contains { hypot($0.x - point.x, $0.y - point.y) <= limit }
     }
-    func front(count: Int, scheme: ColorScheme) -> some View { EmptyView() }
+    func front(count: Int) -> Photo? { nil }
+    var snug: CGFloat { 0.6 }
     func lift(_ index: Int, of count: Int) -> CGSize { CGSize(width: 0, height: -7) }
+
+    /// 单独一份有八个样子，存放处里轮着用，堆在一起才不会个个一样。`variant` 随便给，`dim` 是暗几档。
+    package func token(_ variant: Int, dim: Int = 0) -> Cell { Cell("\(id.rawValue)-token", variant % 8, of: 8, dim: dim) }
 }
 
 public struct Hub: Sendable {
@@ -82,16 +81,27 @@ public struct Palette: Sendable {
     var backdropLight: Color
     var backdropDark: Color
     /// 小月历等处用的代表色。
-    public var accent: Tone
+    public var accent: Color
+    /// 深色模式下照在东西上的光。白的就是和白天一样。
+    var night: Color
 
-    public init(backdrop: UInt32, dark: UInt32, accent: Tone) {
+    public init(backdrop: UInt32, dark: UInt32, accent: UInt32, night: UInt32 = 0xFFFFFF) {
         backdropLight = Color(hex: backdrop)
         backdropDark = Color(hex: dark)
-        self.accent = accent
+        self.accent = Color(hex: accent)
+        self.night = Color(hex: night)
     }
+
+    func light(_ scheme: ColorScheme) -> Color { scheme == .dark ? night : .white }
 
     public func backdrop(_ scheme: ColorScheme) -> Color { scheme == .dark ? backdropDark : backdropLight }
     public func ink(_ scheme: ColorScheme) -> Color { Color(hex: scheme == .dark ? 0xF4EFE8 : 0x2E2A27) }
+}
+
+extension Color {
+    init(hex: UInt32) {
+        self.init(.sRGB, red: Double(hex >> 16 & 255) / 255, green: Double(hex >> 8 & 255) / 255, blue: Double(hex & 255) / 255)
+    }
 }
 
 public enum Skins {

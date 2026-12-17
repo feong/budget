@@ -1,0 +1,81 @@
+// 剥好的一瓣橘子，放进罐子里的就是它。半月形，裹着一层薄衣，底下透出果粒，上面挂着几丝白络。
+#define CEILING 40.0f
+
+constant float ROUND = 25;
+
+static float3 pose(float3 p, constant Shot &s) {
+    if (s.variant == 0) { p.yz = turn(p.yz, 0.35f); p.xy = turn(p.xy, 1.5708f - 0.15f); return p; }
+    float3 r = hash33(float3(s.variant * 3.3f, 8.1f, 2.7f));
+    p.xy = turn(p.xy, r.x * 6.28f);
+    p.yz = turn(p.yz, (r.y - 0.5f) * 1.5f);
+    p.xz = turn(p.xz, (r.z - 0.5f) * 1.7f);
+    return p;
+}
+
+struct Pulp { float bulge, edge; float2 id; };
+static Pulp pulp(float3 p) {
+    float rho = length(p.xy), phi = atan2(p.y, p.x);
+    float2 at = float2(phi * 17, rho + 40);
+    at.x += (noise3(p / 7) - 0.5f) * 4;
+    Cells k = cells(at / float2(3.2f, 11), 0.85f);
+    float edge = k.next - k.near, x = saturate(edge / 0.6f);
+    return { 1 - (1 - x) * (1 - x), edge, k.id };
+}
+
+/// 白络：几根细丝，从一头出来，顺着瓣的弧走一段就没了。
+static float strand(float3 q) {
+    float rho = length(q.xy), phi = atan2(q.y, q.x);
+    float2 side = float2(rho - 13, q.z);
+    // 绕着瓣的截面一圈，分成几份，每份里最多一根。
+    const float share = 2 * PI / 7;
+    float at = atan2(side.y, side.x) + (noise3(float3(phi * 1.5f, 3, 7)) - 0.5f) * 0.9f + (noise3(q / 5) - 0.5f) * 0.2f;
+    float id = floor(at / share), aside = (at / share - id - 0.5f - (hash11(id + 2.3f) - 0.5f) * 0.5f) * share * length(side);
+    float from = hash11(id + 8.1f) < 0.5f ? -1 : 1, long_ = mix(0.5f, 2.2f, hash11(id + 5.7f));
+    float there = 1 - smoothstep(long_ - 0.4f, long_, 1.45f - phi * from);
+    return (1 - smoothstep(0.12f, 0.60f, abs(aside))) * there;
+}
+
+/// 轴心沿 y。瓣的脊背朝 +x，尖在 -x 那边的轴上。
+static float slice(float3 p) {
+    float3 q = p + float3(9, 0, 0);
+    q.y *= 0.92f;
+    float ball = length(q) - ROUND;
+    const float spread = 0.52f;
+    float wall = abs(q.z) * cos(spread) - q.x * sin(spread);
+    float d = smax(ball, wall, 9);
+    // 中间轴那条棱往里收一点，成半月形。
+    d = smax(d, 7.5f - length(float2(q.x + 3, q.y * 0.30f)), 4);
+    if (d > 6) return d;
+    float near = 1 - smoothstep(1.5f, 3.5f, abs(d));
+    if (near > 0) {
+        // 外面裹着薄衣，里面的果粒只微微鼓起来。
+        d -= (pulp(q).bulge * 0.16f + strand(q) * 0.30f) * near;
+    }
+    return d;
+}
+
+static float scene(float3 p, constant Shot &s, constant float4 *) {
+    float d = s.flags & 1 ? slice(pose(p, s)) : 1e5f;
+    if (s.flags & 4) d = min(d, p.z + 17);
+    return d;
+}
+
+static Matter look(float3 p, float3 n, constant Shot &s, constant float4 *) {
+    Matter m;
+    float d = s.flags & 1 ? slice(pose(p, s)) : 1e5f;
+    if (s.flags & 4 && p.z + 17 < d) { m.layer = 3; m.color = 0.8f; m.spec = 0; return m; }
+    float3 q = pose(p, s) + float3(9, 0, 0);
+    Pulp k = pulp(q);
+    // 两头和里侧那条棱上白瓤多一点。
+    float pith = max(smoothstep(17.0f, 27.0f, abs(q.y)) * 0.45f, 0.5f * (1 - smoothstep(3.0f, 8.0f, length(q.xz))));
+    pith *= smoothstep(0.20f, 0.60f, noise3(q / 10 + 40));
+    m.kind = FLESH;
+    m.layer = 1;
+    m.color = mix(hex(0xFF4E00), hex(0xFF6C00), hash12(k.id));
+    m.color = mix(m.color, hex(0xFF9A38), (1 - smoothstep(0.02f, 0.22f, k.edge)) * 0.6f);
+    m.color = mix(m.color, hex(0xFFE6C4), max(pith, strand(q) * 0.7f));
+    m.reach = float3(5, 1.7f, 0.6f);
+    m.rough = 0.30f;
+    m.spec = 0.045f;
+    return m;
+}

@@ -1,0 +1,102 @@
+// 保险柜，从正前方稍稍往下看。柜身喷了一层细颗粒的漆，拨盘和把手是黄铜，门上嵌一块厚玻璃，关着也看得见里面。
+// 世界坐标：x 往右，y 往画面深处，z 往上；柜底在 z = 0，正好落在画布的 (140, 318)。柜门那一面是 y = 0。
+#define CEILING 420.0f
+
+constant float HALF = 134, HIGH = 284, LEG = 11;
+/// 柜门：中心高度、半宽、半高。门正好嵌进柜身上凹下去的一圈台阶里。
+constant float3 DOOR = float3(120, 120, 104);
+/// 门上的玻璃窗，和柜身里面的洞一样大，所以开着关着看到的都是同一块地方。
+constant float2 PANE = float2(102, 87);
+
+static float body(float3 p) {
+    float3 q = float3(p.x, p.y - 62, p.z - LEG - HIGH * 0.5f);
+    float d = box3(q, float3(HALF, 62, HIGH * 0.5f), 17);
+    // 门洞往里凹，四边倒角。
+    float2 at = float2(p.x, p.z - LEG - DOOR.x);
+    d = smax(d, -slab(box2(at, DOOR.yz, 13), p.y, -60, 8, 2), 3);
+    d = smax(d, -slab(box2(at, PANE, 12), p.y, -60, 100, 5), 3);
+    float feet = min(box3(p - float3(-88, 34, 6), float3(18, 15, 8), 4), box3(p - float3(88, 34, 6), float3(18, 15, 8), 4));
+    return min(d, feet);
+}
+
+/// 一圈滚花的铜拨盘。
+static float dial(float3 p) {
+    float3 q = p - float3(0, 0, LEG + HIGH - 33);
+    float r = length(q.xz), a = atan2(q.z, q.x);
+    float plate = box2(float2(r, q.y + 0.6f), float2(22.5f, 1.8f), 1.2f);
+    float grip = box2(float2(r + 0.45f * cos(a * 44) * smoothstep(11.0f, 14.0f, r), q.y + 7), float2(15.5f, 6.5f), 2.2f);
+    float hollow_ = length(float3(q.x, (q.y + 17.5f) * 1.2f, q.z)) - 9;
+    grip = smax(grip, -hollow_, 1.2f);
+    return min(plate, grip * 0.8f);
+}
+
+static float door(float3 p, thread int &part) {
+    float3 q = p - float3(0, 0, LEG + DOOR.x);
+    float2 at = q.xz;
+    float edge = box2(at, DOOR.yz - 1.4f, 12), window = box2(at, PANE - 1, 12);
+    float frame = slab(edge, q.y, -5, 7, 3.6f);
+    frame = smax(frame, -(window), 4);
+    // 窗框内侧一圈铜压条。
+    float bead = length(float2(abs(window - 0.4f) - 0.2f, q.y + 3.4f)) - 1.7f;
+    // 左边两个合页，右边一根竖把手。
+    float hinge = min(capsule(q, float3(-118, -5, 48), float3(-118, -5, 72), 4.6f), capsule(q, float3(-118, -5, -72), float3(-118, -5, -48), 4.6f));
+    float bar = capsule(q, float3(111, -15, -22), float3(111, -15, 22), 3.8f);
+    float posts = min(capsule(q, float3(111, -15, -15), float3(111, 0, -15), 2.6f), capsule(q, float3(111, -15, 15), float3(111, 0, 15), 2.6f));
+    float brass = min(min(bead, hinge), smin(bar, posts, 2));
+    part = brass < frame ? 1 : 0;
+    return min(frame, brass);
+}
+
+static float pane(float3 p) {
+    float2 at = float2(p.x, p.z - LEG - DOOR.x);
+    return slab(box2(at, PANE, 12), p.y, -1.5f, 1.5f, 0.6f);
+}
+
+static float scene(float3 p, constant Shot &s, constant float4 *) {
+    float d = 1e5f;
+    int part = 0;
+    if (s.flags & 1) d = min(d, door(p, part));
+    if (s.flags & 2) d = min(d, body(p));
+    if (s.flags & 8) d = min(d, dial(p));
+    if (s.flags & 16) d = min(d, pane(p));
+    if (s.flags & 4) d = min(d, p.z);
+    return d;
+}
+
+static Matter look(float3 p, float3 n, constant Shot &s, constant float4 *) {
+    Matter m;
+    int part = 0;
+    float a = s.flags & 1 ? door(p, part) : 1e5f, b = s.flags & 2 ? body(p) : 1e5f, c = s.flags & 8 ? dial(p) : 1e5f;
+    float g = s.flags & 16 ? pane(p) : 1e5f, t = s.flags & 4 ? p.z : 1e5f;
+    float least = min(min(a, b), min(min(c, g), t));
+    if (least == t) { m.layer = 3; m.color = 0.8f; m.spec = 0; return m; }
+    if (least == g) {
+        m.kind = CLEAR; m.layer = 1; m.ior = 1.5f; m.rough = 0;
+        m.absorb = float3(0.010f, 0.004f, 0.005f);
+        return m;
+    }
+    if (least == c || (least == a && part == 1)) {
+        m.layer = 1;
+        m.metal = 1;
+        m.color = hex(0xEBC67C);
+        // 车削留下的同心细纹。
+        float r = length(p.xz - float2(0, LEG + HIGH - 33));
+        m.rough = least == c ? 0.25f + 0.09f * noise3(float3(r * 6, 0, 0)) : 0.26f;
+        return m;
+    }
+    m.layer = least == a ? 1 : 2;
+    float2 at = float2(p.x, p.z - LEG - DOOR.x);
+    if (least == b && box2(at, PANE, 12) < 1 && p.y > 11) {
+        // 里面衬着深色的绒布。
+        m.color = mix(hex(0x2B2622), hex(0x3B342E), fbm(p * 0.8f, 2));
+        m.rough = 0.9f;
+        m.sheen = float3(0.6f);
+        return m;
+    }
+    float grain = fbm(p * 1.7f, 2);
+    m.color = mix(hex(0x3E6B58), hex(0x487867), grain);
+    if (least == a) m.color = mix(hex(0x457462), hex(0x4F8270), grain);
+    m.rough = 0.38f;
+    m.spec = 0.06f;
+    return m;
+}

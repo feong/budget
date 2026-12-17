@@ -1,0 +1,106 @@
+// 横切开的半个橘子，从正上方看。皮上有油胞，瓤是海绵似的白，每一瓣里是一粒粒往中心收的果粒，透光、带水。
+#define CEILING 12.0f
+
+constant float RIM = 148, FLOOR = -40;
+
+struct Slice { float d; float2 q; float id, phi; };
+/// `p` 在第几瓣里，离那一瓣的边多远（里面是负的）。从正上方顺时针数，和皮肤里的落点一样。
+/// `only` 不是 0 时只看第 `only` 瓣，不管 `p` 落在哪里。
+static Slice slice(float2 p, int n, int only) {
+    float half_ = PI / n, a = PI / 2 - atan2(p.y, p.x), rho = length(p);
+    if (a < 0) a += 2 * PI;
+    Slice c;
+    c.id = only ? only - 1 : floor(a / (2 * half_));
+    c.phi = a - (c.id + 0.5f) * 2 * half_;
+    if (c.phi > PI) c.phi -= 2 * PI;
+    if (c.phi < -PI) c.phi += 2 * PI;
+    c.q = rho * float2(cos(c.phi), sin(c.phi));
+    float side = -60;
+    if (n > 1) {
+        const float gap = 2.3f, tip = 5;
+        float sn = sin(half_), cs = cos(half_);
+        float2 w = float2(c.q.x - (gap + tip) / sn, abs(c.q.y));
+        float along = w.x * cs + w.y * sn, off = w.y * cs - w.x * sn;
+        side = (along < 0 ? length(w) : off) - tip;
+    }
+    c.d = roundmax(side, rho - 131, 11);
+    return c;
+}
+
+struct Pulp { float bulge, edge; float2 id; };
+/// 果粒：一粒粒细长的小水袋，从外沿往中心排，越往里越窄。
+static Pulp pulp(Slice c) {
+    float rho = length(c.q);
+    float2 at = float2(c.phi * 96, rho + c.id * 37);
+    at.x += (noise3(float3(at / 28, c.id)) - 0.5f) * 11;
+    at.y += (noise3(float3(at.x / 10, rho / 60, c.id + 5)) - 0.5f) * 28;
+    Cells k = cells(at / float2(11.5f, 36), 0.86f);
+    float edge = k.next - k.near, x = saturate(edge / 0.6f);
+    return { 1 - (1 - x) * (1 - x), edge, k.id };
+}
+
+static float pieces(float3 p, Slice c) {
+    float d = slab(c.d, p.z, -30, 4.6f, 11);
+    // 只有贴近表面才算果粒，深处和远处都用不着；中间慢慢过渡，不留下断口。
+    float near = (1 - smoothstep(2.0f, 4.0f, abs(d))) * smoothstep(-14.0f, -3.0f, p.z);
+    if (near > 0) d -= (pulp(c).bulge * 2.0f - 1.0f) * near;
+    return d;
+}
+
+static float peel(float3 p, Slice c) {
+    float ball = length(p - float3(0, 0, -20)) - RIM;
+    // 油胞：皮上一个个小坑。
+    float out = ball;
+    if (abs(ball) < 4) out += 0.55f * (1 - smoothstep(0.10f, 0.46f, pits(p / 4.6f, 0.8f))) * (1 - smoothstep(2.0f, 4.0f, abs(ball)));
+    float d = roundmax(roundmax(out, p.z, 7), FLOOR - p.z, 14);
+    float socket = slab(c.d - 1.3f, p.z, -13, 40, 7);
+    d = smax(d, -socket, 3);
+    float near = (1 - smoothstep(1.0f, 3.0f, abs(d))) * smoothstep(8.0f, 11.0f, -ball);
+    if (near > 0) d -= ((fbm(p * 0.55f, 3) - 0.5f) * 0.9f + (noise3(p / 9) - 0.5f) * 1.4f) * near;
+    return d;
+}
+
+static float scene(float3 p, constant Shot &s, constant float4 *) {
+    Slice c = slice(p.xy, s.count, 0);
+    float d = 1e5f;
+    if (s.flags & 1) d = min(d, pieces(p, s.variant ? slice(p.xy, s.count, s.variant) : c));
+    if (s.flags & 2) d = min(d, peel(p, c));
+    if (s.flags & 4) d = min(d, p.z - FLOOR);
+    return d;
+}
+
+static Matter look(float3 p, float3 n, constant Shot &s, constant float4 *) {
+    Matter m;
+    Slice c = slice(p.xy, s.count, 0), mine = s.variant ? slice(p.xy, s.count, s.variant) : c;
+    float fruit = s.flags & 1 ? pieces(p, mine) : 1e5f, rind = s.flags & 2 ? peel(p, c) : 1e5f;
+    if (s.flags & 4 && p.z - FLOOR < min(fruit, rind)) { m.layer = 3; m.color = 0.8f; m.spec = 0; return m; }
+    if (fruit < rind) {
+        Pulp k = pulp(mine);
+        float tint = hash12(k.id + mine.id * 7.3f);
+        m.kind = FLESH;
+        m.layer = 1;
+        m.color = mix(hex(0xFF6200), hex(0xFF7C04), tint);
+        // 果粒之间的薄膜颜色浅一点，越往中心越不明显。
+        m.color = mix(m.color, hex(0xFFA94A), (1 - smoothstep(0.02f, 0.15f, k.edge)) * smoothstep(30.0f, 70.0f, length(mine.q)));
+        m.reach = float3(12, 4.2f, 1.0f);
+        m.rough = 0.14f;
+        m.spec = 0.045f;
+        return m;
+    }
+    float ball = RIM - length(p - float3(0, 0, -20)), grain = fbm(p * 0.5f, 3);
+    if (ball < 8) {
+        m.color = mix(hex(0xF26A04), hex(0xFF860F), grain);
+        m.color = mix(m.color, hex(0xFFB868), smoothstep(5.5f, 8.0f, ball) * 0.8f);
+        m.rough = 0.34f;
+        m.spec = 0.05f;
+    } else {
+        m.kind = FLESH;
+        m.color = mix(hex(0xFFEEDB), hex(0xFFF9F0), grain);
+        // 坑底沾着一点果汁。
+        m.color = mix(m.color, hex(0xFFD3A0), 0.6f * smoothstep(-2.0f, -12.0f, p.z));
+        m.reach = float3(4.5f, 3.6f, 2.9f);
+        m.rough = 0.62f;
+        m.spec = 0.03f;
+    }
+    return m;
+}

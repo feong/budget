@@ -20,19 +20,6 @@ struct SkinPicker: View {
     @Environment(\.colorScheme) private var scheme
     @State private var position: Int?
 
-    init(current: SkinChoice, today: Day, count: Int, spent: Set<Int>, width: CGFloat,
-         choose: @escaping (SkinChoice) -> Void, close: @escaping () -> Void) {
-        self.current = current
-        self.today = today
-        self.count = count
-        self.spent = spent
-        self.width = width
-        self.choose = choose
-        self.close = close
-        // 一打开就停在现在用的那张上。
-        _position = State(initialValue: Self.choices.firstIndex(of: current))
-    }
-
     private var cardWidth: CGFloat { min(width * 0.64, 300) }
     private var palette: Palette { Skins.skin(current.skin(on: today)).palette }
     private var ink: Color { palette.ink(scheme) }
@@ -66,6 +53,8 @@ struct SkinPicker: View {
                 .contentMargins(.horizontal, (width - cardWidth) / 2, for: .scrollContent)
                 .scrollTargetBehavior(.viewAligned)
                 .scrollPosition(id: $position)
+                // 一打开就停在现在用的那张上。写成初始值时，排在前面的几张会被忽略，停在第一张。
+                .onAppear { position = Self.choices.firstIndex(of: current) }
                 .frame(height: cardWidth * 1.06 + 44)
                 Text("picker.hint")
                     .font(.footnote.weight(.medium))
@@ -83,7 +72,7 @@ struct SkinPicker: View {
             .foregroundStyle(ink)
             .fontDesign(.rounded)
         }
-        .sensoryFeedback(.selection, trigger: position)
+        .sensoryFeedback(.selection, trigger: position) { old, _ in old != nil }
     }
 
     private func card(_ choice: SkinChoice) -> some View {

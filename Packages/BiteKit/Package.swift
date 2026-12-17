@@ -10,8 +10,9 @@ let package = Package(
     ],
     targets: [
         .target(name: "BiteCore"),
-        .target(name: "BiteSkins", dependencies: ["BiteCore"]),
+        .target(name: "BiteSkins", dependencies: ["BiteCore"], resources: [.process("Resources")]),
         .executableTarget(name: "SkinSheet", dependencies: ["BiteSkins"]),
+        .executableTarget(name: "SkinStudio", dependencies: ["BiteCore", "BiteSkins"], exclude: ["Shaders"]),
         .testTarget(name: "BiteCoreTests", dependencies: ["BiteCore"]),
         .testTarget(name: "BiteSkinsTests", dependencies: ["BiteSkins"]),
     ]

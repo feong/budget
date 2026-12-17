@@ -135,7 +135,7 @@ struct SetupView: View {
                 .keyboardType(.numberPad)
                 .focused($field, equals: focus)
                 .fixedSize()
-                .tint(skin.palette.accent.base)
+                .tint(skin.palette.accent)
                 .accessibilityLabel(label)
                 .accessibilityIdentifier(focus == .income ? "income" : "reserved")
                 .onChange(of: text.wrappedValue) { _, value in

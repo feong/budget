@@ -1,0 +1,49 @@
+// 去噪点：光线是随机射的，拍出来总有一层细噪。同一张分两半曝光，两半不一样的地方就是噪点，一样的地方就是真的细节。
+// 每个像素在附近找长得像的小块取平均；像不像，拿两半的差来衡量，所以油胞、木纹、果粒都留得住。
+#include <metal_stdlib>
+using namespace metal;
+
+/// `top`：一次只做几行，这次从第几行开始。
+struct Size { uint width, height, top; };
+
+static uint at(int2 p, constant Size &s) {
+    p = clamp(p, int2(0), int2(s.width, s.height) - 1);
+    return uint(p.y) * s.width + uint(p.x);
+}
+
+/// 每个像素的噪点有多大：两半之差的平方，在附近取平均。
+kernel void spread(uint2 cell [[thread_position_in_grid]], constant Size &s [[buffer(0)]],
+                   device const float4 *a [[buffer(1)]], device const float4 *b [[buffer(2)]], device float4 *out [[buffer(3)]]) {
+    uint2 g = cell + uint2(0, s.top);
+    float4 sum = 0;
+    for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
+        uint i = at(int2(g) + int2(x, y), s);
+        float4 d = a[i] - b[i];
+        sum += d * d * 0.5f;
+    }
+    out[g.y * s.width + g.x] = sum / 25;
+}
+
+/// `guide` 用来比像不像，`film` 是真正取平均的那一半。两半互相当对方的参考，噪点就不会自己认出自己。
+kernel void clean(uint2 cell [[thread_position_in_grid]], constant Size &s [[buffer(0)]],
+                  device const float4 *guide [[buffer(1)]], device const float4 *film [[buffer(2)]],
+                  device const float4 *noise [[buffer(3)]], device float4 *out [[buffer(4)]]) {
+    uint2 g = cell + uint2(0, s.top);
+    const int reach = 6, patch = 2;
+    const float strict = 0.42f;
+    float4 sum = 0;
+    float total = 0;
+    for (int dy = -reach; dy <= reach; dy++) for (int dx = -reach; dx <= reach; dx++) {
+        float apart = 0;
+        for (int y = -patch; y <= patch; y++) for (int x = -patch; x <= patch; x++) {
+            uint i = at(int2(g) + int2(x, y), s), j = at(int2(g) + int2(x + dx, y + dy), s);
+            float4 d = guide[i] - guide[j], vi = noise[i], vj = noise[j];
+            float4 e = (d * d - (vi + min(vi, vj))) / (1e-6f + strict * strict * (vi + vj));
+            apart += dot(e, float4(0.28f, 0.36f, 0.22f, 0.14f));
+        }
+        float w = exp(-max(apart / ((2 * patch + 1) * (2 * patch + 1)), 0.0f));
+        sum += film[at(int2(g) + int2(dx, dy), s)] * w;
+        total += w;
+    }
+    out[g.y * s.width + g.x] = sum / max(total, 1e-6f);
+}

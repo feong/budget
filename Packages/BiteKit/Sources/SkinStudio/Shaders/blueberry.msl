@@ -1,0 +1,101 @@
+// 一碟蓝莓，从正上方看。碟子是带芝麻点的白釉瓷，每颗有自己的小坑，釉在坑底积得厚一点，颜色偏青。
+// 果皮上一层果霜，被手碰过的地方露出底下的深蓝；顶上一圈五瓣的小冠。
+#define CEILING 44.0f
+
+constant float FOOT = -18, BERRY = 24.5f, WELL = 30, WELL_AT = 16.6f;
+
+// 参数：a、b 碟子的半宽半高，c、d 中心，e 圆角；g 是 1 时果子随便翻滚，h 是 1 时换黑陶碟。
+static float3 seat(int i, constant Shot &s, constant float4 *spots) {
+    return float3(spots[i].xy, s.g > 0 ? FOOT + BERRY : WELL_AT - WELL + BERRY * 0.94f);
+}
+
+/// 转到这一颗自己的方向：小冠不都正对着看的人，各歪各的。
+static float3 pose(float3 p, int i, constant Shot &s) {
+    if (s.g > 0) {
+        float3 r = hash33(float3(s.variant * 2.9f, 3.3f, 6.1f)) * 2 - 1;
+        p.xz = turn(p.xz, r.x * 1.5f);
+        p.yz = turn(p.yz, r.y * 1.5f);
+    }
+    float2 lean = hash22(float2(i + s.variant * 3.7f, 4.2f)) * 2 - 1;
+    p.xz = turn(p.xz, lean.x * 0.55f);
+    p.yz = turn(p.yz, lean.y * 0.45f - 0.10f);
+    p.xy = turn(p.xy, hash11(i * 5.1f + s.variant * 2.3f) * 6.28f);
+    return p;
+}
+
+static float berry(float3 p) {
+    float d = ellipsoid(p, float3(BERRY, BERRY, BERRY * 0.93f));
+    if (d > 14) return d - 8;
+    float r = length(p.xy), top = BERRY * 0.93f;
+    // 顶上先凹下去一点，再立起一圈小冠。
+    d = smax(d, -(length(p - float3(0, 0, top + 4.6f)) - 8.4f), 3.0f);
+    float lobe = saturate(0.5f + 0.5f * cos(atan2(p.y, p.x) * 5));
+    float tall = 2.2f + 4.4f * pow(lobe, 0.8f);
+    float2 q = float2(r, p.z - top + 1.8f), a = float2(6.4f, 0), b = a + normalize(float2(0.62f, 0.78f)) * tall;
+    float wall = length(q - a - (b - a) * saturate(dot(q - a, b - a) / dot(b - a, b - a))) - mix(0.65f, 1.0f, lobe);
+    return smin(d, wall * 0.8f, 2.0f);
+}
+
+static float dish(float3 p, constant Shot &s, constant float4 *spots) {
+    float2 half_ = float2(s.a, s.b);
+    float rim = 8;
+    float d = slab(box2(p.xy - float2(s.c, s.d), half_, s.e), p.z, FOOT, 4, 4);
+    // 往外收进去一点，像圈足上面鼓出来的碟身。
+    float basin = slab(box2(p.xy - float2(s.c, s.d), half_ - rim, s.e - rim), p.z, 0, 60, 3);
+    d = smax(d, -basin, 4);
+    for (int i = 0; i < s.count; i++) {
+        d = smax(d, -(length(p - float3(spots[i].xy, WELL_AT)) - WELL), 4);
+    }
+    return d;
+}
+
+static float fruits(float3 p, constant Shot &s, constant float4 *spots) {
+    float d = 1e5f;
+    for (int i = 0; i < s.count; i++) {
+        float3 q = p - seat(i, s, spots);
+        float far = length(q) - BERRY - 8;
+        d = min(d, far > 6 ? far : berry(pose(q, i, s)));
+    }
+    return d;
+}
+
+static float scene(float3 p, constant Shot &s, constant float4 *spots) {
+    float d = 1e5f;
+    if (s.flags & 1) d = min(d, fruits(p, s, spots));
+    if (s.flags & 2) d = min(d, dish(p, s, spots));
+    if (s.flags & 4) d = min(d, p.z - FOOT);
+    return d;
+}
+
+static Matter look(float3 p, float3 n, constant Shot &s, constant float4 *spots) {
+    Matter m;
+    float fruit = s.flags & 1 ? fruits(p, s, spots) : 1e5f, plate = s.flags & 2 ? dish(p, s, spots) : 1e5f;
+    if (s.flags & 4 && p.z - FOOT < min(fruit, plate)) { m.layer = 3; m.color = 0.8f; m.spec = 0; return m; }
+    if (fruit < plate) {
+        int mine = 0;
+        for (int i = 1; i < s.count; i++) if (length(p - seat(i, s, spots)) < length(p - seat(mine, s, spots))) mine = i;
+        float3 q = pose(p - seat(mine, s, spots), mine, s), odd = float3(mine * 31.7f + s.variant * 53.1f);
+        float bloom = smoothstep(0.22f, 0.74f, fbm(q * 0.075f + odd, 5) + 0.05f);
+        bloom *= 0.74f + 0.30f * noise3(q * 0.9f + odd) + 0.14f * noise3(q * 3.1f + odd);
+        float r = length(q.xy), high = q.z - BERRY * 0.93f;
+        float crown = smoothstep(11.5f, 8.0f, r) * smoothstep(-4.5f, -1.0f, high), pit = smoothstep(7.5f, 4.0f, r) * smoothstep(-9.0f, -4.0f, high);
+        m.layer = 1;
+        m.color = mix(hex(0x1D2350), hex(0x7488BC), saturate(bloom));
+        m.color = mix(m.color, hex(0x56639A), crown * 0.7f);
+        m.color = mix(m.color, hex(0x2A2450), pit);
+        m.rough = mix(0.36f, 0.62f, bloom);
+        m.spec = 0.045f;
+        m.sheen = float3(0.20f, 0.24f, 0.40f) * bloom;
+        return m;
+    }
+    float pool = smoothstep(0.0f, -12.0f, p.z);
+    bool night = s.h > 0;
+    m.color = night ? mix(hex(0x3A3F4C), hex(0x232834), pool) : mix(hex(0xF8F6F1), hex(0xD9E5EC), pool);
+    // 芝麻点：大小不一，稀稀落落。
+    Cells k = cells(p.xy / 7.5f, 1);
+    float size = hash12(k.id + 9.1f), dot_ = (1 - smoothstep(0.6f, 1.0f, k.near / max(0.015f, (size - 0.45f) * 0.17f))) * step(0.45f, size);
+    m.color = mix(m.color, night ? hex(0x8790A6) : hex(0x8C7A66), dot_ * (night ? 0.5f : 0.75f));
+    m.rough = 0.13f;
+    m.spec = 0.045f;
+    return m;
+}

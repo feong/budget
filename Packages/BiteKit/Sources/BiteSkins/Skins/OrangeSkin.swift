@@ -1,14 +1,13 @@
 import BiteCore
 import SwiftUI
 
-/// 一天一个橘子，一份是一瓣。
+/// 一天一个横切开的橘子，一份是一瓣。花掉时顺着它朝外的方向飞出去，皮里留下一个空窝。
 struct OrangeSkin: Skin {
     let id = SkinID.orange
     let store = StoreKind.jar
-    let palette = Palette(backdrop: 0xFDF8F0, dark: 0x1D1813, accent: flesh)
+    let snug: CGFloat = 0.47
+    let palette = Palette(backdrop: 0xFDF8F0, dark: 0x1D1813, accent: 0xFF9A2E)
 
-    private static let peel = Tone(0xFFB65C, 0xF58A1F, 0xB4560A)
-    private static let flesh = Tone(0xFFC169, 0xFF9A2E, 0xD96A0B)
     private let center = CGPoint(x: 170, y: 170)
     private let radius: CGFloat = 148
 
@@ -21,29 +20,6 @@ struct OrangeSkin: Skin {
         CGPoint(x: center.x + cos(angle) * distance, y: center.y + sin(angle) * distance)
     }
 
-    private func wedge(_ index: Int, _ count: Int) -> Path {
-        let mid = middle(index, count), half = Double.pi / Double(count)
-        let corner = radius * 0.085
-        let inset = corner + radius * 0.022
-        let outer = radius * 0.80
-        let spread = half - asin(inset / outer)
-        var path = Path()
-        path.move(to: point(mid, min(inset / sin(half), outer * 0.6)))
-        path.addArc(center: center, radius: outer, startAngle: .radians(mid - spread), endAngle: .radians(mid + spread), clockwise: false)
-        path.closeSubpath()
-        return path.puffed(corner)
-    }
-
-    private func pulp(_ index: Int, _ count: Int) -> Path {
-        let mid = middle(index, count), step = 2 * Double.pi / Double(count)
-        var path = Path()
-        for (turn, from, to) in [(-0.24, 0.52, 0.72), (0.02, 0.42, 0.66), (0.26, 0.55, 0.70)] {
-            path.move(to: point(mid + turn * step, radius * from))
-            path.addLine(to: point(mid + turn * step, radius * to))
-        }
-        return path
-    }
-
     func spots(count: Int) -> [CGPoint] {
         (0..<count).map { point(middle($0, count), radius * 0.58) }
     }
@@ -53,34 +29,29 @@ struct OrangeSkin: Skin {
     func grabs(_ point: CGPoint, count: Int) -> Bool { hypot(point.x - center.x, point.y - center.y) <= radius }
     var hub: Hub? { Hub(center: center, radius: radius * 0.22) }
 
-    func piece(_ index: Int, of count: Int) -> some View {
-        ZStack {
-            Soft(wedge(index, count), Self.flesh, lift: 0.35)
-            pulp(index, count).stroke(.white.opacity(0.42), style: StrokeStyle(lineWidth: 3.2, lineCap: .round))
-        }
+    /// 这一瓣从中心到外沿占到的方框。
+    private func box(_ index: Int, _ count: Int) -> CGRect {
+        let mid = middle(index, count), half = .pi / Double(count)
+        // 两条边，加上中间经过的正上、正右、正下、正左。
+        let angles = [mid - half, mid + half] + (-2...4).map { Double($0) * .pi / 2 }.filter { abs($0 - mid) < half }
+        let corners = [center] + angles.map { point($0, radius * 0.91) }
+        let xs = corners.map(\.x), ys = corners.map(\.y)
+        return CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
     }
 
-    func hole(_ index: Int, of count: Int, scheme: ColorScheme) -> some View {
-        Hollow(wedge(index, count), tint: Self.peel.dark)
+    /// 每一瓣受光的角度都不一样，所以每种份数、每一瓣各有一张。
+    func piece(_ index: Int, of count: Int) -> Photo {
+        let boxes = (0..<count).map { box($0, count) }, mine = boxes[index]
+        // 同一个文件里每格要一样大，按最大的一瓣来，四周再留一点。
+        // 凑到 5 的倍数，和橘子皮那张的像素对得齐，拍的时候才能拿空橘子当底来比。
+        func whole(_ x: CGFloat) -> CGFloat { (x / 5).rounded(.up) * 5 }
+        let width = whole(boxes.map(\.width).max()! + 8) + 5, height = whole(boxes.map(\.height).max()! + 8) + 5
+        let frame = CGRect(x: whole(mine.midX - width / 2) - 5, y: whole(mine.midY - height / 2) - 5, width: width, height: height)
+        return Photo(Cell("orange-\(count)", index, of: count), of: mine, frame: frame)
     }
 
-    func back(count: Int, scheme: ColorScheme) -> some View {
-        ZStack {
-            Soft(.circle(center, radius), Self.peel, lift: 1.5)
-            Path.circle(center, radius * 0.925).fill(Color(hex: scheme == .dark ? 0xF3E2C8 : 0xFFF1DC))
-        }
-    }
-
-    func token(size: CGFloat) -> some View {
-        // 从旁边看的一瓣：月牙形。
-        var path = Path()
-        path.move(to: CGPoint(x: size * 0.08, y: size * 0.30))
-        path.addQuadCurve(to: CGPoint(x: size * 0.92, y: size * 0.30), control: CGPoint(x: size * 0.50, y: size * 0.38))
-        path.addCurve(to: CGPoint(x: size * 0.08, y: size * 0.30),
-                      control1: CGPoint(x: size * 0.88, y: size * 1.02), control2: CGPoint(x: size * 0.12, y: size * 1.02))
-        path.closeSubpath()
-        return Soft(path.puffed(size * 0.06), Self.flesh, lift: 0.15)
-            .frame(width: size, height: size)
+    func back(count: Int, scheme: ColorScheme) -> Photo {
+        Photo(Cell("orange-peel-\(count)"), of: CGRect(around: center, width: radius * 2, height: radius * 2), left: 22, top: 22, right: 42, bottom: 57)
     }
 
     func lift(_ index: Int, of count: Int) -> CGSize {

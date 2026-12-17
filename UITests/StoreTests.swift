@@ -112,8 +112,8 @@ final class StoreTests: XCTestCase {
         app.buttons["settings"].tap()
         app.buttons["settings-skin"].tap()
         let sheep = app.buttons["skin-sheep"]
-        XCTAssertTrue(sheep.waitForExistence(timeout: 5))
-        for _ in 0..<6 where !sheep.isHittable { app.swipeLeft() }
+        XCTAssertTrue(app.buttons["picker-done"].waitForExistence(timeout: 5))
+        app.bring(sheep)
         sheep.tap()
         XCTAssertTrue(app.buttons["settings-skin"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["settings-skin"].label.contains("数羊"), app.buttons["settings-skin"].label)
