@@ -47,14 +47,17 @@ struct CashSkin: Skin {
         }
     }
 
-    func reach(count: Int) -> CGFloat { min(step(count) > 0 ? step(count) : strip, strip) * 0.5 }
-    /// 露在口袋外面的钞票都算，皮夹的边和口袋不算。每一张占自己露出来的那一条，点哪头都行；
-    /// 抽走以后那一条露出的是后面那张的下半截，点它就是把抽走的放回来。
-    func slot(at point: CGPoint, count: Int) -> Int? {
-        let left = (side - noteSize.width) / 2 - 5
-        guard count > 0, point.x >= left, point.x <= left + noteSize.width + 10,
-              point.y >= top(count), point.y <= pocket(count).minY else { return nil }
-        return step(count) > 0 ? min(Int((point.y - top(count)) / step(count)), count - 1) : 0
+    /// 一次只抽一张，不会滑过几张一起花，这个用不到。
+    func reach(count: Int) -> CGFloat { 0 }
+    let drawsUp = true
+
+    /// 看见哪张就是哪张：最前面那张还在的、盖住这一点的钞票。前面的抽走以后，后面那张露出来的下半截也是它自己的。
+    /// 空出来的绒里、皮夹的边和口袋都不算，所以点在这里只会花，要放回得用数字旁边的回退按钮。
+    func slot(at point: CGPoint, count: Int, spent: Set<Int>) -> Int? {
+        guard point.y <= pocket(count).minY else { return nil }
+        return (0..<count).last { index in
+            !spent.contains(index) && CGRect(origin: corner(index, count), size: noteSize).insetBy(dx: -5, dy: 0).contains(point)
+        }
     }
 
     func piece(_ index: Int, of count: Int) -> Photo {

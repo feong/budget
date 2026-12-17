@@ -79,10 +79,15 @@ public enum Touch: Equatable, Sendable {
     case spend(Int)
     case putBack(Int)
 
-    /// `point` 用画布坐标。只看落在谁的位置上，不会因为那里空了就改成旁边的：
-    /// 同一个地方点两下，一定是花掉再放回。点在空白处返回 nil。
+    /// `point` 用画布坐标。点在空白处返回 nil。除了钞票，同一个地方点两下一定是花掉再放回，不会因为那里空了就改成旁边的。
     public static func target(at point: CGPoint, on skin: any Skin, count: Int, spent: Set<Int>) -> Touch? {
-        skin.slot(at: point, count: count).map { spent.contains($0) ? .putBack($0) : .spend($0) }
+        skin.slot(at: point, count: count, spent: spent).map { spent.contains($0) ? .putBack($0) : .spend($0) }
+    }
+
+    /// 只能往上抽的皮肤（钞票），手指从 `start` 到 `now`，这时松手算不算花：没怎么动是点了一下，算；动开了就要是往上的，斜一点也行。
+    public static func drawsOut(from start: CGPoint, to now: CGPoint) -> Bool {
+        let across = abs(now.x - start.x), up = start.y - now.y
+        return hypot(across, up) <= 12 || up >= across * 0.5
     }
 
     /// 手指从 `start` 到 `now`，是不是主要在往中心走。横着滑向旁边那份不算。

@@ -3,6 +3,7 @@ import BiteSkins
 import SwiftUI
 
 /// 一天的份额板，加上手指：点一下花一份，滑过几份一次花几份，点空位放回，按住不动打开换皮肤。
+/// 钞票不一样：点和往上抽都是花一张，放回只靠数字旁边的回退按钮。
 struct DayBoard: View {
     var skin: any Skin
     var day: Day
@@ -27,7 +28,7 @@ struct DayBoard: View {
     /// 手指按下时，板子在屏幕上的位置。
     @State private var frame = CGRect.zero
     @State private var touched = false
-    /// 正把一份往中心推，这时松手不花。
+    /// 正把一份往中心推，或者没往上抽钞票。按住的那份先落回去，这时松手不花。
     @State private var pushedIn = false
     /// 按住不动的计时。手指走远了或者松开了就取消。
     @State private var pressing: Task<Void, Never>? = nil
@@ -144,6 +145,12 @@ struct DayBoard: View {
     }
 
     private func slide(from: CGPoint, to point: CGPoint, start: CGPoint, spots: [CGPoint], reach: CGFloat, gone: Set<Int>) {
+        if skin.drawsUp {
+            // 钞票一次只抽按住的那张，上面经过的不带走。没往上抽就落回去。
+            let back = !Touch.drawsOut(from: start, to: point)
+            if back != pushedIn { withAnimation(Motion.touch) { pushedIn = back } }
+            return
+        }
         // 进了中心，这次就什么都不花，抬起的都落回去。
         if Touch.enters(skin.hub, from: from, to: point) {
             gesture = .ignored
@@ -174,7 +181,7 @@ struct DayBoard: View {
         touched = false
         withAnimation(Motion.touch) { pushedIn = false }
         switch ending {
-        // 往外甩、滑出橘子再松手都算花掉。花错了点空位放回。
+        // 往外甩、滑出橘子再松手都算花掉。花错了点空位或者数字旁边的按钮放回。
         case .collecting where !taken.isEmpty:
             withAnimation(Motion.portion) {
                 held = []

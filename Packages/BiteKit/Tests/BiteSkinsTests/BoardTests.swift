@@ -19,25 +19,32 @@ import Testing
         }
     }
 
-    @Test(arguments: everyBoard) func tappingTheMiddleOfAPortionHitsThatPortion(id: SkinID, count: Int) {
+    /// 除了钞票，别的皮肤点空位都是放回。
+    static let refillable = everyBoard.filter { $0.0 != .cash }
+
+    @Test(arguments: everyBoard) func tappingTheMiddleOfAPortionSpendsIt(id: SkinID, count: Int) {
         let skin = Skins.skin(id)
-        let spots = skin.spots(count: count)
-        for i in 0..<count {
-            #expect(Touch.target(at: spots[i], on: skin, count: count, spent: []) == .spend(i))
-            #expect(Touch.target(at: spots[i], on: skin, count: count, spent: [i]) == .putBack(i))
+        for (i, spot) in skin.spots(count: count).enumerated() {
+            #expect(Touch.target(at: spot, on: skin, count: count, spent: []) == .spend(i))
+        }
+    }
+
+    @Test(arguments: refillable) func tappingTheMiddleOfAGapPutsItBack(id: SkinID, count: Int) {
+        let skin = Skins.skin(id)
+        for (i, spot) in skin.spots(count: count).enumerated() {
+            #expect(Touch.target(at: spot, on: skin, count: count, spent: [i]) == .putBack(i))
         }
     }
 
     /// 板上随便哪一点，点一下花掉哪份，再点一下放回的就是那份，不会变成花掉旁边的。离中心远的地方也一样。
-    @Test(arguments: everyBoard) func tappingTheSamePlaceTwicePutsItBack(id: SkinID, count: Int) {
-        let skin = Skins.skin(id)
+    @Test(arguments: refillable) func tappingTheSamePlaceTwicePutsItBack(id: SkinID, count: Int) {
+        let skin = Skins.skin(id), side = Board.side
         var touched: Set<Int> = []
-        for x in stride(from: CGFloat(1), to: Board.side, by: 4) {
-            for y in stride(from: CGFloat(1), to: Board.side, by: 4) {
+        for x in stride(from: CGFloat(1), to: side, by: 4) {
+            for y in stride(from: CGFloat(1), to: side, by: 4) {
                 let point = CGPoint(x: x, y: y)
-                guard let index = skin.slot(at: point, count: count) else { continue }
+                guard case .spend(let index)? = Touch.target(at: point, on: skin, count: count, spent: []) else { continue }
                 touched.insert(index)
-                #expect(Touch.target(at: point, on: skin, count: count, spent: []) == .spend(index))
                 #expect(Touch.target(at: point, on: skin, count: count, spent: [index]) == .putBack(index))
             }
         }
@@ -49,20 +56,47 @@ import Testing
         let skin = Skins.skin(.cash)
         for (index, spot) in skin.spots(count: count).enumerated() {
             for dx in [-110, -60, 0, 60, 110] as [CGFloat] {
-                #expect(skin.slot(at: CGPoint(x: spot.x + dx, y: spot.y), count: count) == index, "\(count) \(index) \(dx)")
+                #expect(skin.slot(at: CGPoint(x: spot.x + dx, y: spot.y), count: count, spent: []) == index, "\(count) \(index) \(dx)")
             }
         }
+    }
+
+    /// 钞票只花不放回：同一个地方一直点，一张接一张往后花，直到那里只剩绒里，再点什么都不发生。
+    @Test(arguments: 1...10) func tappingNotesOnlyEverSpends(count: Int) {
+        let skin = Skins.skin(.cash)
+        for (index, spot) in skin.spots(count: count).enumerated() {
+            var spent: Set<Int> = []
+            while let target = Touch.target(at: spot, on: skin, count: count, spent: spent) {
+                guard case .spend(let next) = target, !spent.contains(next) else {
+                    Issue.record("\(count) \(index) \(target)")
+                    break
+                }
+                // 花的是看得见的那张：先是自己，再是后面一张一张的。
+                #expect(next == index - spent.count)
+                spent.insert(next)
+            }
+            #expect(spent.contains(index))
+        }
+    }
+
+    /// 点一下、往上抽都算花，斜着往上也算；往下推回去、横着拨不算。
+    @Test func notesAreDrawnUpwards() {
+        func draws(_ dx: CGFloat, _ dy: CGFloat) -> Bool {
+            Touch.drawsOut(from: CGPoint(x: 170, y: 170), to: CGPoint(x: 170 + dx, y: 170 + dy))
+        }
+        for (dx, dy) in [(0, 0), (6, 6), (0, -40), (30, -40), (-60, -40), (0, -300)] as [(CGFloat, CGFloat)] { #expect(draws(dx, dy), "\(dx) \(dy)") }
+        for (dx, dy) in [(0, 40), (60, 0), (-60, 10), (60, -10), (0, 300)] as [(CGFloat, CGFloat)] { #expect(!draws(dx, dy), "\(dx) \(dy)") }
     }
 
     /// 每一份的中心都算碰到；板子的四个角是空白，点了什么都不发生。
     @Test(arguments: everyBoard) func onlyTouchingSomethingCounts(id: SkinID, count: Int) {
         let skin = Skins.skin(id)
         for spot in skin.spots(count: count) {
-            #expect(skin.slot(at: spot, count: count) != nil)
+            #expect(skin.slot(at: spot, count: count, spent: []) != nil)
         }
         let side = Board.side
         for corner in [CGPoint(x: 2, y: 2), CGPoint(x: side - 2, y: 2), CGPoint(x: 2, y: side - 2), CGPoint(x: side - 2, y: side - 2)] {
-            #expect(skin.slot(at: corner, count: count) == nil, "\(id) \(count) \(corner)")
+            #expect(skin.slot(at: corner, count: count, spent: []) == nil, "\(id) \(count) \(corner)")
         }
     }
 

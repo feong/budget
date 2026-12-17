@@ -94,10 +94,35 @@ final class TodayTests: XCTestCase {
         expect("8 份，¥168")
     }
 
-    /// 每种皮肤：同一个地方点一下花掉，再点一下放回，点得偏一点也一样。
-    func testTappingTheSamePlaceTwiceWorksInEverySkin() {
+    /// 钞票：点和往上抽都是花一张，抽的时候不带走上面经过的；往下、往旁边拨不花。放回只靠回退按钮。
+    func testNotesAreOnlySpentAndComeBackWithTheButton() {
+        launch(skin: "cash")
+        let place = board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.53))
+        func drag(dx: CGFloat, dy: CGFloat) {
+            place.press(forDuration: 0.05, thenDragTo: place.withOffset(CGVector(dx: dx, dy: dy)), withVelocity: .fast, thenHoldForDuration: 0)
+        }
+        place.tap()
+        expect("8 份，¥168")
+        place.tap()
+        expect("7 份，¥147", "同一个地方再点，是再花一张")
+        drag(dx: 0, dy: -160)
+        expect("6 份，¥126", "从中间往上抽，只花一张")
+        snapshot("cash-drawn")
+        drag(dx: 0, dy: 80)
+        drag(dx: 90, dy: 0)
+        Thread.sleep(forTimeInterval: 1)
+        expect("6 份，¥126", "往下、往旁边不花")
+        for left in 7...9 {
+            undo.tap()
+            expect("\(left) 份，¥\(left * 21)")
+        }
+        XCTAssertFalse(undo.waitForExistence(timeout: 1))
+    }
+
+    /// 除了钞票，每种皮肤：同一个地方点一下花掉，再点一下放回，点得偏一点也一样。
+    func testTappingTheSamePlaceTwicePutsItBack() {
         // 都是第 2 份上偏离中心的一点，板子上的比例。
-        for (skin, dx, dy) in [("cash", 0.22, 0.175), ("sheep", 0.36, 0.53), ("blueberry", 0.33, 0.46),
+        for (skin, dx, dy) in [("sheep", 0.36, 0.53), ("blueberry", 0.33, 0.46),
                                ("strawberry", 0.29, 0.48), ("pomegranate", 0.40, 0.36), ("orange", 0.80, 0.22)] {
             launch(skin: skin)
             let place = board.coordinate(withNormalizedOffset: CGVector(dx: dx, dy: dy))

@@ -14,8 +14,11 @@ public protocol Skin: Sendable {
     func spots(count: Int) -> [CGPoint]
     /// 手指滑过时，离一份的中心多近才算经过了它。
     func reach(count: Int) -> CGFloat
-    /// 手指点在这里是碰到了第几份的位置，不管那一份还在不在：在就花掉，空着就放回。点在空白处返回 nil，什么都不发生。
-    func slot(at point: CGPoint, count: Int) -> Int?
+    /// 手指点在这里是碰到了第几份：在就花掉，空着（在 `spent` 里）就放回。点在空白处返回 nil，什么都不发生。
+    /// 大多数皮肤只看位置，不看 `spent`。钞票只返回还在的，所以点它只会花，不会放回。
+    func slot(at point: CGPoint, count: Int, spent: Set<Int>) -> Int?
+    /// 一次只拿一份，而且只能往上抽（钞票）。别的皮肤往哪边甩都行，滑过几份就一起花几份。
+    var drawsUp: Bool { get }
     /// 围成一圈的皮肤有中心：把一份往中心推不算花，它会弹回原位。排成行的没有，返回 nil。
     var hub: Hub? { get }
 
@@ -37,8 +40,9 @@ public protocol Skin: Sendable {
 
 public extension Skin {
     var hub: Hub? { nil }
+    var drawsUp: Bool { false }
     /// 默认：最近的一份，离得不太远。一个个分开的皮肤（蓝莓、草莓、羊）用这个；连成一整块的（橘子、石榴、钱包）各自按外形判断。
-    func slot(at point: CGPoint, count: Int) -> Int? {
+    func slot(at point: CGPoint, count: Int, spent: Set<Int>) -> Int? {
         nearest(to: point, count: count, within: reach(count: count) * 1.6)
     }
     /// 中心离 `point` 最近的那一份，比 `limit` 还远就不算。
