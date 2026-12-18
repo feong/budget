@@ -349,3 +349,36 @@ private extension Ledger {
         ring(on: day, today: today).map { [$0.left, $0.whole] }
     }
 }
+
+@Suite struct CurrencyTests {
+    let today = Day(2026, 12, 16)
+
+    @Test func changingTheCurrencyRelabelsEveryPlanWithoutConverting() {
+        var ledger = makeLedger(today: today)
+        ledger.spend(2, today: today, at: now)
+        ledger.adopt(makePlan(count: 3), today: today)
+        #expect(ledger.plans.count == 2)
+        let before = ledger.leftAmount(on: today)
+
+        ledger.use(currency: "USD")
+        #expect(ledger.currency == "USD")
+        #expect(ledger.plans.allSatisfy { $0.currency == "USD" })
+        #expect(ledger.leftAmount(on: today) == before)
+        #expect(ledger.left(on: today) == 7)
+    }
+
+    @Test func aNewPlanKeepsTheChosenCurrency() {
+        var ledger = makeLedger(today: today)
+        ledger.use(currency: "HKD")
+        ledger.adopt(makePlan(count: 5), today: today) // makePlan 写的是 CNY
+        #expect(ledger.currency == "HKD")
+        #expect(ledger.plans.allSatisfy { $0.currency == "HKD" })
+    }
+
+    @Test func noCurrencyBeforeSetup() {
+        var ledger = Ledger()
+        #expect(ledger.currency == nil)
+        ledger.use(currency: "USD")
+        #expect(ledger == Ledger())
+    }
+}

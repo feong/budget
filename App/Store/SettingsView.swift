@@ -2,7 +2,7 @@ import BiteCore
 import BiteSkins
 import SwiftUI
 
-/// 设置：只从存放处的齿轮进来。三行：每天的钱（工资、发薪日）、分成几份、样子，各改各的。
+/// 设置：只从存放处的齿轮进来。四行：每天的钱（工资、发薪日）、分成几份、货币、样子，各改各的。
 /// 改分法从第一个还没动过的日子起生效，已经花过的日子不变。
 struct SettingsView: View, Equatable {
     var skin: any Skin
@@ -13,6 +13,7 @@ struct SettingsView: View, Equatable {
 
     @Environment(Budget.self) private var budget
     @Environment(\.colorScheme) private var scheme
+    @State private var pickingCurrency = false
 
     /// 画布每次重算都会给一套新的回调，样子没变就不用跟着重算。账本变了它自己会知道。
     nonisolated static func == (a: SettingsView, b: SettingsView) -> Bool { a.skin.id == b.skin.id }
@@ -48,6 +49,11 @@ struct SettingsView: View, Equatable {
                         Text("settings.count.value \(plan.portions(on: start)) \(plan.portion(on: start).money(plan.currency))")
                     }
                 }
+                if let currency = ledger.currency {
+                    row(title: "settings.currency", id: "settings-currency", action: { pickingCurrency = true }) {
+                        Text(verbatim: "\(CurrencyPicker.name(currency)) · \(CurrencyPicker.symbol(currency))")
+                    }
+                }
                 row(title: "settings.skin", id: "settings-skin", action: pickSkin) {
                     Text(ledger.skin.name)
                 }
@@ -65,6 +71,11 @@ struct SettingsView: View, Equatable {
         .foregroundStyle(ink)
         .fontDesign(.rounded)
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .sheet(isPresented: $pickingCurrency) {
+            CurrencyPicker(selected: ledger.currency ?? CurrencyPicker.regional, note: "currency.note") { code in
+                withAnimation(Motion.touch) { budget.useCurrency(code) }
+            }
+        }
     }
 
     private func row(title: LocalizedStringKey, id: String, action: @escaping () -> Void, @ViewBuilder value: () -> Text) -> some View {

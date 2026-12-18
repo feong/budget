@@ -62,6 +62,35 @@ final class SetupTests: XCTestCase {
         XCTAssertTrue(app.buttons["skin-sheep"].isSelected, "设置里挑的皮肤记进了账本")
     }
 
+    /// 货币默认按手机地区（这里是中国，人民币），第一步就能换，换了以后金额都用新的符号。
+    func testTheCurrencyFollowsTheRegionAndCanBeChanged() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-ledger", "uitest-setup-currency", "-now", "2026-12-16T12:00:00+08:00",
+                               "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-reset", "1"]
+        app.launch()
+
+        let currency = app.buttons["setup-currency"]
+        XCTAssertTrue(currency.waitForExistence(timeout: 10))
+        XCTAssertTrue(currency.label.contains("人民币"), currency.label)
+        currency.tap()
+        XCTAssertTrue(app.buttons["currency-CNY"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["currency-CNY"].isSelected, "默认是手机地区的货币")
+        snapshot("currency")
+        app.buttons["currency-HKD"].tap()
+        XCTAssertTrue(currency.comesUp())
+        XCTAssertTrue(currency.label.contains("港元"), currency.label)
+
+        let income = app.textFields["income"]
+        income.tap()
+        income.typeText("8000")
+        app.buttons["next"].tap()
+        XCTAssertTrue(app.buttons["payday-1"].waitForExistence(timeout: 5))
+        app.buttons["payday-1"].tap()
+        let summary = app.staticTexts["summary"].label
+        XCTAssertTrue(summary.hasPrefix("每天约 ") && !summary.contains("¥"), summary)
+    }
+
     private func snapshot(_ name: String) {
         Thread.sleep(forTimeInterval: 1)
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())

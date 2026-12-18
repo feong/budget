@@ -59,6 +59,11 @@ final class Budget {
         change { [today] in $0.adopt(plan, today: today) }
     }
 
+    /// 换货币。只换显示的符号，金额不换算，以前的日子也一起换。
+    func useCurrency(_ code: String) {
+        change { $0.use(currency: code) }
+    }
+
     /// 换皮肤。只换样子，不影响账。
     func choose(_ skin: SkinChoice) {
         change { $0.skin = skin }

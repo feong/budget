@@ -40,6 +40,9 @@ struct SetupView: View {
     @State private var reserved: String
     @State private var payday: Int?
     @State private var count: Int
+    /// 用哪种货币记。第一次设置默认按手机地区，可以在第一步换；从设置里进来时沿用现在的。
+    @State private var currency: String
+    @State private var pickingCurrency = false
     @FocusState private var field: Field?
 
     init(skin: any Skin, boardBottom: CGFloat, draft: Binding<Plan?>, skinDraft: Binding<SkinChoice?>,
@@ -56,9 +59,9 @@ struct SetupView: View {
         _reserved = State(initialValue: plan.map { $0.reserved > 0 ? Self.digits($0.reserved) : "" } ?? "")
         _payday = State(initialValue: plan?.payday)
         _count = State(initialValue: editing.map { min(max($0.count, Plan.portionRange.lowerBound), Plan.portionRange.upperBound) } ?? 6)
+        _currency = State(initialValue: plan?.currency ?? CurrencyPicker.regional)
     }
 
-    private var currency: String { editing?.plan.currency ?? Locale.current.currency?.identifier ?? "CNY" }
     private var ink: Color { skin.palette.ink(scheme) }
 
     private var incomeAmount: Decimal { Decimal(string: income) ?? 0 }
@@ -139,7 +142,11 @@ struct SetupView: View {
     private var money: some View {
         VStack(spacing: 24) {
             title("setup.income.title")
-            amountField($income, focus: .income, size: 52, label: "setup.income.title")
+            VStack(spacing: 0) {
+                amountField($income, focus: .income, size: 52, label: "setup.income.title")
+                // 第一次设置时在这里换货币。从设置里进来时，货币在设置里单独一行。
+                if editing == nil { currencyButton }
+            }
             VStack(spacing: 6) {
                 Text("setup.reserved").font(.subheadline.weight(.medium)).opacity(0.6)
                 amountField($reserved, focus: .reserved, size: 30, label: "setup.reserved")
@@ -152,6 +159,28 @@ struct SetupView: View {
         }
         .padding(.top, 56)
         .onAppear { field = .income }
+        .sheet(isPresented: $pickingCurrency, onDismiss: { if income.isEmpty { field = .income } }) {
+            CurrencyPicker(selected: currency) { currency = $0 }
+        }
+    }
+
+    private var currencyButton: some View {
+        Button {
+            field = nil
+            pickingCurrency = true
+        } label: {
+            HStack(spacing: 4) {
+                Text("setup.currency \(CurrencyPicker.name(currency))")
+                Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold))
+            }
+            .font(.subheadline.weight(.medium))
+            .opacity(0.6)
+            .frame(minHeight: 44)
+            .padding(.horizontal, 16)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("setup-currency")
     }
 
     private func amountField(_ text: Binding<String>, focus: Field, size: CGFloat, label: LocalizedStringKey) -> some View {
@@ -177,9 +206,7 @@ struct SetupView: View {
         .onTapGesture { field = focus }
     }
 
-    private var symbol: String {
-        Decimal(0).money(currency).filter { !$0.isNumber && !$0.isWhitespace }
-    }
+    private var symbol: String { CurrencyPicker.symbol(currency) }
 
     // MARK: 几号发薪
 

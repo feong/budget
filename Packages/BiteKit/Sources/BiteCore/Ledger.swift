@@ -184,8 +184,19 @@ public struct Ledger: Equatable, Codable, Sendable {
     public mutating func adopt(_ plan: Plan, today: Day) {
         var plan = plan
         plan.from = nextPlanStart(today: today)
+        if let currency { plan.currency = currency }
         plans.removeAll { $0.from >= plan.from }
         plans.append(plan)
         if settledBefore == nil { settledBefore = today }
+    }
+
+    // MARK: 货币
+
+    /// 金额用哪种货币显示，所有分法共用一种。还没设置时是 nil。
+    public var currency: String? { plans.last?.currency }
+
+    /// 换一种货币。只换显示的符号，金额不换算；以前的日子也跟着换，整本账始终是同一种货币。
+    public mutating func use(currency code: String) {
+        for index in plans.indices { plans[index].currency = code }
     }
 }

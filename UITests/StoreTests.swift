@@ -149,6 +149,25 @@ final class StoreTests: XCTestCase {
         expect("9 份，¥2,511")
     }
 
+    /// 设置里换货币：只换符号，数目不变，今天的板子也跟着换。
+    func testTheCurrencyCanBeChangedFromSettings() {
+        launch()
+        openSettings()
+        let row = app.buttons["settings-currency"]
+        XCTAssertTrue(row.label.contains("人民币 · ¥"), row.label)
+        row.tap()
+        XCTAssertTrue(app.buttons["currency-USD"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["currency-CNY"].isSelected)
+        snapshot("currency")
+        app.buttons["currency-USD"].tap()
+        XCTAssertTrue(row.comesUp())
+        XCTAssertTrue(row.label.contains("美元"), row.label)
+        XCTAssertTrue(app.buttons["settings-count"].label.contains("一份 $21"), app.buttons["settings-count"].label)
+        app.buttons["settings-close"].tap()
+        app.buttons["store-close"].tap()
+        expect("9 份，$189")
+    }
+
     func testTheSkinCanBeChangedFromSettings() {
         launch()
         app.buttons["store"].tap()
