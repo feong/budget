@@ -189,19 +189,17 @@ struct CanvasView: View {
                     if picking {
                         SkinPicker(current: budget.ledger.skin, today: budget.today,
                                    count: budget.ledger.portions(on: budget.today),
-                                   spent: budget.ledger.spentIndexes(on: budget.today), width: size.width) { choice in
-                            // 停在中间、或者点了一张，马上换上，页面不关，可以接着比。返回才回到打开它的地方。
-                            withAnimation(Motion.camera) { budget.choose(choice) }
-                        } close: {
-                            unpick()
-                        } swipe: { value, strip in
-                            pickBack(value, from: strip, width: size.width)
-                        } ended: { value in
-                            endPickBack(value)
-                        } broken: {
-                            stageIgnored = false
-                            if stage.held { stage.go(to: 1) }
-                        }
+                                   spent: budget.ledger.spentIndexes(on: budget.today), width: size.width,
+                                   // 停在中间、或者点了一张，马上换上，页面不关，可以接着比。返回才回到打开它的地方。
+                                   choose: { choice in withAnimation(Motion.camera) { budget.choose(choice) } },
+                                   close: { unpick() },
+                                   stage: stage,
+                                   swipe: { value, strip in pickBack(value, from: strip, width: size.width) },
+                                   ended: { value in endPickBack(value) },
+                                   broken: {
+                                       stageIgnored = false
+                                       if stage.held { stage.go(to: 1) }
+                                   })
                         // 和改钱数那一页一样从右边进来，往右拖跟着手指滑回去。
                         .modifier(Shift(track: stage) { stage in (CGSize(width: (1 - stage) * size.width, height: 0), stage) })
                         .present(stage.end == 1)

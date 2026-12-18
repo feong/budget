@@ -21,6 +21,8 @@ struct SkinPicker: View {
     var width: CGFloat
     var choose: (SkinChoice) -> Void
     var close: () -> Void
+    /// 画布上进出这一页的镜头线（1 是停在这一页）。只用来在页面一动时藏起左边露出的卡片。
+    var stage: Track
     /// 往右拖返回交给画布：它同时挪这一页和后面打开它的那一页。带上卡片那一排在整屏里的位置，从那里开始的拖动不算。
     var swipe: (DragGesture.Value, CGRect) -> Void
     var ended: (DragGesture.Value) -> Void
@@ -34,7 +36,7 @@ struct SkinPicker: View {
     @State private var strip: CGRect = .zero
 
     init(current: SkinChoice, today: Day, count: Int, spent: Set<Int>, width: CGFloat,
-         choose: @escaping (SkinChoice) -> Void, close: @escaping () -> Void,
+         choose: @escaping (SkinChoice) -> Void, close: @escaping () -> Void, stage: Track,
          swipe: @escaping (DragGesture.Value, CGRect) -> Void, ended: @escaping (DragGesture.Value) -> Void,
          broken: @escaping () -> Void) {
         self.current = current
@@ -44,6 +46,7 @@ struct SkinPicker: View {
         self.width = width
         self.choose = choose
         self.close = close
+        self.stage = stage
         self.swipe = swipe
         self.ended = ended
         self.broken = broken
@@ -77,6 +80,8 @@ struct SkinPicker: View {
                                         .scaleEffect(phase.isIdentity ? 1 : 0.88)
                                         .opacity(phase.isIdentity ? 1 : 0.6)
                                 }
+                                // 左边露出的一截是被这一排的边裁出来的，页面一往右走就看得出断口：页面一动就很快藏起来。
+                                .modifier(Peeking(stage: stage, left: index < (position ?? 0)))
                         }
                     }
                     .scrollTargetLayout()
@@ -126,16 +131,6 @@ struct SkinPicker: View {
             .padding(.horizontal, 8)
             .accessibilityLabel("settings.close")
             .accessibilityIdentifier("picker-back")
-        }
-        // 整页铺一层和画布一样的底色，左边缘带一道淡阴影，像系统里推进来的一页。两边露出的卡片是被卡片那一排的边裁掉的，
-        // 这一排和页面一样宽：没有底色时，往右拖返回，左边那张卡片断在半空，后面的设置或今天又透过来，一看就是被截断的；
-        // 有了底色和阴影，断口就是这一页的边，后面那页从边外面露出来。平时页边都在屏幕外，阴影看不到。
-        .background {
-            Rectangle()
-                .fill(palette.backdrop(scheme))
-                .shadow(color: .black.opacity(scheme == .dark ? 0.45 : 0.12), radius: 14, x: -3)
-                .ignoresSafeArea()
-                .accessibilityHidden(true)
         }
         // 和设置页一样：手指的距离按整屏量，页面跟着手指往右走，松手看拖了多远、甩得多快决定走不走。
         .contentShape(Rectangle())
@@ -198,6 +193,20 @@ struct SkinPicker: View {
         .accessibilityLabel(choice.name)
         .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("skin-\(choice.tag)")
+    }
+}
+
+/// 中间那张左边的卡片：页面停在这里时照常露出一截，页面一动（往右拖返回、点返回、刚推进来）就很快淡掉，停稳了再淡回来。
+/// 只读 `stage`，拖动时卡片本身不用重算。
+private struct Peeking: ViewModifier {
+    var stage: Track
+    var left: Bool
+
+    func body(content: Content) -> some View {
+        let hidden = left && stage.at < 0.999
+        content
+            .opacity(hidden ? 0 : 1)
+            .animation(.easeOut(duration: hidden ? 0.08 : 0.2), value: hidden)
     }
 }
 
