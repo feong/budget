@@ -6,6 +6,9 @@ struct OrangeSkin: Skin {
     let id = SkinID.orange
     let store = StoreKind.jar
     let snug: CGFloat = 0.47
+    /// 一瓣是扁的，软，不怎么弹，湿湿的挺滑：多半是滑着走，斜得很了才翻过来。
+    let feel = Feel(bounce: 0.08, friction: 0.4, roll: 20)
+    let shade = Shade(offset: CGVector(dx: 0.065, dy: 0.114), blur: 9, strength: 0.32)
     let palette = Palette(backdrop: 0xFDF8F0, dark: 0x1D1813, accent: 0xFF9A2E)
 
     private let center = CGPoint(x: 170, y: 170)

@@ -126,6 +126,9 @@ enum DebugLaunch {
     /// 结算先停几秒。UI 测试启动后要三四秒才看得见画面，不停一下就已经播完了。
     static var hold: Double { UserDefaults.standard.double(forKey: "hold") }
 
+    /// 模拟器里没有手机的动静：存放处的玻璃罐照着一段写好的动作来回斜、倒过来、摇一摇（见 `Tilt`）。
+    static var tilt: Bool { UserDefaults.standard.bool(forKey: "tilt") }
+
     static var store: LedgerStore? {
         UserDefaults.standard.string(forKey: "ledger").map {
             LedgerStore(url: URL.documentsDirectory.appending(path: "debug-\($0).json"))

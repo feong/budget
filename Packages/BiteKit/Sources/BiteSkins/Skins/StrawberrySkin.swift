@@ -6,6 +6,9 @@ import SwiftUI
 struct StrawberrySkin: Skin {
     let id = SkinID.strawberry
     let store = StoreKind.jar
+    /// 不太圆，表面有籽，滚得不如蓝莓顺。
+    let feel = Feel(bounce: 0.18, friction: 0.45, roll: 9)
+    let shade = Shade(offset: CGVector(dx: 0.065, dy: 0.114), blur: 10, strength: 0.37)
     let palette = Palette(backdrop: 0xFCF6F4, dark: 0x1C1415, accent: 0xE8434F)
 
     private let rows = Rows(pitch: CGSize(width: 58, height: 78), center: CGPoint(x: 158, y: 176))

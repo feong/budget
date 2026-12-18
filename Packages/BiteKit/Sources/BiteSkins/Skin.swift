@@ -33,6 +33,10 @@ public protocol Skin: Sendable {
 
     /// 存下的堆在罐子里，相邻两份隔开的距离是一份大小的几倍。瘦长的要挨得更近，才不显得空。
     var snug: CGFloat { get }
+    /// 罐子跟着手机动的时候，一份怎么滚、怎么弹。
+    var feel: Feel { get }
+    /// 罐子里一份的影子。东西在罐子里会滚，所以照片里拍下的影子不用，照东西的轮廓另做一个，转到什么角度都在右下方。
+    var shade: Shade { get }
 
     /// 手指按住时抬起的位移。
     func lift(_ index: Int, of count: Int) -> CGSize
@@ -55,10 +59,48 @@ public extension Skin {
     func front(count: Int) -> Photo? { nil }
     func cover(count: Int, scheme: ColorScheme) -> Cover? { nil }
     var snug: CGFloat { 0.6 }
+    var feel: Feel { Feel() }
+    var shade: Shade { Shade(offset: CGVector(dx: 0.055, dy: 0.1), blur: 8, strength: 0.3) }
     func lift(_ index: Int, of count: Int) -> CGSize { CGSize(width: 0, height: -7) }
 
     /// 单独一份有八个样子，存放处里轮着用，堆在一起才不会个个一样。`variant` 随便给，`dim` 是暗几档。
-    package func token(_ variant: Int, dim: Int = 0) -> Cell { Cell("\(id.rawValue)-token", variant % 8, of: 8, dim: dim) }
+    /// `part` 是整张照片，还是只要东西本身、只要影子（罐子里分开画）。
+    package func token(_ variant: Int, dim: Int = 0, part: Cell.Part = .whole) -> Cell {
+        Cell("\(id.rawValue)-token", variant % 8, of: 8, dim: dim, part: part)
+    }
+}
+
+/// 一份在罐子里怎么滚、怎么弹。
+public struct Feel: Sendable {
+    /// 撞上去弹回来几成。
+    var bounce: Double
+    /// 贴着别的东西、贴着玻璃滑时的摩擦：斜到 atan(friction) 才会整个滑下去。
+    var friction: Double
+    /// 斜到几度开始滚。圆的一斜就滚；瘦长的要斜得多，多半是滑着走、翻着走。
+    var roll: Double
+
+    init(bounce: Double = 0.2, friction: Double = 0.4, roll: Double = 8) {
+        self.bounce = bounce
+        self.friction = friction
+        self.roll = roll
+    }
+
+    /// 滚动时受的阻力，和摩擦一样按压得多紧算：斜到 `roll` 度时刚好挡住。
+    var resistance: Double { tan(roll * .pi / 180) }
+    /// 贴着玻璃（罐壁、罐底、前后壁）时，滚着走、滑着走，哪样容易就哪样。
+    var glass: Double { min(friction, resistance) }
+}
+
+/// 罐子里一份的影子：照着这一份的轮廓模糊一下，染成照片里影子的颜色，往右下挪开。
+/// 几个数是照着照片里拍下的影子比出来的，东西不转的时候和原来几乎一样。
+public struct Shade: Sendable {
+    /// 往右下挪多远，按照片的边长算。
+    var offset: CGVector
+    /// 模糊几个像素（照片本身的像素），最浓是多少。
+    var blur: Double
+    var strength: Double
+
+    var part: Cell.Part { .shade(blur: blur, strength: strength) }
 }
 
 public struct Hub: Sendable {
@@ -107,6 +149,9 @@ public struct Cover: Sendable {
 /// 存下的放在哪：水果进玻璃罐，羊进羊圈，钞票进保险柜。
 public enum StoreKind: Sendable {
     case jar, pen, safe
+
+    /// 里面的东西跟着手机动：玻璃罐里的滚，羊圈里的羊走（`Jostle`）。保险柜里一捆捆码好的钞票不动。
+    public var moves: Bool { self != .safe }
 }
 
 public struct Palette: Sendable {

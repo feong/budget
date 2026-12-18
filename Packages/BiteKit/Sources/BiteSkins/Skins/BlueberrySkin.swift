@@ -5,6 +5,9 @@ import SwiftUI
 struct BlueberrySkin: Skin {
     let id = SkinID.blueberry
     let store = StoreKind.jar
+    /// 圆的，有点弹，一斜就滚。
+    let feel = Feel(bounce: 0.3, friction: 0.3, roll: 2)
+    let shade = Shade(offset: CGVector(dx: 0.038, dy: 0.082), blur: 7, strength: 0.25)
     let palette = Palette(backdrop: 0xF6F7FB, dark: 0x15161D, accent: 0x5161AC)
 
     private let rows = Rows(pitch: CGSize(width: 58, height: 74))

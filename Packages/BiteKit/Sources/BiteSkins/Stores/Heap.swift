@@ -55,16 +55,120 @@ private struct Fall: ViewModifier, Animatable {
     }
 }
 
+/// 罐子里的一份：东西本身和影子分开画，滚到什么角度，影子都还在右下方（光一直从左上来）。
+/// 罐子跟着手机动时，在哪、转了多少、暗几档都照 `jostle` 的；不然就是码好的样子。
+private struct Bead: View {
+    var skin: any Skin
+    var place: Heap.Place
+    var index: Int
+    var jostle: Jostle?
+    var contents: Jostle.Contents
+
+    var body: some View {
+        // 照片比东西大一圈，多出来的地方原来是影子。
+        let side = place.size * TokenView.margin, shade = skin.shade
+        let dim = jostle?.dim(index, in: contents) ?? place.dim
+        ZStack {
+            Shown(cell: skin.token(index, part: shade.part))
+                .frame(width: side, height: side)
+                .modifier(Roll(jostle: jostle, contents: contents, index: index, home: place, side: side,
+                               offset: CGSize(width: shade.offset.dx * side, height: shade.offset.dy * side)))
+            Shown(cell: skin.token(index, dim: dim, part: .bare))
+                .frame(width: side, height: side)
+                .modifier(Roll(jostle: jostle, contents: contents, index: index, home: place, side: side, offset: .zero))
+        }
+        .frame(width: place.size, height: place.size)
+    }
+}
+
+/// 挪到 `jostle` 算出来的位置、转到它的角度。滚动时只有这里一帧一帧地变，照片和外面的一样都不重算。
+/// 影子跟着东西转（轮廓要对得上），再往右下挪开 `offset`，挪的方向不跟着转。
+private struct Roll: ViewModifier {
+    var jostle: Jostle?
+    var contents: Jostle.Contents
+    var index: Int
+    var home: Heap.Place
+    /// 照片的边长。
+    var side: CGFloat
+    var offset: CGSize
+
+    func body(content: Content) -> some View {
+        let pose = jostle?.pose(index, in: contents)
+        let center = pose?.center ?? home.center, turn = pose?.turn ?? home.turn
+        content.transformEffect(CGAffineTransform(translationX: side / 2 + center.x - home.center.x + offset.width,
+                                                  y: side / 2 + center.y - home.center.y + offset.height)
+            .rotated(by: turn * .pi / 180)
+            .translatedBy(x: -side / 2, y: -side / 2))
+    }
+}
+
+/// 羊圈里的一只：影子贴着草地，身子走起来一颠一颠、左右晃，吓着了会蹦，影子跟着淡一点；
+/// 转身时横着收窄，换成朝另一边的那张照片再撑开。在哪、怎么样都照 `jostle` 的，装的不是这些羊时站在码好的位置上。
+/// 只有这一只动了才重算，所以照片也在这里挑。
+private struct Lamb: View {
+    var skin: any Skin
+    var place: Heap.Place
+    var index: Int
+    var jostle: Jostle
+    var contents: Jostle.Contents
+
+    /// 脚踩在照片的哪里：左右晃、转身都绕着它。
+    static let feet = UnitPoint(x: 0.5, y: 0.78)
+
+    var body: some View {
+        let pose = jostle.pose(index, in: contents) ?? Jostle.Pose(center: place.center, turn: 0)
+        let side = place.size * TokenView.margin
+        let variant = pose.flipped ? index ^ 1 : index
+        let feet = CGPoint(x: side * Self.feet.x, y: side * Self.feet.y)
+        let shift = CGSize(width: pose.center.x - place.center.x, height: pose.center.y - place.center.y)
+        // 蹦得越高，影子越小越淡。
+        let shrink = 1 - pose.hop / 80
+        ZStack {
+            Shown(cell: skin.token(variant, part: .cast))
+                .frame(width: side, height: side)
+                .transformEffect(CGAffineTransform(translationX: feet.x + shift.width, y: feet.y + shift.height)
+                    .scaledBy(x: pose.squash * shrink, y: shrink)
+                    .translatedBy(x: -feet.x, y: -feet.y))
+                .opacity(1 - min(Double(pose.hop) / 30, 0.45))
+            Shown(cell: skin.token(variant, part: .bare))
+                .frame(width: side, height: side)
+                .transformEffect(CGAffineTransform(translationX: feet.x + shift.width, y: feet.y + shift.height - pose.hop)
+                    .rotated(by: pose.turn * .pi / 180)
+                    .scaledBy(x: pose.squash, y: 1)
+                    .translatedBy(x: -feet.x, y: -feet.y))
+        }
+        .frame(width: place.size, height: place.size)
+    }
+}
+
+/// 前后次序。羊走来走去，谁挡着谁跟着变；别的照码好的。
+private struct Rank: ViewModifier {
+    var jostle: Jostle?
+    var contents: Jostle.Contents
+    var index: Int
+    var home: Double
+
+    func body(content: Content) -> some View {
+        content.zIndex(jostle?.pose(index, in: contents)?.depth ?? home)
+    }
+}
+
 /// 存放处里的一堆：每一份都真的画出来，一直是一样大，不会为了多装几份缩小。
 /// 装满了（`capacity`）就是满的：再存下的照样抛进罐口，只是不再往里放。
 /// 同一份每次都落在同一个地方，再存一份，前面的不会乱跳。
+/// 跟着手机动时（`jostle`），玻璃罐里的每一份在哪、转了多少、暗几档，羊圈里的每一只在哪、朝哪边、颠多高，都照它算出来的画。
 struct Heap: View, Equatable {
     var skin: any Skin
     var portions: Int
     var arrival: Arrival?
+    var jostle: Jostle?
 
     /// 一份画多大，用存放处自己的坐标。存了多少都是这么大。
     static let size: CGFloat = 46
+    /// 罐子里相邻两份的中心隔多远，跟着手机滚的时候每一份就是这么大的一个圆。
+    static let gap = size * 0.6
+    /// 罐底两边圆角的半径，按一份的中心能到的地方量。
+    static let bend: CGFloat = 46
 
     /// 最多装几份：一份 `size` 那么大时装得下几份。玻璃罐 61 份，羊圈 45 只，保险柜 28 捆。
     static func capacity(_ kind: StoreKind) -> Int {
@@ -89,18 +193,27 @@ struct Heap: View, Equatable {
 
     /// 外面重算时，这一堆没变就不用跟着重算。
     nonisolated static func == (a: Heap, b: Heap) -> Bool {
-        a.skin.id == b.skin.id && a.portions == b.portions && a.arrival == b.arrival
+        a.skin.id == b.skin.id && a.portions == b.portions && a.arrival == b.arrival && a.jostle === b.jostle
     }
 
     var body: some View {
         let places = Self.places(portions, of: skin)
         let resting = arrival.map { Self.falling($0.count, into: portions, of: skin.store).lowerBound } ?? places.count
+        let contents = Jostle.Contents(skin: skin.id, count: places.count)
         // 单独圈成一层：前后次序只在这一堆里面算，不会跑到玻璃外面去。
         ZStack {
             ForEach(places.indices, id: \.self) { index in
                 let place = places[index]
                 Group {
-                    let token = TokenView(skin: skin, size: place.size, variant: index, dim: place.dim).rotationEffect(.degrees(place.turn))
+                    let token = Group {
+                        if skin.store == .jar {
+                            Bead(skin: skin, place: place, index: index, jostle: jostle, contents: contents)
+                        } else if skin.store == .pen, let jostle {
+                            Lamb(skin: skin, place: place, index: index, jostle: jostle, contents: contents)
+                        } else {
+                            TokenView(skin: skin, size: place.size, variant: index, dim: place.dim).rotationEffect(.degrees(place.turn))
+                        }
+                    }
                     if let arrival, index >= resting {
                         // 都从罐口落下来：落得越深，起点离自己越远。还没轮到的先不露出来。
                         let height = arrival.falls ? max(place.center.y - Self.mouth(skin.store), 0) : 0
@@ -115,7 +228,7 @@ struct Heap: View, Equatable {
                     }
                 }
                 .position(place.center)
-                .zIndex(place.depth)
+                .modifier(Rank(jostle: skin.store == .pen ? jostle : nil, contents: contents, index: index, home: place.depth))
             }
         }
     }
@@ -143,6 +256,11 @@ struct Heap: View, Equatable {
         var depth: Double
         /// 被前面的挡住了光，暗几档。
         var dim = 0
+        /// 画的时候比停着的地方往下错开多少。罐子里错开一点，前后看起来才不在一个平面上。
+        var lift: CGFloat = 0
+
+        /// 这一份真正停在哪。罐子跟着手机滚的时候从这里算起。
+        var rest: CGPoint { CGPoint(x: center.x, y: center.y - lift) }
     }
 
     /// 能放东西的范围，用存放处自己的坐标。
@@ -176,8 +294,7 @@ struct Heap: View, Equatable {
 
     private static func tumbled(_ count: Int, size: CGFloat) -> [Place] {
         // 前后好几层叠在一起看，所以画面上挨得比真的碰到还近。圆的、瘦长的隔开一样的距离，瘦长的画得大一点（`size(of:)`）。
-        let gap = Self.size * 0.6
-        let half = (jar.width - size * 0.80) / 2, bend: CGFloat = 46
+        let half = (jar.width - size * 0.80) / 2
         var xs: [CGFloat] = [], ys: [CGFloat] = []
 
         /// 在 `x` 这里落下去，停在多高。
@@ -196,27 +313,38 @@ struct Heap: View, Equatable {
             var x = jar.midX, y = -CGFloat.infinity
             for attempt in 0..<3 {
                 var here = jar.midX + noise(index, Double(attempt) + 3) * half, low = rest(here), step = gap * 0.4
-                while step > 1 {
+                // 一直找到两颗中间的窝底。差一点没到底的，罐子跟着手机滚起来时会自己滑进去，一打开存放处就动一下。
+                while step > 0.01 {
                     let left = max(here - step, jar.midX - half), right = min(here + step, jar.midX + half)
                     let a = rest(left), b = rest(right)
-                    if max(a, b) > low + 0.01 { (here, low) = a > b ? (left, a) : (right, b) } else { step /= 2 }
+                    if max(a, b) > low + 1e-4 { (here, low) = a > b ? (left, a) : (right, b) } else { step /= 2 }
                 }
                 if low > y { (x, y) = (here, low) }
             }
             xs.append(x)
             ys.append(y)
-            // 光都从左上来，所以只轻轻转一点，样子靠换照片。前后错开，有的压在前面，有的被压住。
-            return Place(center: CGPoint(x: x, y: y + noise(index, 2) * size * 0.05), size: size, turn: noise(index, 1) * 16, depth: noise(index, 5))
+            // 光都从左上来，所以只轻轻转一点，样子靠换照片（跟着手机滚起来以后转多少都行，影子是另画的）。
+            // 前后错开，有的压在前面，有的被压住。
+            let lift = noise(index, 2) * size * 0.05
+            return Place(center: CGPoint(x: x, y: y + lift), size: size, turn: noise(index, 1) * 16, depth: noise(index, 5), lift: lift)
         }
-        // 前面压着它的越多、越近，照到的光越少。有了明暗，一堆才有前后，不像贴在一个平面上。
-        return places.map { place in
-            let covered = places.reduce(0.0) { sum, other in
-                guard other.depth > place.depth else { return sum }
-                return sum + max(1 - hypot(other.center.x - place.center.x, other.center.y - place.center.y) / (gap * 1.6), 0)
-            }
+        let dims = shading(places.map(\.center), depths: places.map(\.depth))
+        return zip(places, dims).map { place, dim in
             var place = place
-            place.dim = min(Int(covered / 0.5), Darkroom.deepest)
+            place.dim = dim
             return place
+        }
+    }
+
+    /// 罐子里每一份暗几档：前面压着它的越多、越近，照到的光越少。有了明暗，一堆才有前后，不像贴在一个平面上。
+    static func shading(_ centers: [CGPoint], depths: [Double]) -> [Int] {
+        centers.indices.map { index in
+            let covered = centers.indices.reduce(0.0) { sum, other in
+                guard depths[other] > depths[index] else { return sum }
+                let far = hypot(centers[other].x - centers[index].x, centers[other].y - centers[index].y)
+                return sum + max(1 - far / (gap * 1.6), 0)
+            }
+            return min(Int(covered / 0.5), Darkroom.deepest)
         }
     }
 

@@ -9,20 +9,23 @@ public struct StoreView: View {
     var portions: Int
     var open: Bool
     var arrival: Arrival?
+    var jostle: Jostle?
 
     @Environment(\.colorScheme) private var scheme
 
     /// `open` 时罐盖掀开、羊圈的门拉开、保险柜的门打开。零点结算时先开着，`arrival` 那几份落进去再关上。
-    public init(skin: any Skin, portions: Int, open: Bool = false, arrival: Arrival? = nil) {
+    /// `jostle` 装着同样的东西时，玻璃罐里的每一份、羊圈里的每一只照它算出来的样子画（跟着手机滚、走）。
+    public init(skin: any Skin, portions: Int, open: Bool = false, arrival: Arrival? = nil, jostle: Jostle? = nil) {
         self.skin = skin
         self.portions = portions
         self.open = open
         self.arrival = arrival
+        self.jostle = jostle
     }
 
     public var body: some View {
         let photos = skin.store.photos
-        let heap = Heap(skin: skin, portions: portions, arrival: arrival).equatable()
+        let heap = Heap(skin: skin, portions: portions, arrival: arrival, jostle: jostle).equatable()
         ZStack {
             PhotoView(photo: photos[0])
             switch skin.store {

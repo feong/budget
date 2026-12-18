@@ -6,6 +6,10 @@ import SwiftUI
 struct PomegranateSkin: Skin {
     let id = SkinID.pomegranate
     let store = StoreKind.jar
+    /// 罐子里的一份是一粒籽：小，滑，弹一下。
+    let feel = Feel(bounce: 0.25, friction: 0.25, roll: 5)
+    /// 籽是透光的，照片里的影子淡，带一点红。
+    let shade = Shade(offset: CGVector(dx: 0.06, dy: 0.092), blur: 8, strength: 0.19)
     let palette = Palette(backdrop: 0xFCF5F3, dark: 0x1C1314, accent: 0xE0334F)
 
     private let center = CGPoint(x: 170, y: 180)

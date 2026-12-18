@@ -52,11 +52,32 @@ struct CanvasView: View {
     @State private var storeSlot: CGRect?
     /// 这次在设置页的拖动先往别的方向走了，不算返回，一直到松手都不管它。
     @State private var swipeIgnored = false
+    /// 存放处里的东西跟着手机动：玻璃罐里的滚，羊圈里的羊走。
+    @State private var tilt = Tilt()
 
     private var skin: any Skin { Skins.skin((draftSkin ?? budget.ledger.skin).skin(on: budget.today)) }
     /// 今天、后面两天和昨天的份数。照片按它们提前读好：昨天的在新一天收剩下的时候露面。
     private var counts: [Int] { [0, 1, 2, -1].map { budget.ledger.portions(on: budget.today + $0) } }
     private var focusDay: Day { budget.today + focus }
+    /// 存放处里存着几份：这一期里之前每天剩下的。
+    private var stored: Int {
+        let period = budget.ledger.plan(on: budget.today)?.period(containing: budget.today)
+        return budget.ledger.saved(since: period?.start, before: budget.today).portions
+    }
+
+    /// 正看着存放处时，罐子里装的是什么：这时候罐子里的东西、羊圈里的羊跟着手机动。在别处、退到后台、打开了“减弱动态效果”时是 nil。
+    private var shaking: Lot? {
+        guard screen == .store, phase != .background, !reduceMotion, !picking, ceremony == nil,
+              !budget.needsSetup, !budget.unreadable else { return nil }
+        return Lot(skin: skin.id, count: stored)
+    }
+
+    /// 一种皮肤的几份。
+    private struct Lot: Equatable {
+        var skin: SkinID
+        var count: Int
+    }
+
 
     var body: some View {
         @Bindable var budget = budget
@@ -188,6 +209,9 @@ struct CanvasView: View {
         .onAppear(perform: beginNewDay)
         // 在存放处、设置里，或者正挑皮肤时跨过了零点：回到今天再播。
         .onChange(of: screen == .today && !picking) { _, back in if back { beginNewDay() } }
+        .onChange(of: shaking, initial: true) { _, now in
+            if let now { tilt.begin(Skins.skin(now.skin), count: now.count) } else { tilt.end() }
+        }
         .modifier(Feel(picking: picking, undone: undone, landed: landing?.down ?? false, lidOpen: lidOpen))
         // 退到后台时系统可能把读好的照片清掉，回来再读一遍；都还在的话几乎不花时间。
         .task(id: [skin.id.rawValue, "\(scheme)", "\(phase == .background)"] + counts.map(String.init)) {
@@ -742,13 +766,13 @@ struct CanvasView: View {
 
     /// 存放处的罐子（羊圈、保险柜）。镜头在今天时只在画面底下露出一截，在存放处时停在那一页的空位里，中间按比例走。
     private func jar(in size: CGSize) -> some View {
-        let period = budget.ledger.plan(on: budget.today)?.period(containing: budget.today)
-        let saved = budget.ledger.saved(since: period?.start, before: budget.today)
         // 点罐口也能进存放处。用点按手势而不用 Button：从罐子上开始拖时，Button 会在松手时再算一次点按，
         // 又调一次 `go(.store)`，打断松手后那段动画；按下时还会变暗。点按手势一拖动就不算了。
         // 正赶上新的一期时，这一期里还没有收进来的几份，也照样先看着它们落进去。
-        return StoreView(skin: skin, portions: ceremony.map { max($0.after, $0.dropped) } ?? saved.portions,
-                         open: lidOpen && !reduceMotion, arrival: landing)
+        // 跟着手机动时，罐子里的东西、羊圈里的羊照它算出来的样子画。正在收进新的几份时，玻璃罐照码好的画；
+        // 羊圈里原来的羊还在它们走到的地方，新来的落到码好的位置上。
+        return StoreView(skin: skin, portions: ceremony.map { max($0.after, $0.dropped) } ?? stored,
+                         open: lidOpen && !reduceMotion, arrival: landing, jostle: tilt.jostle)
             .contentShape(Rectangle())
             .onTapGesture { go(.store) }
             .accessibilityElement(children: .ignore)
