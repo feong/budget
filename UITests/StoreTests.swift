@@ -204,9 +204,12 @@ final class StoreTests: XCTestCase {
         app.buttons["settings"].tap()
         app.buttons["settings-skin"].tap()
         let sheep = app.buttons["skin-sheep"]
-        XCTAssertTrue(app.buttons["picker-done"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["picker-back"].waitForExistence(timeout: 5))
         app.bring(sheep)
         sheep.tap()
+        XCTAssertTrue(sheep.isSelected)
+        // 返回回到打开它的设置页，不是今天。
+        app.buttons["picker-back"].tap()
         XCTAssertTrue(app.buttons["settings-skin"].comesUp())
         XCTAssertTrue(app.buttons["settings-skin"].label.contains("数羊"), app.buttons["settings-skin"].label)
     }

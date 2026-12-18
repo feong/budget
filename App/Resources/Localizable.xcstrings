@@ -531,19 +531,19 @@
         }
       }
     },
-    "picker.done": {
+    "picker.undo": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Done"
+            "value": "Undo"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "好了"
+            "value": "撤销"
           }
         }
       }

@@ -1,6 +1,7 @@
 import XCTest
 
-/// 换皮肤：长按今天的画面打开，点一张卡片换上。只换样子，份数和金额不变；长按本身什么都不花。
+/// 换皮肤：长按今天的画面打开，点一张卡片马上换上，页面不关，左上角返回或往右拖返回。换过以后能撤销回进来时的样子。
+/// 只换样子，份数和金额不变；长按本身什么都不花。
 @MainActor
 final class SkinTests: XCTestCase {
     private let app = XCUIApplication()
@@ -25,8 +26,10 @@ final class SkinTests: XCTestCase {
         board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).press(forDuration: 1)
         XCTAssertTrue(app.buttons["skin-orange"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["skin-orange"].isSelected)
-        app.buttons["picker-done"].tap()
-        XCTAssertTrue(board.waitForExistence(timeout: 5))
+        // 没换过，撤销不出现。
+        XCTAssertFalse(app.buttons["picker-undo"].exists)
+        app.buttons["picker-back"].tap()
+        XCTAssertTrue(board.comesUp())
         XCTAssertEqual(board.value as? String, "9 份，¥189")
     }
 
@@ -34,10 +37,15 @@ final class SkinTests: XCTestCase {
         launch(seed: true)
         board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1)
         let cash = app.buttons["skin-cash"]
-        XCTAssertTrue(app.buttons["picker-done"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["picker-back"].waitForExistence(timeout: 5))
         app.bring(cash)
         cash.tap()
-        XCTAssertTrue(board.waitForExistence(timeout: 5))
+        // 点了马上换上，页面还在，可以接着比。
+        XCTAssertTrue(cash.isSelected)
+        XCTAssertTrue(app.buttons["picker-back"].isHittable)
+        XCTAssertTrue(app.buttons["picker-undo"].comesUp())
+        app.buttons["picker-back"].tap()
+        XCTAssertTrue(board.comesUp())
         XCTAssertEqual(board.value as? String, "9 份，¥189")
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = "skin-cash"
@@ -49,6 +57,35 @@ final class SkinTests: XCTestCase {
         board.press(forDuration: 1)
         XCTAssertTrue(app.buttons["skin-cash"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["skin-cash"].isSelected)
+    }
+
+    func testUndoGoesBackToTheLookYouCameInWith() {
+        launch(seed: true)
+        board.press(forDuration: 1)
+        let orange = app.buttons["skin-orange"], cash = app.buttons["skin-cash"], sheep = app.buttons["skin-sheep"]
+        XCTAssertTrue(orange.waitForExistence(timeout: 5))
+        app.bring(cash)
+        cash.tap()
+        app.bring(sheep)
+        sheep.tap()
+        XCTAssertTrue(sheep.isSelected)
+        app.buttons["picker-undo"].tap()
+        // 回到进来时的橘子，不是上一次点的钱包。回去了撤销就收起来，页面还开着。
+        app.bring(orange)
+        XCTAssertTrue(orange.isSelected)
+        XCTAssertTrue(app.buttons["picker-undo"].waitForNonExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["picker-back"].isHittable)
+    }
+
+    func testSwipingRightGoesBack() {
+        launch(seed: true)
+        board.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["picker-back"].waitForExistence(timeout: 5))
+        // 卡片那一排里左右滑是挑卡片，从标题那里往右拖才是返回。
+        let start = app.staticTexts["换个样子"].coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 260, dy: 0)))
+        XCTAssertTrue(board.comesUp())
+        XCTAssertEqual(board.value as? String, "9 份，¥189")
     }
 }
 

@@ -174,10 +174,8 @@ struct CanvasView: View {
                     SkinPicker(current: budget.ledger.skin, today: budget.today,
                                count: budget.ledger.portions(on: budget.today),
                                spent: budget.ledger.spentIndexes(on: budget.today), width: size.width) { choice in
-                        withAnimation(Motion.camera) {
-                            budget.choose(choice)
-                            picking = false
-                        }
+                        // 点一张马上换上，页面不关，可以接着比。返回才回到打开它的地方。
+                        withAnimation(Motion.camera) { budget.choose(choice) }
                     } close: {
                         withAnimation(Motion.camera) { picking = false }
                     }
