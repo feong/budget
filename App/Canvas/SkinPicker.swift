@@ -127,6 +127,16 @@ struct SkinPicker: View {
             .accessibilityLabel("settings.close")
             .accessibilityIdentifier("picker-back")
         }
+        // 整页铺一层和画布一样的底色，左边缘带一道淡阴影，像系统里推进来的一页。两边露出的卡片是被卡片那一排的边裁掉的，
+        // 这一排和页面一样宽：没有底色时，往右拖返回，左边那张卡片断在半空，后面的设置或今天又透过来，一看就是被截断的；
+        // 有了底色和阴影，断口就是这一页的边，后面那页从边外面露出来。平时页边都在屏幕外，阴影看不到。
+        .background {
+            Rectangle()
+                .fill(palette.backdrop(scheme))
+                .shadow(color: .black.opacity(scheme == .dark ? 0.45 : 0.12), radius: 14, x: -3)
+                .ignoresSafeArea()
+                .accessibilityHidden(true)
+        }
         // 和设置页一样：手指的距离按整屏量，页面跟着手指往右走，松手看拖了多远、甩得多快决定走不走。
         .contentShape(Rectangle())
         .modifier(Dragging(space: .global, changed: { swipe($0, strip) }, ended: ended, broken: broken))
