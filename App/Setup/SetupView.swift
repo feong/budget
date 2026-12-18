@@ -2,7 +2,7 @@ import BiteCore
 import BiteSkins
 import SwiftUI
 
-/// 第一次打开：每月能花多少钱，几号发，每天分成几份，挑一个样子。
+/// 第一次打开：每月能花多少钱，每天分成几份，挑一个样子。每个月都从 1 号算起，不问几号发工资。
 /// 从设置里进来改的时候也用它：先填好现在的，只走要改的那几步，最后一步存下。
 struct SetupView: View {
     var skin: any Skin
@@ -22,7 +22,7 @@ struct SetupView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     struct Editing {
-        /// 每天的钱（工资、发薪日），或者每天分成几份。
+        /// 每天的钱（每月能花多少），或者每天分成几份。
         enum Part { case money, count }
         var plan: Plan
         var part: Part
@@ -30,14 +30,13 @@ struct SetupView: View {
         var count: Int
     }
 
-    private enum Step: Int { case money, payday, count, skin }
+    private enum Step: Int { case money, count, skin }
 
     /// 走到哪一步。nil 是还没动过，停在第一步。
     @State private var step: Step?
     @State private var forward = true
     /// 每月能花的钱，只填这一个数：房租等固定开支已经减掉了。
     @State private var amount: String
-    @State private var payday: Int?
     @State private var count: Int
     /// 用哪种货币记。第一次设置默认按手机地区，可以在第一步换；从设置里进来时沿用现在的。
     @State private var currency: String
@@ -56,7 +55,6 @@ struct SetupView: View {
         let plan = editing?.plan
         // 以前的分法可能还分开记着收入和先留出来的，这里填的是两者相减、真正拿来分的那个数。
         _amount = State(initialValue: plan.map { Self.digits($0.spendable) } ?? "")
-        _payday = State(initialValue: plan?.payday)
         _count = State(initialValue: editing.map { min(max($0.count, Plan.portionRange.lowerBound), Plan.portionRange.upperBound) } ?? 6)
         _currency = State(initialValue: plan?.currency ?? CurrencyPicker.regional)
     }
@@ -68,8 +66,8 @@ struct SetupView: View {
     /// 这次要走的几步。
     private var steps: [Step] {
         switch editing?.part {
-        case nil: [.money, .payday, .count, .skin]
-        case .money: [.money, .payday]
+        case nil: [.money, .count, .skin]
+        case .money: [.money]
         case .count: [.count]
         }
     }
@@ -79,9 +77,9 @@ struct SetupView: View {
     private var start: Day { budget.ledger.nextPlanStart(today: budget.today) }
 
     private var plan: Plan? {
-        guard let payday, Plan.canSplit(spendable: spendable) else { return nil }
-        // 只填一个数，就当它是全部收入，不再另外留。
-        return Plan(from: start, income: spendable, reserved: 0, payday: payday, split: .count(count), currency: currency)
+        guard Plan.canSplit(spendable: spendable) else { return nil }
+        // 只填一个数，就当它是全部收入，不再另外留。每个月从 1 号算起：以前按别的发薪日分的旧账，改过一次以后也从 1 号算。
+        return Plan(from: start, income: spendable, reserved: 0, payday: 1, split: .count(count), currency: currency)
     }
 
     var body: some View {
@@ -89,7 +87,6 @@ struct SetupView: View {
             Group {
                 switch current {
                 case .money: money
-                case .payday: paydayPicker
                 case .count: countPicker
                 case .skin: skinPicker
                 }
@@ -152,7 +149,28 @@ struct SetupView: View {
                 // 第一次设置时在这里换货币。从设置里进来时，货币在设置里单独一行。
                 if editing == nil { currencyButton }
             }
-            next("setup.next", enabled: Plan.canSplit(spendable: spendable)) { go(to: .payday) }
+            VStack(spacing: 14) {
+                // 填好钱数，每天的预算就定了。从设置里改时份数不变，顺便写出一份变成多少。
+                if let plan {
+                    if editing != nil {
+                        summary(plan)
+                    } else {
+                        Text("setup.daily \(plan.dailyAmount(on: start).about(currency))")
+                            .font(.title3.weight(.semibold))
+                            .contentTransition(.numericText())
+                            .accessibilityIdentifier("summary")
+                    }
+                } else {
+                    // 占住位置，填数的时候下面的按钮不跳。
+                    Text(verbatim: " ").font(editing != nil ? .subheadline : .title3)
+                }
+                if editing != nil {
+                    effective
+                    next("settings.save", enabled: plan != nil) { if let plan { save(plan) } }
+                } else {
+                    next("setup.next", enabled: plan != nil) { go(to: .count) }
+                }
+            }
         }
         .padding(.top, 56)
         .onAppear { typing = true }
@@ -204,57 +222,6 @@ struct SetupView: View {
     }
 
     private var symbol: String { CurrencyPicker.symbol(currency) }
-
-    // MARK: 几号发薪
-
-    private var paydayPicker: some View {
-        VStack(spacing: 28) {
-            title("setup.payday.title")
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 4) {
-                ForEach(1...31, id: \.self) { day in
-                    Button { withAnimation(Motion.touch) { payday = day } } label: {
-                        Text(day, format: .number)
-                            .font(.system(size: 19, weight: .medium, design: .rounded))
-                            .foregroundStyle(payday == day ? skin.palette.backdrop(scheme) : ink)
-                            .frame(maxWidth: .infinity, minHeight: 46)
-                            .background { Circle().fill(payday == day ? ink : .clear) }
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(payday == day ? .isSelected : [])
-                    .accessibilityIdentifier("payday-\(day)")
-                }
-            }
-            .padding(.horizontal, 20)
-            Text("setup.payday.short")
-                .font(.footnote.weight(.medium))
-                .opacity((payday ?? 0) > 28 ? 0.6 : 0)
-                .accessibilityHidden((payday ?? 0) <= 28)
-            VStack(spacing: 14) {
-                // 挑好发薪日，每天的预算就定了。从设置里改时份数不变，顺便写出一份变成多少。
-                if let plan {
-                    if editing != nil {
-                        summary(plan)
-                    } else {
-                        Text("setup.daily \(plan.dailyAmount(on: start).about(currency))")
-                            .font(.title3.weight(.semibold))
-                            .contentTransition(.numericText())
-                            .accessibilityIdentifier("summary")
-                    }
-                } else {
-                    Text(verbatim: " ").font(.title3)
-                }
-                if editing != nil { effective }
-                if let plan, editing != nil {
-                    next("settings.save", enabled: true) { save(plan) }
-                } else {
-                    next("setup.next", enabled: payday != nil) { go(to: .count) }
-                }
-            }
-        }
-        .padding(.top, 56)
-        .sensoryFeedback(.selection, trigger: payday)
-    }
 
     // MARK: 每天分成几份
 

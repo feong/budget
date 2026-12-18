@@ -528,3 +528,21 @@ private extension Ledger {
         #expect(ledger.savedPortions(on: today, today: today) == 9)
     }
 }
+
+/// 设置不再问几号发工资，新分法都从 1 号算。以前按别的发薪日分的旧账，过去的日子照旧，改过以后从生效那天起按自然月算。
+@Suite struct MonthStartTests {
+    @Test func anOldPaydayGivesWayToTheFirstOfTheMonth() {
+        let today = Day(2026, 12, 18)
+        var ledger = makeLedger(makePlan(6200, payday: 15), today: Day(2026, 12, 1))
+        // 发薪日 15 号：11-15 到 12-14 是 30 天。
+        #expect(ledger.plan(on: Day(2026, 12, 10))?.dailyAmount(on: Day(2026, 12, 10)) == Decimal(6200) / 30)
+
+        let plan = Plan(from: today, income: 6200, reserved: 0, payday: 1, split: .count(9), currency: "CNY")
+        ledger.adopt(plan, today: today)
+        // 过去的日子还按 15 号算。
+        #expect(ledger.plan(on: Day(2026, 12, 10))?.payday == 15)
+        // 从今天起按 12 月 31 天算。
+        #expect(ledger.plan(on: today)?.dailyAmount(on: today) == 200)
+        #expect(ledger.plan(on: Day(2027, 2, 3))?.dailyAmount(on: Day(2027, 2, 3)) == Decimal(6200) / 28)
+    }
+}

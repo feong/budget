@@ -276,40 +276,6 @@
         }
       }
     },
-    "setup.payday.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Which day is payday?"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "每月几号发工资？"
-          }
-        }
-      }
-    },
-    "setup.payday.short": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "In shorter months, the last day counts"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "没有这一天的月份，按最后一天算"
-          }
-        }
-      }
-    },
     "setup.next": {
       "extractionState": "manual",
       "localizations": {
@@ -1189,19 +1155,19 @@
         }
       }
     },
-    "settings.money.value %@ %lld %@": {
+    "settings.money.value %@ %@": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ a month · day %2$lld · about %3$@ a day"
+            "value": "%1$@ a month · about %2$@ a day"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "每月 %1$@ · %2$lld 号发 · 每天约 %3$@"
+            "value": "每月 %1$@ · 每天约 %2$@"
           }
         }
       }

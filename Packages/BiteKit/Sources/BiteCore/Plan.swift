@@ -41,6 +41,7 @@ public struct Plan: Hashable, Codable, Sendable {
     public var income: Decimal
     /// 先留出来的：房租等固定支出。现在设置只填一个能花的数，新的分法这里都是 0；以前的账可能有。
     public var reserved: Decimal
+    /// 设置里不再问几号发工资，新的分法都是 1。以前的账可能是别的日子，照原来的算。
     public var payday: Int
     public var split: Split
     public var currency: String

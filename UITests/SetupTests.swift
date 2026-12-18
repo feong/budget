@@ -18,15 +18,10 @@ final class SetupTests: XCTestCase {
         snapshot("1")
         amount.tap()
         amount.typeText("6000")
-        snapshot("2")
-        app.buttons["next"].tap()
-
-        XCTAssertTrue(app.buttons["payday-31"].waitForExistence(timeout: 5))
-        app.buttons["payday-31"].tap()
-        snapshot("3")
-        app.buttons["payday-1"].tap()
-        // 发薪日定了，每天的预算就出来了。
+        // 不问几号发工资，每个月从 1 号算：12 月 31 天，每天的预算马上就出来了。
         XCTAssertEqual(app.staticTexts["summary"].label, "每天约 ¥194")
+        XCTAssertFalse(app.buttons["payday-1"].exists)
+        snapshot("2")
         app.buttons["next"].tap()
 
         // 选的是分成几份，一份多少钱跟着算出来。
@@ -84,9 +79,6 @@ final class SetupTests: XCTestCase {
         let amount = app.textFields["amount"]
         amount.tap()
         amount.typeText("8000")
-        app.buttons["next"].tap()
-        XCTAssertTrue(app.buttons["payday-1"].waitForExistence(timeout: 5))
-        app.buttons["payday-1"].tap()
         let summary = app.staticTexts["summary"].label
         XCTAssertTrue(summary.hasPrefix("每天约 ") && !summary.contains("¥"), summary)
     }
