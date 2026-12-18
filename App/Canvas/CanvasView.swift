@@ -988,14 +988,19 @@ struct CanvasView: View {
         }
     }
 
-    /// 刚才这一次连着点掉的一共多少钱，只在看着今天时显示。一次花钱常常要连着点好几份：
+    /// 刚才这一次连着点掉的一共多少钱，看着今天、或者看着正在提前用的那天时显示。一次花钱常常要连着点好几份：
     /// 离上一份不到一分钟就算同一次（`Ledger.purchaseGap`），提前用了明天的也接着算。回退一份就少一份的钱，全退完就没有了。
     /// 只写金额，不写几份。
     private var purchase: String? {
         _ = purchaseCheck
-        // 提前存下了，这一次也就到此为止，那一行让给“已存下”。
-        guard focus == 0, ceremony == nil, !budget.ledger.isClosedEarly(budget.today), let current = budget.currentPurchase else { return nil }
-        return current.amount.money(budget.ledger.currency ?? "CNY")
+        let ledger = budget.ledger, today = budget.today
+        guard focus >= 0, ceremony == nil, let current = budget.currentPurchase else { return nil }
+        // 今天花完接着用以后的日子时，镜头在那一天，这一次也照样写，不让给日期：看着的是今天到正在花的那天之间就写。
+        // 再往后、还没轮到的日子只是翻过去看看，照旧写日期。
+        guard focus == 0 || focusDay <= (ledger.openDay(today: today) ?? today) else { return nil }
+        // 花完以后才提前存下的，这一次到此为止，那一行让给“已存下”。存下以后又用了明天的，那是新的一次，照样写。
+        if let closed = ledger.closedEarly?[today], closed > current.last { return nil }
+        return current.amount.money(ledger.currency ?? "CNY")
     }
 
     /// 大字（还剩多少钱）下面那行：还剩几份，后面是那天一份多少钱。新一天收昨天剩下的时候是这几天存下几份。

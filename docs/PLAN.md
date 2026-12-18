@@ -75,7 +75,7 @@
 - 每样东西形状简单、质感真实：果肉透光，羊毛蓬松，木头、皮革、金属、玻璃各有各的样子。大面积留白，不加表情。
 - 画面上的东西都是照片，App 只管摆。照片不是拍的真东西，也不从图库里找，全部由仓库里的 `SkinStudio` 用光线追踪算出来，谁都能重拍。光一律从左上方来。玻璃罐里的东西会滚，所以照片里拍下的影子不用，照着轮廓另做一个，转到什么角度影子都在右下方。羊不会转，用照片里拍下的影子：把羊和影子分开，羊身子底下被挡住的那一块影子照周围补上，羊蹦起来时影子留在草上、变淡。草地上的羊低头吃草也是拍出来的，不是把头抠出来转：每只从平时的样子到另一头拍 8 格，头顶那撮毛连着上面的卷一起跟着头走；两格之间两张按比例相加，淡入淡出时影子和毛边不会变淡。
 - 主画面的大字是还剩多少钱，下面一行是还剩几份和那天一份多少钱（「9 份 · 每份 ¥21」，12-18 Feong 要两者换位置）。金额太长时大字缩小，宽度固定，回退按钮不跟着动。不用红色警告。
-- 一次花钱常常要连着点好几份：离上一份不到一分钟就算同一次（`Ledger.purchaseGap`、`Ledger.purchases(on:)`、`Ledger.currentPurchase`）。看着今天时，份数下面那行写「这一次花了 ¥42」，比「已用明天几份」这些提示优先，最后一份过了一分钟就收起来。提前用了明天的也接着算，每份按它那天的钱算。回退一份就少一份的钱，全退完就没有了。只写金额，不写几份。
+- 一次花钱常常要连着点好几份：离上一份不到一分钟就算同一次（`Ledger.purchaseGap`、`Ledger.purchases(on:)`、`Ledger.currentPurchase`）。看着今天、或者看着今天到正在花的那天之间的日子时（今天花完接着用明天的，镜头在明天也写），份数下面那行写「这一次花了 ¥42」，比「已用明天几份」这些提示优先，最后一份过了一分钟就收起来。提前用了明天的也接着算，每份按它那天的钱算。回退一份就少一份的钱，全退完就没有了。只写金额，不写几份。
 - **不画真钞**：钞票是自己设计的示意图案。国内《人民币图样使用管理办法》连局部图案也限制。
 - **不做苹果**：Apple 商标指南不允许使用真实苹果的图像。
 - 不用 Apple 表情符号当图形。
@@ -273,7 +273,7 @@ swift run -c release SkinStudio --out <文件夹> sheep-token   # 先拍到别�
 - ~~没轮到的日子盖着~~ 已写：整个的橘子、没剖开的石榴、合上的皮夹、碟子扣着同样釉的瓷盖、木板罩着同样木头的盒盖（把手露在外面）、小羊在夜里（板子照着深蓝的光）。轮到时打开：橘子、石榴的上半个和两种盖子先拿起来一点，再往右上方拿走；皮夹的盖绕上沿翻开；小羊那里天亮，浅色模式下先泛一点暖。都是同一段动画的正反两个方向，随时能掉头。盖子的照片只读正在用的皮肤的。
 - 要看：小屏上存放处和月历挤不挤、旁白读月历的效果。
 
-完成标准：UI 测试用 `-now` 覆盖换日、隔几天、跳过结算、改设置只影响未动过的日子。已写 `SettleTests`（换日、隔三天合并、点掉、播过不再播）和 `StoreTests`（滑进滑出、点进点出、月历、改份数只影响明天起、改工资份数不变、从设置换皮肤），都已通过。12-18 换样子页改了操作，`SkinTests` 加了撤销、滑到中间就换上和往右拖返回，`StoreTests.testTheSkinCanBeChangedFromSettings` 改成点完再返回，又加了 `testSwipingRightFromThePickerGoesBackToSettings`，还没跑过。12-18 加了 `StoreTests.testTheCurrencyCanBeChangedFromSettings` 和 `SetupTests.testTheCurrencyFollowsTheRegionAndCanBeChanged`，还没跑过。12-18 加了曲线图的 `StoreTests.testTheChartShowsEachDayOfThisMonth` 和 `MonthMoneyTests`，还没跑过。12-18 又加了 `StoreTests.testTappingADayShowsWhatWasSavedAndWhenMoneyWasSpent`、`TodayTests.testShowsWhatOnePortionCostsAndWhatThisTimeCost` 和 `RulesTests.PurchaseTests`，也还没跑过。
+完成标准：UI 测试用 `-now` 覆盖换日、隔几天、跳过结算、改设置只影响未动过的日子。已写 `SettleTests`（换日、隔三天合并、点掉、播过不再播）和 `StoreTests`（滑进滑出、点进点出、月历、改份数只影响明天起、改工资份数不变、从设置换皮肤），都已通过。12-18 换样子页改了操作，`SkinTests` 加了撤销、滑到中间就换上和往右拖返回，`StoreTests.testTheSkinCanBeChangedFromSettings` 改成点完再返回，又加了 `testSwipingRightFromThePickerGoesBackToSettings`，还没跑过。12-18 加了 `StoreTests.testTheCurrencyCanBeChangedFromSettings` 和 `SetupTests.testTheCurrencyFollowsTheRegionAndCanBeChanged`，还没跑过。12-18 加了曲线图的 `StoreTests.testTheChartShowsEachDayOfThisMonth` 和 `MonthMoneyTests`，还没跑过。12-18 又加了 `StoreTests.testTappingADayShowsWhatWasSavedAndWhenMoneyWasSpent`、`TodayTests.testShowsWhatOnePortionCostsAndWhatThisTimeCost`、`testThisTimeKeepsCountingIntoTomorrow` 和 `RulesTests.PurchaseTests`，也还没跑过。
 
 ### 第 6 步：各种入口
 

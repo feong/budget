@@ -100,9 +100,10 @@ final class Budget {
 
     /// 刚才这一次连着点掉的一共多少钱，和过了什么时候就不算这一次了。最后一份过了一分钟，或者这一次全退回去了，是 nil。
     /// 跟着时间变，不跟着账变的那一下要画布自己到点再看一次（见 `CanvasView.reading`）。
-    var currentPurchase: (amount: Decimal, ends: Date)? {
+    /// `last` 是最后一份点下去的时刻。
+    var currentPurchase: (amount: Decimal, last: Date, ends: Date)? {
         guard let purchase = ledger.currentPurchase(today: today, now: clock.now) else { return nil }
-        return (ledger.amount(of: purchase.slots), purchase.end.addingTimeInterval(Ledger.purchaseGap))
+        return (ledger.amount(of: purchase.slots), purchase.end, purchase.end.addingTimeInterval(Ledger.purchaseGap))
     }
 
     /// 离 `date` 还有几秒，按这里的钟（调试时可能调过）。

@@ -89,6 +89,20 @@ final class TodayTests: XCTestCase {
         XCTAssertFalse(purchase.waitForExistence(timeout: 1), "全退完了就没有这一次")
     }
 
+    /// 今天花完接着用明天的：镜头在明天时，这一次也接着算，不写“明天”。
+    func testThisTimeKeepsCountingIntoTomorrow() {
+        launch()
+        let purchase = app.descendants(matching: .any)["purchase"]
+        for index in 0..<9 { wedge(index).tap() }
+        app.buttons["next-day"].tap()
+        expect("9 份，¥189", "到了明天")
+        wedge(4).tap()
+        expect("8 份，¥168")
+        XCTAssertEqual(purchase.label, "这一次花了 ¥210", "今天 9 份加明天 1 份")
+        expect("0 份，¥0", "回到今天")
+        XCTAssertEqual(purchase.label, "这一次花了 ¥210")
+    }
+
     /// 最近花的是明天的：镜头过去看着它回来，再回到今天。接着退就是今天的。
     func testTakingBackTomorrowsGoesThereAndComesBack() {
         launch()
