@@ -204,10 +204,18 @@ final class TodayTests: XCTestCase {
         expect("8 份，¥168", "之后还能正常花")
     }
 
+    private var todayButton: XCUIElement { app.buttons["today"] }
+
     func testTomorrowOpensOnceTodayIsGone() {
         launch()
+        XCTAssertFalse(todayButton.exists, "看着今天时没有回到今天的按钮")
         app.buttons["next-day"].tap()
-        expect("9 份，¥189", "今天没花完，镜头不该过去")
+        XCTAssertTrue(todayButton.waitForExistence(timeout: 2), "今天没花完也能去看明天")
+        wedge(4).tap()
+        expect("9 份，¥189", "明天还没轮到，点了也不花")
+        todayButton.tap()
+        XCTAssertFalse(todayButton.waitForExistence(timeout: 1) && todayButton.isHittable, "回到了今天")
+        expect("9 份，¥189", "今天一份都没少")
         for index in 0..<9 { wedge(index).tap() }
         expect("0 份，¥0")
         app.buttons["next-day"].tap()
@@ -221,22 +229,27 @@ final class TodayTests: XCTestCase {
         expect("8 份，¥168")
     }
 
-    /// 左右拖，只要没按在还能花的一份上就翻页：跟点两边露出的几天一样。今天没花完拖不过去，往回最多到今天。
+    /// 左右拖，只要没按在还能花的一份上就翻页：跟点两边露出的几天一样。往后哪天都能看，往回最多到今天。
     func testDraggingSidewaysOutsideTheBoardChangesTheDay() {
         launch()
         func drag(from: CGFloat, to: CGFloat) {
             let start = app.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.12))
             start.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: to, dy: 0.12)))
         }
+        // 今天没花完也能往后翻着看，没轮到的日子盖着、不能花；左上角的“今天”一下回来。
         drag(from: 0.85, to: 0.15)
-        expect("9 份，¥189", "今天没花完，拖不过去")
+        XCTAssertTrue(todayButton.waitForExistence(timeout: 2), "到了明天")
+        board.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: board.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)))
+        expect("9 份，¥189", "明天还不能花，整块板子都能拿来翻页，到了后天")
+        drag(from: 0.85, to: 0.15)
+        todayButton.tap()
+        expect("9 份，¥189", "从大后天一下回到今天，今天一份都没少")
         for index in 0..<9 { wedge(index).tap() }
         expect("0 份，¥0")
         drag(from: 0.85, to: 0.15)
         expect("9 份，¥189", "到了明天")
-        drag(from: 0.85, to: 0.15)
-        expect("9 份，¥189", "明天是最后一个能去的日子，再往后拖停在明天，不弹回今天")
-        // 明天还没花，从板子角上的空白往右拖：没按在哪一瓣上，是翻页，一份都不花。
+        // 明天能花了，从板子角上的空白往右拖：没按在哪一瓣上，是翻页，一份都不花。
         let corner = board.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.04))
         corner.press(forDuration: 0.05, thenDragTo: board.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.04)))
         expect("0 份，¥0", "从板子空白处拖回了今天")

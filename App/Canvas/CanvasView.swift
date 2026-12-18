@@ -15,7 +15,7 @@ struct CanvasView: View {
     @State private var focus = 0
     @State private var goHome: Task<Void, Never>?
     /// 手指正在左右拖，或刚拖完一小会儿。这时两边露出的几天不当作被点了：快速一甩手指可能还停在旁边那块上，
-    /// 按钮会以为是点，跳到能花的那天，和拖动的换一天叠在一起，镜头就多跳一格。
+    /// 按钮会以为是点，和拖动的换一天叠在一起，镜头就多跳一格。
     @State private var paging = false
     /// 往后去不了时，被拒的那一天轻轻晃一下。按哪一天各记各的次数，只有被拒的那块会晃。
     @State private var nudges: [Day: Int] = [:]
@@ -172,6 +172,14 @@ struct CanvasView: View {
                         // 等设置里的按钮退场了再出来。
                         .transition(.opacity.animation(Motion.camera.delay(0.16)))
                         .present(!away)
+                    // 看着以后的日子时，左上角出现“‹ 今天”，点一下回到今天。放在顶上像返回，带着字，
+                    // 和数字旁边只有图标的回退按钮（放回刚花的一份）分开：一个管看哪天，一个管钱。
+                    todayButton
+                        .padding(.leading, 20)
+                        .padding(.top, max(8, (size.height * 0.385 - side / 2) / 2 - 18))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .modifier(Page(rise: rise, side: self.side) { rise, _ in (CGSize(width: 0, height: -rise * travel), 1 - rise) })
+                        .present(!away)
                     // 只有一个罐子：今天底下露出的那截，和存放处里的是同一个，跟着手指从一个位置平滑移到另一个位置。
                     // 去设置时跟着存放处一起往左走。
                     jar(in: size)
@@ -310,8 +318,7 @@ struct CanvasView: View {
         width / 2 + side * 0.33 - 30
     }
 
-    /// 能不能从这里开始左右拖。两边露出的几天和板子上下的空白都算。
-    /// 正看着的板子上是花钱的地方，还有剩的时候不算；花完了，上面没什么可花，就和空白一样能左右拖。
+    /// 能不能从这里开始左右拖。两边露出的几天和板子上下的空白都算，板子上只有按在还能花的一份上不算。
     private func canSlide(from start: CGPoint, size: CGSize, side: CGFloat) -> Bool {
         guard screen == .today, !picking, ceremony == nil, !budget.needsSetup, !budget.unreadable else { return false }
         return !touchesPortion(start, size: size, side: side)
@@ -320,7 +327,8 @@ struct CanvasView: View {
     /// 这一点按在正看着的板子上一份还能花的东西上（橘子的一瓣、一张钞票……）。按在这里拖是花钱；
     /// 板子上的空白、已经花掉的空位、两边露出的几天都不算，从那里左右拖就是翻页。判断和板子自己的一样。
     private func touchesPortion(_ point: CGPoint, size: CGSize, side: CGFloat) -> Bool {
-        guard onBoard(point, size: size, side: side) else { return false }
+        // 还轮不到、或者已经过了能花的时候的日子只能看，整块板子都能拿来翻页。
+        guard onBoard(point, size: size, side: side), spendable(focusDay) else { return false }
         let scale = Board.side / side
         let local = CGPoint(x: (point.x - (size.width - side) / 2) * scale, y: (point.y - (size.height * 0.385 - side / 2)) * scale)
         let ledger = budget.ledger, day = focusDay
@@ -334,11 +342,9 @@ struct CanvasView: View {
         abs(point.x - size.width / 2) < side / 2 && abs(point.y - size.height * 0.385) < side / 2
     }
 
-    /// 往这个方向能不能真的换一天：往前要等前面的花完（同点明天），往回最多回到今天。过去的日子锁定，不显示。
+    /// 往这个方向能不能真的换一天：往后哪天都能去看，没轮到的盖着、不能花；往回最多回到今天。过去的日子锁定，不显示。
     private func canMove(forward: Bool) -> Bool {
-        guard forward else { return focus > 0 }
-        guard let open = budget.ledger.openDay(today: budget.today) else { return false }
-        return open > focusDay
+        forward || focus > 0
     }
 
     private func spendable(_ day: Day) -> Bool {
@@ -366,15 +372,17 @@ struct CanvasView: View {
         }
     }
 
+    /// 点两边露出的一天：镜头就去那一天，和左右拖一样一次一天。
     private func look(towards ahead: Int) {
         goHome?.cancel()
-        guard ahead > focus else {
-            withAnimation(Motion.camera) { focus = ahead }
-            return
-        }
-        // 前面的没花完，后面的先不能动。镜头留在原处轻晃一下，不跳回今天。
-        guard let open = budget.ledger.openDay(today: budget.today), open > focusDay else { return stay() }
-        withAnimation(Motion.camera) { focus = open - budget.today }
+        withAnimation(Motion.camera) { focus = ahead }
+    }
+
+    /// 点“今天”：从看着的哪一天都直接回到今天。
+    private func backToToday() {
+        guard !paging, focus > 0 else { return }
+        goHome?.cancel()
+        withAnimation(Motion.camera) { focus = 0 }
     }
 
     private func pickSkin() {
@@ -434,8 +442,7 @@ struct CanvasView: View {
         // 从板子上开始的，至少要拖开 24 点：按在空位上短于这个，板子会当作点空位放回一份，两件事不能一起发生。
         let brief = onBoard(value.startLocation, size: size, side: side) && abs(value.translation.width) < 24
         guard !brief, abs(way + flung) * step > size.width * 0.25 || abs(way) * step > size.width * 0.4 else { return pan.go(to: 0) }
-        // 拖只走一天。中间提前花完的日子也要一天天翻过去，不像点那样直接跳到能花的那天，
-        // 否则几天一起跟着手指走到一半，镜头突然多跳一格。往回最多到今天。
+        // 拖只走一天，往后哪天都能去，往回最多到今天。
         let turn = way + flung > 0 ? 1 : -1
         if canMove(forward: turn > 0) {
             goHome?.cancel()
@@ -443,9 +450,6 @@ struct CanvasView: View {
                 focus += turn
                 pan.rebase(by: -CGFloat(turn))
             }
-        } else if turn > 0 {
-            // 已经在最后一个能去的日子上，就留在这里，橡皮筋弹回原处，不跳回今天。
-            stay()
         }
         pan.go(to: 0)
     }
@@ -663,13 +667,8 @@ struct CanvasView: View {
             .accessibilityIdentifier("settlement")
     }
 
+    /// 点了一天里的一份，可这一天现在不能花（还没轮到）：它轻轻晃一下，镜头不动。
     private func refuse() {
-        nudges[budget.today, default: 0] += 1
-        if focus != 0 { withAnimation(Motion.camera) { focus = 0 } }
-    }
-
-    /// 往后去不了：镜头停在正看着的这一天，它轻轻晃一下。
-    private func stay() {
         nudges[focusDay, default: 0] += 1
     }
 
@@ -729,6 +728,37 @@ struct CanvasView: View {
                 .accessibilityHidden(true)
         }
         .animation(Motion.portion, value: left)
+    }
+
+    /// 左上角的“‹ 今天”：只在看着以后的日子时出现。用点按手势而不用 Button，理由同回退按钮：
+    /// 从这里开始往下拖时按钮跟着画面走，Button 会在松手时当成点了一下。
+    private var todayButton: some View {
+        let shown = focus > 0 && ceremony == nil && !picking && !budget.needsSetup
+        let ink = skin.palette.ink(scheme)
+        return ZStack {
+            if shown {
+                HStack(spacing: 3) {
+                    Image(systemName: "chevron.backward")
+                        .font(.system(size: 15, weight: .semibold))
+                    Text("today.back")
+                        .font(.system(size: 16, weight: .semibold, design: .rounded))
+                }
+                .foregroundStyle(ink.opacity(0.7))
+                .padding(.leading, 10)
+                .padding(.trailing, 14)
+                .frame(height: 36)
+                .background { Capsule().fill(ink.opacity(0.07)) }
+                .contentShape(Capsule())
+                .onTapGesture(perform: backToToday)
+                .accessibilityElement(children: .ignore)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { backToToday() }
+                .accessibilityLabel("today.back.label")
+                .accessibilityIdentifier("today")
+                .transition(.opacity.combined(with: .move(edge: .leading)))
+            }
+        }
+        .animation(Motion.camera, value: shown)
     }
 
     /// 数字旁边的回退按钮：点一下，最近花掉的那份放回去，再点再退一份。没有可回退的就不出现，地方照样留着。

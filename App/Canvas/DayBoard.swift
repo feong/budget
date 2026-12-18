@@ -42,7 +42,8 @@ struct DayBoard: View, Equatable {
     /// 手指还在屏幕上。手势被系统打断时不会有松手事件，靠它收尾。
     @GestureState private var touching = false
 
-    private enum Gesturing { case idle, collecting, returning(Int), ignored }
+    /// `blocking`：按在一份上，可这一天现在不能花。松手时没怎么动才算点了一下，告诉画布；拖开了是翻页，什么都不说。
+    private enum Gesturing { case idle, collecting, returning(Int), blocking, ignored }
 
     /// 画布每次重算都会给一套新的回调，样子没变就不用跟着重算。账本变了它自己会知道。
     nonisolated static func == (a: DayBoard, b: DayBoard) -> Bool {
@@ -109,7 +110,7 @@ struct DayBoard: View, Equatable {
                     // 点在空白处什么都不发生，碰到还在的就花，碰到空位就放回。
                     begin(Touch.target(at: start, on: skin, count: count, spent: gone))
                     waitForLongPress()
-                case .collecting, .returning, .ignored: break
+                case .collecting, .returning, .blocking, .ignored: break
                 }
                 // 手指挪开超过 10 点就不算长按了。
                 if hypot(point.x - start.x, point.y - start.y) > 10 { pressing?.cancel() }
@@ -137,8 +138,7 @@ struct DayBoard: View, Equatable {
             withAnimation(Motion.touch) { held = [index] }
         case .putBack(let index): gesture = .returning(index)
         case .spend:
-            gesture = .ignored
-            blocked()
+            gesture = .blocking
         case nil: gesture = .ignored
         }
     }
@@ -206,6 +206,8 @@ struct DayBoard: View, Equatable {
             returned += 1
             withAnimation(Motion.portion) { budget.putBack(Slot(day, index)) }
             spent()
+        case .blocking where moved < 24:
+            blocked()
         default:
             withAnimation(Motion.touch) { held = [] }
         }
