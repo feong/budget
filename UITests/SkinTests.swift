@@ -1,6 +1,7 @@
 import XCTest
 
-/// 换皮肤：长按今天的画面打开，点一张卡片马上换上，页面不关，左上角返回或往右拖返回。换过以后能撤销回进来时的样子。
+/// 换皮肤：长按今天的画面打开，左右滑，停在中间的那张就换上（点旁边那张也行），页面不关，左上角返回或往右拖返回。
+/// 换过以后能撤销回进来时的样子。
 /// 只换样子，份数和金额不变；长按本身什么都不花。
 @MainActor
 final class SkinTests: XCTestCase {
@@ -70,11 +71,28 @@ final class SkinTests: XCTestCase {
         sheep.tap()
         XCTAssertTrue(sheep.isSelected)
         app.buttons["picker-undo"].tap()
-        // 回到进来时的橘子，不是上一次点的钱包。回去了撤销就收起来，页面还开着。
-        app.bring(orange)
-        XCTAssertTrue(orange.isSelected)
+        // 回到进来时的橘子，不是上一次点的钱包，橘子也挪回中间。回去了撤销就收起来，页面还开着。
+        let back = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: orange)
+        XCTAssertEqual(XCTWaiter().wait(for: [back], timeout: 3), .completed)
         XCTAssertTrue(app.buttons["picker-undo"].waitForNonExistence(timeout: 3))
         XCTAssertTrue(app.buttons["picker-back"].isHittable)
+    }
+
+    func testTheCardThatStopsInTheMiddleIsChosen() {
+        launch(seed: true)
+        board.press(forDuration: 1)
+        let orange = app.buttons["skin-orange"], blueberry = app.buttons["skin-blueberry"]
+        XCTAssertTrue(orange.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["picker-undo"].exists)
+        // 往左滑一张，不点：停在中间的蓝莓就换上了。
+        app.swipeLeft(velocity: .slow)
+        let chosen = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: blueberry)
+        XCTAssertEqual(XCTWaiter().wait(for: [chosen], timeout: 5), .completed)
+        XCTAssertFalse(orange.isSelected)
+        XCTAssertTrue(app.buttons["picker-undo"].comesUp())
+        app.buttons["picker-back"].tap()
+        XCTAssertTrue(board.comesUp())
+        XCTAssertEqual(board.value as? String, "9 份，¥189")
     }
 
     func testSwipingRightGoesBack() {

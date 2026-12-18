@@ -2,10 +2,11 @@ import BiteCore
 import BiteSkins
 import SwiftUI
 
-/// 换皮肤：长按今天的画面，今天缩成一排卡片，左右滑着挑，点一张就换上。最后一张是「每天随机」。
+/// 换皮肤：长按今天的画面，今天缩成一排卡片，左右滑着挑，像换表盘一样，停在中间的那张就是换上的样子，不用再点。
+/// 点旁边露出的那张，它会挪到中间换上。最后一张是「每天随机」。
 /// 每张卡片画的都是今天真实的份数和缺口，换了以后份数和金额不变。
 ///
-/// 和设置、改钱数那几页一样是一页：点一张马上换上、标成选中，页面不关，可以多点几种比一比。
+/// 和设置、改钱数那几页一样是一页：换上以后页面不关，可以接着滑几种比一比。
 /// 左上角返回、往右拖返回，回到打开它的地方（今天或设置）。换过以后底下出现「撤销」，回到进来时的样子。
 struct SkinPicker: View {
     /// 全部可选的样子，按这个顺序排。设置里的小圆按钮也用它。
@@ -77,7 +78,10 @@ struct SkinPicker: View {
                 .scrollIndicators(.hidden)
                 .contentMargins(.horizontal, (width - cardWidth) / 2, for: .scrollContent)
                 .scrollTargetBehavior(.viewAligned)
-                .scrollPosition(id: $position)
+                // 按中间量：停在中间的那张就是 `position`。
+                .scrollPosition(id: $position, anchor: .center)
+                // 手指松开、卡片停稳了，中间那张就换上。滑的路上不换，不然背景一路跟着闪。
+                .onScrollPhaseChange { _, phase in if phase == .idle { settle() } }
                 // 一打开就停在现在用的那张上。写成初始值时，排在前面的几张会被忽略，停在第一张。
                 .onAppear { position = Self.choices.firstIndex(of: current) }
                 .frame(height: cardWidth * 1.06 + 44)
@@ -123,11 +127,18 @@ struct SkinPicker: View {
             if leave.held { leave.go(to: 0) }
         })
         .modifier(Leaving(track: leave, width: width))
+        // 每过一张轻轻一下，像转表冠。
         .sensoryFeedback(.selection, trigger: position) { old, _ in old != nil }
-        .sensoryFeedback(.selection, trigger: current)
     }
 
-    /// 点一张：马上换上，页面不关。点的是旁边露出的那张，就把它挪到中间来。
+    /// 停在中间的那张换上。
+    private func settle() {
+        guard let position, Self.choices.indices.contains(position) else { return }
+        let choice = Self.choices[position]
+        if choice != current { choose(choice) }
+    }
+
+    /// 点一张（旁白也靠它）：马上换上，页面不关。点的是旁边露出的那张，就把它挪到中间来。
     private func pick(_ choice: SkinChoice) {
         choose(choice)
         if let index = Self.choices.firstIndex(of: choice), index != position {
