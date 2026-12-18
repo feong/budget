@@ -13,6 +13,11 @@ struct DayBoard: View, Equatable {
     var spendable: Bool
     /// 还没有正式的分法时，先按这个画。
     var draft: Plan?
+    /// 盖着（整个的橘子、合上的皮夹……）：还没轮到这一天，或者轮到了、镜头还没过来。变成 false 时打开。
+    /// 只管样子：正看着的那天要是还盖着（刚移过来，还没来得及打开），照样能花，一花就打开。
+    var closed = false
+    /// 新一天开始时，这一天（昨天）剩下的几份收进存放处。
+    var stow: Stow? = nil
     /// 按住不动一会儿：换皮肤。只有今天的画面才有。
     var longPressed: (() -> Void)? = nil
     var spent: () -> Void
@@ -40,7 +45,7 @@ struct DayBoard: View, Equatable {
     /// 画布每次重算都会给一套新的回调，样子没变就不用跟着重算。账本变了它自己会知道。
     nonisolated static func == (a: DayBoard, b: DayBoard) -> Bool {
         a.skin.id == b.skin.id && a.day == b.day && a.side == b.side && a.active == b.active
-            && a.spendable == b.spendable && a.draft == b.draft
+            && a.spendable == b.spendable && a.draft == b.draft && a.closed == b.closed && a.stow == b.stow
     }
 
     var body: some View {
@@ -71,7 +76,7 @@ struct DayBoard: View, Equatable {
 
     private func board(count: Int, gone: Set<Int>) -> some View {
         ZStack {
-            Board(skin: skin, count: count, spent: gone, held: pushedIn ? [] : Set(held), size: side)
+            Board(skin: skin, count: count, spent: gone, held: pushedIn ? [] : Set(held), size: side, closed: closed, stow: stow)
                 // 份数变了就整块换掉，不让每一瓣各自变形。旧的等新的盖上来再退，中间不会变淡。
                 .id(count)
                 .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2)),

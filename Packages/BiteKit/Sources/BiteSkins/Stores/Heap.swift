@@ -1,53 +1,57 @@
 import BiteCore
 import SwiftUI
 
-/// 零点结算时落进存放处的几份，就是那一堆里最后的 `count` 份。`down` 变成 true，它们一份接一份落到自己的位置上。
+/// 零点结算时落进存放处的几份，就是那一堆里最后的 `count` 份。`down` 变成 true，它们一份接一份从罐口（栅栏顶、柜门上沿）
+/// 落到自己的位置上，和从板子上抛过来的一份份接上。
 public struct Arrival: Equatable, Sendable {
-    var count: Int
-    var down: Bool
-    /// 从自己的位置往上多高开始落。0 就是不落，原地淡入（减弱动态效果）。
-    var height: CGFloat
+    public var count: Int
+    public var down: Bool
+    /// false 就是不落，原地淡入（减弱动态效果）。
+    public var falls: Bool
 
-    public init(count: Int, down: Bool, height: CGFloat) {
+    public init(count: Int, down: Bool, falls: Bool) {
         self.count = count
         self.down = down
-        self.height = height
+        self.falls = falls
     }
 
     /// 一份从开始落到停稳要多久。
-    private static let fall = 0.6
-    /// 一份接一份，隔多久。份数多就挨得紧一点，前后差不超过半秒。
-    private static func gap(_ count: Int) -> Double { min(0.07, 0.5 / Double(max(count - 1, 1))) }
+    public static let fall = 0.6
 
-    /// 从第一份开始落，到最后一份停稳。
-    public static func duration(_ count: Int) -> Double { fall + gap(count) * Double(max(count - 1, 0)) }
+    /// 从第一份开始落，到最后一份停稳。一份接一份隔多久和抛过来的一样，好一份份接上。
+    public static func duration(_ count: Int) -> Double { fall + Stow.gap(count) * Double(max(count - 1, 0)) }
 
     func motion(_ order: Int, of count: Int) -> Animation {
-        height > 0 ? .linear(duration: Self.fall).delay(Self.gap(count) * Double(order)) : .easeOut(duration: 0.3)
+        falls ? .linear(duration: Self.fall).delay(Stow.gap(count) * Double(order)) : .easeOut(duration: 0.3)
     }
 }
 
-/// 一份从上面落下来：越落越快，碰到了轻轻弹一下再停稳。
-private struct Fall: GeometryEffect {
+/// 一份从上面落下来：越落越快，碰到了轻轻弹一下再停稳。还没开始落的看不见，落的时候一直看得见；
+/// 不落的（减弱动态效果）原地淡入。
+private struct Fall: ViewModifier, Animatable {
     /// 0 还没开始落，1 停稳了。
     var progress: Double
     var height: CGFloat
     /// 快到的时候才往旁边挪这么多。
     var aside: CGFloat
     var spin: Double
+    /// 这一份的边长。
+    var size: CGFloat
 
     nonisolated var animatableData: Double {
         get { progress }
         set { progress = newValue }
     }
 
-    nonisolated func effectValue(size: CGSize) -> ProjectionTransform {
+    func body(content: Content) -> some View {
         let touch = 0.8, t = min(progress / touch, 1), after = max(progress - touch, 0) / (1 - touch)
-        // 从画面外落进来，进来时已经有速度了。
-        let up = height * (1 - t * (1 + t) / 2) + (height > 0 ? size.height * 0.5 * after * (1 - after) : 0)
-        return ProjectionTransform(CGAffineTransform(translationX: size.width / 2 + aside * min(up / 90, 1), y: size.height / 2 - up)
-            .rotated(by: spin * (1 - t))
-            .translatedBy(x: -size.width / 2, y: -size.height / 2))
+        // 从罐口落进来，进来时已经有速度了。
+        let up = height * (1 - t * (1 + t) / 2) + (height > 0 ? size * 0.5 * after * (1 - after) : 0)
+        content
+            .transformEffect(CGAffineTransform(translationX: size / 2 + aside * min(up / 90, 1), y: size / 2 - up)
+                .rotated(by: spin * (1 - t))
+                .translatedBy(x: -size / 2, y: -size / 2))
+            .opacity(height > 0 ? (progress > 0.001 ? 1 : 0) : progress)
     }
 }
 
@@ -75,11 +79,12 @@ struct Heap: View, Equatable {
                 Group {
                     let token = TokenView(skin: skin, size: place.size, variant: index, dim: place.dim).rotationEffect(.degrees(place.turn))
                     if let arrival, index >= resting {
+                        // 都从罐口落下来：落得越深，起点离自己越远。还没轮到的先不露出来。
+                        let height = arrival.falls ? max(place.center.y - Self.mouth(skin.store), 0) : 0
                         token
-                            .opacity(arrival.down || arrival.height > 0 ? 1 : 0)
-                            .modifier(Fall(progress: arrival.down ? 1 : 0, height: arrival.height,
+                            .modifier(Fall(progress: arrival.down ? 1 : 0, height: height,
                                            aside: skin.store == .jar ? Self.mouth(for: place) - place.center.x : 0,
-                                           spin: Self.noise(index, 7) * (skin.store == .jar ? 1.4 : 0.35)))
+                                           spin: Self.noise(index, 7) * (skin.store == .jar ? 1.4 : 0.35), size: place.size))
                             .animation(arrival.motion(index - resting, of: places.count - resting), value: arrival.down)
                     } else {
                         token
@@ -88,6 +93,15 @@ struct Heap: View, Equatable {
                 .position(place.center)
                 .zIndex(place.depth)
             }
+        }
+    }
+
+    /// 从哪里落进去，存放处自己坐标里的高度：罐口、羊圈后面的栅栏顶、保险柜门的上沿。
+    static func mouth(_ kind: StoreKind) -> CGFloat {
+        switch kind {
+        case .jar: 70
+        case .pen: 64
+        case .safe: 96
         }
     }
 

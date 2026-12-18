@@ -21,6 +21,13 @@ struct BlueberrySkin: Skin {
         return Photo(Cell("blueberry-dish-\(count)" + (scheme == .dark ? "-dark" : "")), of: dish, left: 18, top: 18, right: 40, bottom: 52)
     }
 
+    /// 还没轮到的那天，碟子上扣着一只同样的瓷盖，顶上一个小钮。轮到时盖子被拿起来移走。
+    func cover(count: Int, scheme: ColorScheme) -> Cover? {
+        let lid = rows.bounds(count: count, margin: CGSize(width: 42, height: 43))
+        return Cover(Photo(Cell("blueberry-lid-\(count)" + (scheme == .dark ? "-dark" : "")), of: lid, left: 18, top: 18, right: 60, bottom: 84),
+                     opening: .lift(Exit(offset: CGSize(width: 150, height: -230), turn: .degrees(10), scale: 1.08)))
+    }
+
     /// 往近的那一边滚出碟子，边滚边转。
     func exit(_ index: Int, of count: Int) -> Exit {
         let toLeft = index % Rows.perRow < 2

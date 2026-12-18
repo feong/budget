@@ -1,5 +1,6 @@
 // 摊开的皮夹，平放着从正上方看。外面是荔枝纹的皮，边上一道压下去的槽里走着线；里面衬着翻毛的绒。
-// 标志位 1 是口袋，2 是整个皮夹的底板，4 是桌面。参数：a、b 口袋的半宽半高，c 圆角；d 底板的半高，e 底板中心比口袋中心高多少。
+// 标志位 1 是口袋，2 是整个皮夹的底板，4 是桌面；8 是合上时盖在上面的那片皮，16 表示口袋也算底下的（拍盖子时用）。
+// 参数：a、b 口袋的半宽半高，c 圆角；d 底板的半高，e 底板中心比口袋中心高多少。
 // 世界坐标的原点在口袋正中。
 #define CEILING 30.0f
 
@@ -71,11 +72,39 @@ static float panel(float3 p, constant Shot &s, thread float &edge) {
     return d;
 }
 
+constant float FLAP_LOW = 5.4f, FLAP_HIGH = 9.6f;
+/// 合上时的盖：一片和底板一样大的皮，压在口袋和钞票上面。边上一圈线，正中压着大一号的橘子印。
+static float flap(float3 p, constant Shot &s) {
+    float2 c = p.xy - float2(0, s.e), half_ = float2(s.a, s.d);
+    float edge = box2(c, half_, s.c);
+    float d = slab(edge, p.z, FLAP_LOW, FLAP_HIGH, 2.6f);
+    if (d > 3) return d;
+    float near = 1 - smoothstep(1.0f, 3.0f, abs(d));
+    float line = seam(c, half_, s.c, 9).y, groove = exp(-line * line / 1.1f), press = crest(c / 1.35f);
+    d -= near * 0.34f * (pebble(p.xy) - 0.5f) * smoothstep(1.0f, 5.0f, -edge) * (1 - groove) * (1 - 0.8f * press);
+    return d + near * (groove * 0.75f + press * 0.9f);
+}
+
+static float flapYarn(float3 p, constant Shot &s) {
+    float2 at = seam(p.xy - float2(0, s.e), float2(s.a, s.d), s.c, 9);
+    const float pitch = 7.6f;
+    float x = at.x - pitch * round(at.x / pitch);
+    float3 q = float3(x, at.y + x * 0.10f, p.z - FLAP_HIGH + 0.075f * x * x);
+    return (length(float3(max(abs(q.x) - 2.2f, 0.0f), q.y, q.z)) - 0.82f) * 0.8f;
+}
+
+/// 下沿正中一颗黄铜按扣。
+static float snap(float3 p, constant Shot &s) {
+    float3 q = p - float3(0, s.e - s.d + 26, FLAP_HIGH - 0.6f);
+    return min(ellipsoid(q, float3(8.5f, 8.5f, 3.4f)), ellipsoid(q - float3(0, 0, 2.2f), float3(3.2f, 3.2f, 2.2f)));
+}
+
 static float scene(float3 p, constant Shot &s, constant float4 *) {
     float d = 1e5f, edge = 0;
     if (s.flags & 1) d = min(pocket(p, s), yarn(p, s));
     if (s.flags & 2) d = min(d, panel(p, s, edge));
     if (s.flags & 4) d = min(d, p.z - DESK);
+    if (s.flags & 8) d = min(d, min(flap(p, s), min(flapYarn(p, s), snap(p, s))));
     return d;
 }
 
@@ -83,9 +112,36 @@ static Matter look(float3 p, float3 n, constant Shot &s, constant float4 *) {
     Matter m;
     float edge = 0;
     float hide = s.flags & 1 ? pocket(p, s) : 1e5f, stitch = s.flags & 1 ? yarn(p, s) : 1e5f, base = s.flags & 2 ? panel(p, s, edge) : 1e5f;
-    if (s.flags & 4 && p.z - DESK < min(min(hide, stitch), base)) { m.layer = 3; m.color = 0.8f; m.spec = 0; return m; }
-    if (stitch < min(hide, base)) {
+    float leaf = s.flags & 8 ? flap(p, s) : 1e5f, thread_ = s.flags & 8 ? flapYarn(p, s) : 1e5f, button = s.flags & 8 ? snap(p, s) : 1e5f;
+    float cover = min(leaf, min(thread_, button)), below = min(min(hide, stitch), base);
+    if (s.flags & 4 && p.z - DESK < min(below, cover)) { m.layer = 3; m.color = 0.8f; m.spec = 0; return m; }
+    int front = s.flags & 16 ? 2 : 1;
+    if (cover < below) {
         m.layer = 1;
+        if (button <= min(leaf, thread_)) {
+            m.color = hex(0xD9B36C);
+            m.metal = 1;
+            m.rough = 0.28f;
+            return m;
+        }
+        if (thread_ < leaf) {
+            m.color = hex(0xF2DDBB) * mix(0.8f, 1.05f, noise3(p * 2.2f));
+            m.rough = 0.7f;
+            m.sheen = float3(0.4f);
+            return m;
+        }
+        float2 c = p.xy - float2(0, s.e);
+        float rim = -box2(c, float2(s.a, s.d), s.c), wear = fbm(float3(p.xy / 30, 2), 3);
+        float crease = pebble(p.xy) * smoothstep(1.0f, 5.0f, rim) + (1 - smoothstep(1.0f, 5.0f, rim));
+        float3 light_ = hex(0xB4703F), deep = hex(0x7E4522);
+        m.color = mix(deep, light_, saturate(crease * 0.75f + (wear - 0.5f) * 0.7f + 0.12f));
+        m.color = mix(m.color, deep, max((1 - smoothstep(0.0f, 4.0f, rim)) * 0.55f, crest(c / 1.35f) * 0.45f));
+        m.rough = mix(0.30f, 0.44f, smoothstep(1.0f, 6.0f, rim));
+        m.spec = 0.05f;
+        return m;
+    }
+    if (stitch < min(hide, base)) {
+        m.layer = front;
         m.color = hex(0xF2DDBB) * mix(0.8f, 1.05f, noise3(p * 2.2f));
         m.rough = 0.7f;
         m.sheen = float3(0.4f);
@@ -101,7 +157,7 @@ static Matter look(float3 p, float3 n, constant Shot &s, constant float4 *) {
         m.sheen = float3(0.55f, 0.45f, 0.35f);
         return m;
     }
-    m.layer = hide < base ? 1 : 2;
+    m.layer = hide < base ? front : 2;
     if (hide < base) edge = box2(p.xy, float2(s.a, s.b), s.c);
     float rim = -edge, wear = fbm(float3(p.xy / 30, 2), 3);
     float crease = pebble(p.xy) * smoothstep(1.0f, 5.0f, rim) + (1 - smoothstep(1.0f, 5.0f, rim));

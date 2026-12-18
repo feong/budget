@@ -60,6 +60,13 @@ struct OrangeSkin: Skin {
         Photo(Cell("orange-peel-\(count)"), of: CGRect(around: center, width: radius * 2, height: radius * 2), left: 22, top: 22, right: 42, bottom: 57)
     }
 
+    /// 还没轮到的那天是一整个没切开的橘子。轮到时，切下来的上半个被拿起来移走，露出切面。几瓣都是同一张。
+    /// 照片里是上半个，加上它比半个橘子多投下的那一圈影子；它更高，影子落得更远。
+    func cover(count: Int, scheme: ColorScheme) -> Cover? {
+        Cover(Photo(Cell("orange-whole"), of: CGRect(around: center, width: radius * 2, height: radius * 2), left: 22, top: 22, right: 64, bottom: 90),
+              opening: .lift(Exit(offset: CGSize(width: 170, height: -250), turn: .degrees(16), scale: 1.1)))
+    }
+
     func lift(_ index: Int, of count: Int) -> CGSize {
         let angle = middle(index, count)
         return CGSize(width: cos(angle) * 11, height: sin(angle) * 11)

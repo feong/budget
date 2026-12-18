@@ -28,6 +28,8 @@ public protocol Skin: Sendable {
     func back(count: Int, scheme: ColorScheme) -> Photo
     /// 挡在所有份前面的部分，比如钱包的袋口。
     func front(count: Int) -> Photo?
+    /// 还没轮到的那一天盖着什么：整个的橘子、合上的皮夹……轮到那天时打开。
+    func cover(count: Int, scheme: ColorScheme) -> Cover?
 
     /// 存下的堆在罐子里，相邻两份隔开的距离是一份大小的几倍。瘦长的要挨得更近，才不显得空。
     var snug: CGFloat { get }
@@ -51,6 +53,7 @@ public extension Skin {
         return away.indices.min { away[$0] < away[$1] }.flatMap { away[$0] <= limit ? $0 : nil }
     }
     func front(count: Int) -> Photo? { nil }
+    func cover(count: Int, scheme: ColorScheme) -> Cover? { nil }
     var snug: CGFloat { 0.6 }
     func lift(_ index: Int, of count: Int) -> CGSize { CGSize(width: 0, height: -7) }
 
@@ -80,6 +83,27 @@ public struct Exit: Sendable {
     }
 }
 
+/// 还没轮到的日子盖着的东西。轮到那天（前面的花完了，或者过了零点）时打开，露出底下的几份；又轮不到了就盖回去。
+public struct Cover: Sendable {
+    public enum Opening: Sendable {
+        /// 拿起来，往 `Exit` 那边拿走：橘子、石榴切开后的上半个，碟子和木盒的盖。
+        case lift(Exit)
+        /// 绕着上沿往上翻开：皮夹的盖。
+        case flip
+        /// 没有盖子，还没轮到的日子是夜里，轮到时天亮。两个颜色是夜里照在东西上的光，浅色、深色模式各一个。
+        case dawn(UInt32, UInt32)
+    }
+
+    /// 盖子的照片，连同它比底下多出来的那一点影子。天亮的没有。
+    package var photo: Photo?
+    package var opening: Opening
+
+    init(_ photo: Photo?, opening: Opening) {
+        self.photo = photo
+        self.opening = opening
+    }
+}
+
 /// 存下的放在哪：水果进玻璃罐，羊进羊圈，钞票进保险柜。
 public enum StoreKind: Sendable {
     case jar, pen, safe
@@ -91,16 +115,21 @@ public struct Palette: Sendable {
     /// 小月历等处用的代表色。
     public var accent: Color
     /// 深色模式下照在东西上的光。白的就是和白天一样。
-    var night: Color
+    var night: UInt32
 
     public init(backdrop: UInt32, dark: UInt32, accent: UInt32, night: UInt32 = 0xFFFFFF) {
         backdropLight = Color(hex: backdrop)
         backdropDark = Color(hex: dark)
         self.accent = Color(hex: accent)
-        self.night = Color(hex: night)
+        self.night = night
     }
 
-    func light(_ scheme: ColorScheme) -> Color { scheme == .dark ? night : .white }
+    public func light(_ scheme: ColorScheme) -> Color { Color(hex: scheme == .dark ? night : 0xFFFFFF) }
+    /// 照在东西上的光，拆成红绿蓝（sRGB，0…1）。
+    func lightComponents(_ scheme: ColorScheme) -> SIMD3<Double> { Self.components(scheme == .dark ? night : 0xFFFFFF) }
+    static func components(_ hex: UInt32) -> SIMD3<Double> {
+        SIMD3(Double(hex >> 16 & 255), Double(hex >> 8 & 255), Double(hex & 255)) / 255
+    }
 
     public func backdrop(_ scheme: ColorScheme) -> Color { scheme == .dark ? backdropDark : backdropLight }
     public func ink(_ scheme: ColorScheme) -> Color { Color(hex: scheme == .dark ? 0xF4EFE8 : 0x2E2A27) }

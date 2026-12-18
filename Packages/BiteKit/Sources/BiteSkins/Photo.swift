@@ -134,11 +134,13 @@ package enum Darkroom {
 }
 
 public extension Skins {
-    /// 先把一种皮肤要用的照片读好，等画面用到时就不会卡一下。`store`：连存放处的一起读。几个文件同时读。
-    static func load(_ skin: any Skin, counts: [Int], scheme: ColorScheme, store: Bool) {
+    /// 先把一种皮肤要用的照片读好，等画面用到时就不会卡一下。`store`：连存放处的一起读。`covers`：连还没轮到的日子盖着的一起读。
+    /// 几个文件同时读。
+    static func load(_ skin: any Skin, counts: [Int], scheme: ColorScheme, store: Bool, covers: Bool = false) {
         var cells = store ? skin.store.photos.map(\.cell) + [skin.token(0)] : []
         for count in Set(counts) where Board.counts.contains(count) {
             cells += [skin.back(count: count, scheme: scheme), skin.piece(0, of: count), skin.front(count: count)].compactMap { $0?.cell }
+            if covers, let cover = skin.cover(count: count, scheme: scheme)?.photo { cells.append(cover.cell) }
         }
         let files = Array(Set(cells))
         DispatchQueue.concurrentPerform(iterations: files.count) { _ = Darkroom.photo(files[$0]) }

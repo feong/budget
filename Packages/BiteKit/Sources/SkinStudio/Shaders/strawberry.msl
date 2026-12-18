@@ -1,6 +1,7 @@
 // 木砧板上的草莓，从正上方看。板上按草莓的样子挖了浅槽，像小孩的木头拼图，拿走一颗就露出来。
 // 果肉透光，籽陷在小窝里；萼片薄，光能穿过去。
-#define CEILING 46.0f
+// 标志位 1 是草莓，2 是木板，4 是桌面，8 是还没轮到时罩在板上的盒盖。
+#define CEILING (s.flags & 8 ? 66.0f : 46.0f)
 
 constant float FOOT = -15, TIP = 8, SHOULDER = 22.5f, TALL = 23, GROOVE = -6;
 /// 果身的正中离果尖（圆角的圆心）多高。落点对着这里。
@@ -143,12 +144,25 @@ static float fruits(float3 p, constant Shot &s, constant float4 *spots, thread i
     return best;
 }
 
+constant float BOX = 52;
+/// 盒盖：同样木头的一只浅盒，扣在板上把草莓罩住，把手露在外面。顶面靠左挖一道指槽。
+static float box(float3 p, constant Shot &s) {
+    float2 c = p.xy - float2(s.c, s.d), half_ = float2(s.a, s.b);
+    float d = slab(box2(c, half_, s.e), p.z, 0.4f, BOX, 6);
+    if (d > 4) return d;
+    // 指槽用胶囊挖：它的距离是准的，光线不会冲进木头里。
+    d = smax(d, -capsule(float3(c.x + half_.x - 24, c.y, p.z - BOX - 4.2f), float3(0, -9, 0), float3(0, 9, 0), 6.8f), 2);
+    if (abs(d) < 1) d += timber(p, 6).dent;
+    return d;
+}
+
 static float scene(float3 p, constant Shot &s, constant float4 *spots) {
     float d = 1e5f;
     int mine = 0; bool green = false;
     if (s.flags & 1) d = min(d, fruits(p, s, spots, mine, green));
     if (s.flags & 2) d = min(d, plank(p, s, spots));
     if (s.flags & 4) d = min(d, p.z - FOOT);
+    if (s.flags & 8) d = min(d, box(p, s));
     return d;
 }
 
@@ -156,8 +170,9 @@ static Matter look(float3 p, float3 n, constant Shot &s, constant float4 *spots)
     Matter m;
     int mine = 0; bool green = false;
     float berry = s.flags & 1 ? fruits(p, s, spots, mine, green) : 1e5f, board = s.flags & 2 ? plank(p, s, spots) : 1e5f;
-    if (s.flags & 4 && p.z - FOOT < min(berry, board)) { m.layer = 3; m.color = 0.8f; m.spec = 0; return m; }
-    if (berry < board) {
+    float lid = s.flags & 8 ? box(p, s) : 1e5f;
+    if (s.flags & 4 && p.z - FOOT < min(min(berry, board), lid)) { m.layer = 3; m.color = 0.8f; m.spec = 0; return m; }
+    if (berry < min(board, lid)) {
         float3 q = pose(p - seat(mine, s, spots), mine, s);
         m.layer = 1;
         if (green) {
@@ -184,7 +199,9 @@ static Matter look(float3 p, float3 n, constant Shot &s, constant float4 *spots)
         m.spec = 0.05f;
         return m;
     }
-    Timber w = timber(p, 2);
+    // 盒盖和木板是同样的木头，换一段纹，算在会拿走的那一层。
+    if (lid < board) m.layer = 1;
+    Timber w = timber(p, lid < board ? 6 : 2);
     float3 pale = s.h > 0 ? hex(0x8A5B3A) : hex(0xF1D3A6), deep = s.h > 0 ? hex(0x54311D) : hex(0xCF9A5E);
     m.color = mix(pale, deep, w.ring);
     m.color = mix(m.color, deep * 0.62f, w.fleck * 0.55f);

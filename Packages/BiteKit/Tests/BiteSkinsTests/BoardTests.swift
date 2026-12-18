@@ -106,8 +106,23 @@ import Testing
         var photos = [skin.back(count: count, scheme: .light), skin.back(count: count, scheme: .dark)] + skin.store.photos
         photos += (0..<count).map { skin.piece($0, of: count) }
         if let front = skin.front(count: count) { photos.append(front) }
+        // 还没轮到的日子盖着的：整个的橘子、合上的皮夹、碟子和木板的盖子。羊在夜里，不用照片。
+        photos += [ColorScheme.light, .dark].compactMap { skin.cover(count: count, scheme: $0)?.photo }
         for cell in photos.map(\.cell) + (0..<8).map { skin.token($0) } {
             #expect(Darkroom.photo(cell) != nil, "\(cell)")
+        }
+    }
+
+    /// 还没轮到的日子盖得严：这一天的每一份都在盖子底下；盖子不比板子本身占得更大（皮夹本来就比画布高一点）。
+    @Test(arguments: SkinID.allCases, Board.counts) func coversHideEveryPortion(id: SkinID, count: Int) {
+        let skin = Skins.skin(id)
+        for scheme in [ColorScheme.light, .dark] {
+            guard let photo = skin.cover(count: count, scheme: scheme)?.photo else { continue }
+            let room = CGRect(x: 0, y: 0, width: Board.side, height: Board.side).union(skin.back(count: count, scheme: scheme).subject)
+            #expect(room.contains(photo.subject), "\(photo.cell)")
+            for spot in skin.spots(count: count) {
+                #expect(photo.subject.contains(spot), "\(photo.cell) \(spot)")
+            }
         }
     }
 

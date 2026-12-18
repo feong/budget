@@ -1,6 +1,7 @@
 // 一碟蓝莓，从正上方看。碟子是带芝麻点的白釉瓷，每颗有自己的小坑，釉在坑底积得厚一点，颜色偏青。
 // 果皮上一层果霜，被手碰过的地方露出底下的深蓝；顶上一圈五瓣的小冠。
-#define CEILING 44.0f
+// 标志位 1 是果子，2 是碟子，4 是桌面，8 是还没轮到时扣在碟子上的盖。
+#define CEILING (s.flags & 8 ? 66.0f : 44.0f)
 
 constant float FOOT = -18, BERRY = 24.5f, WELL = 30, WELL_AT = 16.6f;
 
@@ -59,19 +60,32 @@ static float fruits(float3 p, constant Shot &s, constant float4 *spots) {
     return d;
 }
 
+constant float LID = 40;
+/// 盖：和碟子同样的釉，一只圆角方盒倒扣在碟子上，比碟子大一圈；肩是圆的，顶面几乎平，正中一个小钮。
+static float lid(float3 p, constant Shot &s) {
+    float2 c = p.xy - float2(s.c, s.d), half_ = float2(s.a, s.b) + 2;
+    float edge = box2(c, half_, s.e + 2);
+    // 顶面几乎是平的，和碟子一样：斜面大了，整片会映出柔光箱，像一块磨砂板。只在圆肩上亮一道。
+    float rise = LID + 1.5f * smoothstep(0.0f, min(half_.x, half_.y) * 0.9f, -edge);
+    float d = max(slab(edge, p.z, 3, LID + 1.5f, 13), (p.z - rise) * 0.8f);
+    float knob = slab(length(c) - 10.5f, p.z, rise - 2, rise + 8, 4.5f);
+    return smin(d, knob, 4);
+}
+
 static float scene(float3 p, constant Shot &s, constant float4 *spots) {
     float d = 1e5f;
     if (s.flags & 1) d = min(d, fruits(p, s, spots));
     if (s.flags & 2) d = min(d, dish(p, s, spots));
     if (s.flags & 4) d = min(d, p.z - FOOT);
+    if (s.flags & 8) d = min(d, lid(p, s));
     return d;
 }
 
 static Matter look(float3 p, float3 n, constant Shot &s, constant float4 *spots) {
     Matter m;
-    float fruit = s.flags & 1 ? fruits(p, s, spots) : 1e5f, plate = s.flags & 2 ? dish(p, s, spots) : 1e5f;
-    if (s.flags & 4 && p.z - FOOT < min(fruit, plate)) { m.layer = 3; m.color = 0.8f; m.spec = 0; return m; }
-    if (fruit < plate) {
+    float fruit = s.flags & 1 ? fruits(p, s, spots) : 1e5f, plate = s.flags & 2 ? dish(p, s, spots) : 1e5f, cover = s.flags & 8 ? lid(p, s) : 1e5f;
+    if (s.flags & 4 && p.z - FOOT < min(min(fruit, plate), cover)) { m.layer = 3; m.color = 0.8f; m.spec = 0; return m; }
+    if (fruit < min(plate, cover)) {
         int mine = 0;
         for (int i = 1; i < s.count; i++) if (length(p - seat(i, s, spots)) < length(p - seat(mine, s, spots))) mine = i;
         float3 q = pose(p - seat(mine, s, spots), mine, s), odd = float3(mine * 31.7f + s.variant * 53.1f);
@@ -88,6 +102,8 @@ static Matter look(float3 p, float3 n, constant Shot &s, constant float4 *spots)
         m.sheen = float3(0.20f, 0.24f, 0.40f) * bloom;
         return m;
     }
+    // 盖子和碟子是同样的釉，只是算在会拿走的那一层。
+    if (cover < plate) m.layer = 1;
     float pool = smoothstep(0.0f, -12.0f, p.z);
     bool night = s.h > 0;
     m.color = night ? mix(hex(0x3A3F4C), hex(0x232834), pool) : mix(hex(0xF8F6F1), hex(0xD9E5EC), pool);

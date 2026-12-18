@@ -13,26 +13,39 @@ public struct Board: View {
     var spent: Set<Int>
     var held: Set<Int>
     var size: CGFloat
+    var closed: Bool
+    var stow: Stow?
+    /// 只给 `SkinSheet` 看盖子打开到一半的样子用：盖子开到几成，不看 `closed`。
+    package var opened: Double?
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    public init(skin: any Skin, count: Int, spent: Set<Int>, held: Set<Int> = [], size: CGFloat) {
+    /// `closed`：还没轮到这一天，盖着（整个的橘子、合上的皮夹、夜里的羊）。变成 false 时打开，变回 true 时盖回去。
+    /// `stow`：零点结算时，剩下的几份收进存放处。
+    public init(skin: any Skin, count: Int, spent: Set<Int>, held: Set<Int> = [], size: CGFloat, closed: Bool = false, stow: Stow? = nil) {
         self.skin = skin
         self.count = count
         self.spent = spent
         self.held = held
         self.size = size
+        self.closed = closed
+        self.stow = stow
     }
 
     public var body: some View {
         let spots = skin.spots(count: count)
         // 还没有分法时一份都没有，画一个最少份数的空盘子。
         let laid = min(max(count, Self.counts.lowerBound), Self.counts.upperBound)
+        let cover = skin.cover(count: laid, scheme: scheme)
+        let open = opened ?? (closed ? 0 : 1)
+        // 剩下的按先后排好，一份接一份收走。
+        let kept = (0..<count).filter { !spent.contains($0) }
         ZStack {
             PhotoView(photo: skin.back(count: laid, scheme: scheme))
             ForEach(0..<count, id: \.self) { index in
-                PhotoView(photo: skin.piece(index, of: count))
+                let piece = skin.piece(index, of: count)
+                PhotoView(photo: piece)
                     .modifier(Departure(
                         gone: spent.contains(index),
                         held: held.contains(index),
@@ -40,14 +53,221 @@ public struct Board: View {
                         lift: skin.lift(index, of: count),
                         anchor: UnitPoint(x: spots[index].x / Self.side, y: spots[index].y / Self.side)
                     ))
+                    .modifier(stowing(index, at: spots[index], piece: piece, order: kept.firstIndex(of: index), of: kept.count))
             }
             if let front = skin.front(count: laid) { PhotoView(photo: front) }
+            if let cover, let photo = cover.photo {
+                PhotoView(photo: photo)
+                    .modifier(Unveil(progress: open, opening: cover.opening, subject: photo.subject, still: reduceMotion))
+                    .transaction(value: closed) { $0.animation = Cover.motion(cover.opening, still: reduceMotion) }
+            }
         }
         .frame(width: Self.side, height: Self.side)
-        .colorMultiply(skin.palette.light(scheme))
+        .modifier(Daylight(progress: open, night: cover?.night(scheme), day: skin.palette.lightComponents(scheme), warm: scheme == .light))
+        // 只有天亮的要整块板一起变；别的皮肤不碰这次的动画，同时在动的几份照样用自己的。
+        .transaction(value: closed) { if let cover, cover.night(scheme) != nil { $0.animation = Cover.motion(cover.opening, still: reduceMotion) } }
         .scaleEffect(size / Self.side)
         .frame(width: size, height: size)
     }
+
+    /// 零点结算时，剩下的第 `order` 份往存放处去。还在的才收，花掉的早就不在了。
+    private func stowing(_ index: Int, at spot: CGPoint, piece: Photo, order: Int?, of kept: Int) -> some ViewModifier {
+        guard let stow, let order else { return Tossing(progress: 0, from: spot, to: spot, scale: 1, spin: 0, still: false, delay: 0) }
+        // 落点在罐口里散开一点，不全挤在同一处。
+        let to = CGPoint(x: stow.target.x + (spot.x - Self.side / 2) * 0.22, y: stow.target.y)
+        let scale = stow.size / max(piece.subject.width, piece.subject.height, 1)
+        return Tossing(progress: stow.gone ? 1 : 0, from: spot, to: to, scale: scale, spin: index % 2 == 0 ? 38 : -38,
+                       still: stow.still, delay: Double(order) * Stow.gap(kept))
+    }
+}
+
+/// 零点结算：一天剩下的几份一份接一份抛进存放处。`gone` 变成 true 时开始抛。
+public struct Stow: Equatable, Sendable {
+    /// 抛到哪里，用这块板的画布坐标（边长 `Board.side`），可以在板子外面。
+    public var target: CGPoint
+    /// 到了那里有多大，也是画布上的长度。
+    public var size: CGFloat
+    public var gone: Bool
+    /// 减弱动态效果：不抛，原地淡掉。
+    public var still: Bool
+
+    public init(target: CGPoint, size: CGFloat, gone: Bool, still: Bool) {
+        self.target = target
+        self.size = size
+        self.gone = gone
+        self.still = still
+    }
+
+    /// 一份从出手到进存放处要多久。
+    public static let flight = 0.55
+    /// 一份接一份，隔多久。份数多就挨得紧一点，前后差不超过半秒。
+    public static func gap(_ count: Int) -> Double { min(0.08, 0.5 / Double(max(count - 1, 1))) }
+    /// 从第一份出手，到最后一份进去。
+    public static func duration(_ count: Int) -> Double { flight + gap(count) * Double(max(count - 1, 0)) }
+}
+
+public extension View {
+    /// 零点结算时抛进存放处的一份：`gone` 变成 true 时，从 `from` 往上一扬，再落到 `to`，越飞越小，到了就淡掉。
+    /// 两个点都用这个画面自己的坐标。等 `delay` 秒才出手。`still`：不飞，原地淡掉。
+    func tossed(_ gone: Bool, from: CGPoint, to: CGPoint, scale: CGFloat, spin: Double, still: Bool, delay: Double = 0) -> some View {
+        modifier(Tossing(progress: gone ? 1 : 0, from: from, to: to, scale: scale, spin: spin, still: still, delay: delay))
+    }
+}
+
+/// 抛出去的一份：像真的往下丢，先扬起来一点，越落越快。
+private struct Tossing: ViewModifier {
+    var progress: Double
+    var from: CGPoint
+    var to: CGPoint
+    var scale: CGFloat
+    var spin: Double
+    var still: Bool
+    var delay: Double
+
+    func body(content: Content) -> some View {
+        content
+            .modifier(Toss(progress: progress, from: from, to: to, scale: scale, spin: spin, still: still))
+            .animation((still ? Animation.easeOut(duration: 0.3) : .linear(duration: Stow.flight)).delay(delay), value: progress)
+    }
+}
+
+private struct Toss: ViewModifier, Animatable {
+    var progress: Double
+    var from: CGPoint
+    var to: CGPoint
+    var scale: CGFloat
+    var spin: Double
+    var still: Bool
+
+    nonisolated var animatableData: Double {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let t = CGFloat(min(max(progress, 0), 1))
+        let dx = to.x - from.x, dy = to.y - from.y
+        // 出手时往上的速度，和照着它落到终点要的重力。
+        let up = -max(70, abs(dy) * 0.32), fall = 2 * (dy - up)
+        let shift = still ? CGSize.zero : CGSize(width: dx * t, height: up * t + fall * t * t / 2)
+        let size = still ? 1 : 1 + (scale - 1) * t * t * (3 - 2 * t)
+        let turn = still ? 0 : spin * Double(t) * .pi / 180
+        // 最后一小段才淡掉，像是掉进去了。
+        let fade = still ? t : min(max((t - 0.8) / 0.2, 0), 1)
+        content
+            .transformEffect(CGAffineTransform(translationX: from.x + shift.width, y: from.y + shift.height)
+                .rotated(by: turn).scaledBy(x: size, y: size).translatedBy(x: -from.x, y: -from.y))
+            .opacity(1 - Double(fade))
+    }
+}
+
+extension Cover {
+    /// 打开、盖回去用的动画。不回弹：盖子不会掀过头再落回来。
+    static func motion(_ opening: Opening, still: Bool) -> Animation {
+        if still { return .easeOut(duration: 0.35) }
+        switch opening {
+        case .lift: return .timingCurve(0.45, 0, 0.25, 1, duration: 0.85)
+        case .flip: return .timingCurve(0.4, 0, 0.3, 1, duration: 0.75)
+        case .dawn: return .easeInOut(duration: 1.1)
+        }
+    }
+
+    /// 打开要多久，好排在后面的动画等它。
+    public var duration: Double {
+        switch opening {
+        case .lift: 0.85
+        case .flip: 0.75
+        case .dawn: 1.1
+        }
+    }
+
+    /// 夜里照在东西上的光。只有天亮的有。
+    func night(_ scheme: ColorScheme) -> SIMD3<Double>? {
+        guard case .dawn(let light, let dark) = opening else { return nil }
+        return Palette.components(scheme == .dark ? dark : light)
+    }
+}
+
+/// 盖子打开到几成：0 盖着，1 打开了，打开了就不画。打开和盖回去是同一段动画的正反两个方向，随时能掉头。
+private struct Unveil: ViewModifier, Animatable {
+    var progress: Double
+    var opening: Cover.Opening
+    /// 盖子本身在画布上占的地方。
+    var subject: CGRect
+    /// 减弱动态效果：不动，只是淡掉。
+    var still: Bool
+
+    nonisolated var animatableData: Double {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let p = min(max(progress, 0), 1)
+        if p < 0.999 {
+            if still {
+                content.opacity(1 - p)
+            } else {
+                switch opening {
+                case .lift(let exit): lifted(content, p, exit)
+                case .flip: flipped(content, p)
+                case .dawn: content
+                }
+            }
+        }
+    }
+
+    private var middle: UnitPoint { UnitPoint(x: subject.midX / Board.side, y: subject.midY / Board.side) }
+
+    /// 先往上拿起来一点（放大、离开底下），再往旁边拿走，越走越快，走远了才淡掉。
+    private func lifted(_ content: Content, _ p: Double, _ exit: Exit) -> some View {
+        let rise = smooth(p / 0.3), away = pow(smooth((p - 0.12) / 0.88), 1.5)
+        return content
+            .scaleEffect(1 + 0.05 * rise + (exit.scale - 1) * away, anchor: middle)
+            .rotationEffect(exit.turn * away, anchor: middle)
+            .offset(x: exit.offset.width * away - 3 * rise, y: exit.offset.height * away - 5 * rise)
+            .opacity(1 - smooth((p - 0.5) / 0.45))
+    }
+
+    /// 绕着上沿翻起来：下沿朝看的人抬起、越翻越暗，翻过去就看不见了。
+    private func flipped(_ content: Content, _ p: Double) -> some View {
+        let angle = 96 * p
+        return content
+            .brightness(-0.28 * sin(angle * .pi / 180))
+            // 透视别太重：重了，翻起一点时下沿凑近镜头，整片看着比皮夹还长。
+            .rotation3DEffect(.degrees(angle), axis: (x: 1, y: 0, z: 0), anchor: UnitPoint(x: middle.x, y: subject.minY / Board.side),
+                              perspective: 0.18)
+            .opacity(1 - smooth((p - 0.62) / 0.3))
+    }
+}
+
+/// 照在整块板上的光：没轮到的日子是夜里（`night`），轮到时天亮。没有夜里的皮肤一直是白天。
+/// 浅色模式下天亮时先泛一点暖。
+private struct Daylight: ViewModifier, Animatable {
+    var progress: Double
+    var night: SIMD3<Double>?
+    var day: SIMD3<Double>
+    var warm: Bool
+
+    nonisolated var animatableData: Double {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let p = min(max(progress, 0), 1)
+        var light = day
+        if let night {
+            light = night + (day - night) * p
+            if warm { light += SIMD3(0.10, 0.02, -0.10) * sin(p * .pi) }
+        }
+        return content.colorMultiply(Color(.sRGB, red: light.x, green: light.y, blue: light.z))
+    }
+}
+
+private func smooth(_ x: Double) -> Double {
+    let t = min(max(x, 0), 1)
+    return t * t * (3 - 2 * t)
 }
 
 /// 每一份始终留在画面树里，只改变它的位置和透明度。

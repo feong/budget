@@ -1,6 +1,7 @@
 // 剖开的石榴，从正上方看。外皮是带斑的红，里面奶油色的瓤隔成一格格，每粒籽嵌在自己的小窝里。
 // 籽像宝石：光折进去，被染成红的，里面隐约一颗浅色的核。
-#define CEILING 34.0f
+// 标志位 1 是籽，2 是下半个，4 是桌面，8 是还没剖开时的上半个。
+#define CEILING (s.flags & 8 ? 134.0f : 34.0f)
 #define HAS_CORE
 
 // 参数：a 是籽的半径。
@@ -112,12 +113,31 @@ static float husk(float3 p, constant Shot &s, constant float4 *spots, thread flo
     return d;
 }
 
+/// 没剖开时的上半个：和下半个一样的皮，切口磨一点圆角。小冠长在下半个上，在北边露出来。
+static float dome(float3 p) {
+    float2 at = p.xy + float2(0, 10);
+    float3 c = float3(at, p.z + 20);
+    float len = length(c);
+    // 六道棱往顶上慢慢收平：石榴是横躺着的，从上面看是它的侧面，不会有棱汇成的一个尖。
+    float a = atan2(at.y, at.x), side = length(at) / max(len, 1.0f);
+    float wide = RIM + (1.1f * cos(a * 6 + 0.4f) + 0.5f * cos(a * 2 - 0.9f)) * side * side;
+    float ball = len - wide;
+    float out = ball;
+    // 皮上的起伏按表面上对应的那一点来算，沿着半径不变，正上方看下去的光线才不会冲进皮里。
+    if (abs(ball) < 3) {
+        float3 on = c * (wide / max(len, 1.0f)) - float3(0, 10, 20);
+        out += (fbm(on * 0.35f, 3) - 0.5f) * 0.9f * (1 - smoothstep(1.5f, 3.0f, abs(ball)));
+    }
+    return roundmax(out, -p.z, 2.5f);
+}
+
 static float scene(float3 p, constant Shot &s, constant float4 *spots) {
     float d = 1e5f, depth = 0;
     int mine = 0;
     if (s.flags & 1) d = min(d, gems(p, s, spots, mine));
     if (s.flags & 2) d = min(d, husk(p, s, spots, depth));
     if (s.flags & 4) d = min(d, p.z - FLOOR);
+    if (s.flags & 8) d = min(d, dome(p));
     return d;
 }
 
@@ -126,7 +146,21 @@ static Matter look(float3 p, float3 n, constant Shot &s, constant float4 *spots)
     int mine = 0;
     float depth = 0;
     float fruit = s.flags & 1 ? gems(p, s, spots, mine) : 1e5f, rind = s.flags & 2 ? husk(p, s, spots, depth) : 1e5f;
-    if (s.flags & 4 && p.z - FLOOR < min(fruit, rind)) { m.layer = 3; m.color = 0.8f; m.spec = 0; return m; }
+    float top = s.flags & 8 ? dome(p) : 1e5f;
+    if (s.flags & 4 && p.z - FLOOR < min(min(fruit, rind), top)) { m.layer = 3; m.color = 0.8f; m.spec = 0; return m; }
+    if (top < min(fruit, rind)) {
+        // 和下半个外面的皮同一种红。下半个只露出一圈边，斑驳看着像纹理；正对着看就要平一些：
+        // 大片的深浅，一点晒出来的橙黄，细纹和浅色的小点都淡。
+        float broad = fbm(p * 0.045f + 3, 3), blush = fbm(p * 0.02f + 11, 3), grain = fbm(p * 0.22f, 4), speck = fbm(p * 0.9f + 7, 2);
+        m.layer = 1;
+        m.color = mix(hex(0xB01C24), hex(0xD63A31), smoothstep(0.28f, 0.75f, broad));
+        m.color = mix(m.color, hex(0xD8683A), smoothstep(0.55f, 0.85f, blush) * 0.5f);
+        m.color *= mix(0.93f, 1.05f, grain);
+        m.color = mix(m.color, hex(0xF0A552), smoothstep(0.66f, 0.82f, speck) * 0.35f);
+        m.rough = 0.32f;
+        m.spec = 0.05f;
+        return m;
+    }
     if (fruit < rind) {
         m.kind = CLEAR;
         m.layer = 1;

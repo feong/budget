@@ -28,6 +28,11 @@ struct SheepSkin: Skin {
         Photo(Cell("sheep-meadow-\(count)"), of: rows.bounds(count: count, margin: CGSize(width: 37, height: 52)), left: 22, top: 36, right: 36, bottom: 46)
     }
 
+    /// 羊没有盖子：还没轮到的那天是夜里，羊都在，只是暗，轮到时天亮。深色模式本来就是月光，夜里再暗一些。
+    func cover(count: Int, scheme: ColorScheme) -> Cover? {
+        Cover(nil, opening: .dawn(0x5B6A93, 0x3A4766))
+    }
+
     /// 往右上方一跃，越过上沿的栅栏。
     func exit(_ index: Int, of count: Int) -> Exit {
         Exit(offset: CGSize(width: 64, height: -190), turn: .degrees(-14), scale: 0.8)

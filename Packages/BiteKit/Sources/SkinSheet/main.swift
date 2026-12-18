@@ -22,6 +22,18 @@ struct Sheet: View {
                     }
                 }
             }
+            // 还没轮到的日子：盖着、打开到三成、打开到六成。
+            HStack(spacing: 24) {
+                ForEach([0.0, 0.3, 0.6], id: \.self) { opened in
+                    VStack(spacing: 4) {
+                        covered(count: 5, opened: opened)
+                        Text(opened == 0 ? "closed" : "\(Int(opened * 100))%")
+                            .font(.system(size: 20, weight: .semibold, design: .rounded))
+                            .foregroundStyle(skin.palette.ink(scheme))
+                    }
+                }
+                covered(count: 9, opened: 0)
+            }
             HStack(spacing: 40) {
                 ForEach([4, 40, 160], id: \.self) { saved in
                     StoreView(skin: skin, portions: saved)
@@ -33,6 +45,12 @@ struct Sheet: View {
         .padding(40)
         .background(skin.palette.backdrop(scheme))
         .environment(\.colorScheme, scheme)
+    }
+
+    private func covered(count: Int, opened: Double) -> some View {
+        var board = Board(skin: skin, count: count, spent: [], size: 260, closed: true)
+        board.opened = opened
+        return board
     }
 }
 

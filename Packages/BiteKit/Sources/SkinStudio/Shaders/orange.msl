@@ -1,5 +1,6 @@
 // 横切开的半个橘子，从正上方看。皮上有油胞，瓤是海绵似的白，每一瓣里是一粒粒往中心收的果粒，透光、带水。
-#define CEILING 12.0f
+// 标志位 1 是果粒，2 是下半个的皮，4 是桌面，8 是还没切开时的上半个：一整块带油胞的皮，顶上是蒂。
+#define CEILING (s.flags & 8 ? 136.0f : 12.0f)
 
 constant float RIM = 148, FLOOR = -40;
 
@@ -60,20 +61,76 @@ static float peel(float3 p, Slice c) {
     return d;
 }
 
+/// 顶上的蒂：贴着皮的一小片五角的萼。返回离它多远，`star` 是离五角的边多远。
+static float calyx(float3 p, thread float &star) {
+    float r = length(p.xy), a = atan2(p.y, p.x);
+    star = r - (6.5f + 6.5f * pow(0.5f + 0.5f * cos(a * 5 + 0.4f), 2.0f));
+    float hug = length(p - float3(0, 0, -20)) - (RIM + 0.6f);
+    return roundmax(star, abs(hug) - 0.8f, 0.5f);
+}
+
+/// 没切开时的上半个：和下半个一样的皮，切口磨一点圆角；顶上是蒂，萼中间一截短梗。
+static float cap(float3 p) {
+    float3 c = p - float3(0, 0, -20);
+    float len = length(c), ball = len - RIM;
+    float out = ball;
+    // 油胞按球面上对应的那一点来挖：沿着半径方向深浅不变。正上方往下看的光线就是沿着半径走的，
+    // 坑要是跟着高低变，光线会冲进皮里，那一点照不到灯，成了一个个黑点。
+    if (abs(ball) < 4) {
+        float3 on = c * (RIM / max(len, 1.0f)) + float3(0, 0, -20);
+        out += 0.55f * (1 - smoothstep(0.10f, 0.46f, pits(on / 4.6f, 0.8f))) * (1 - smoothstep(2.0f, 4.0f, abs(ball)));
+    }
+    float d = roundmax(out, -p.z, 2.5f);
+    if (p.z > 110) {
+        float star = 0, top = RIM - 20;
+        d = min(d, calyx(p, star));
+        d = smin(d, capsule(p, float3(0, 0, top - 1), float3(0.7f, -0.5f, top + 3.4f), 2.1f), 0.8f);
+    }
+    return d;
+}
+
 static float scene(float3 p, constant Shot &s, constant float4 *) {
     Slice c = slice(p.xy, s.count, 0);
     float d = 1e5f;
     if (s.flags & 1) d = min(d, pieces(p, s.variant ? slice(p.xy, s.count, s.variant) : c));
     if (s.flags & 2) d = min(d, peel(p, c));
     if (s.flags & 4) d = min(d, p.z - FLOOR);
+    if (s.flags & 8) d = min(d, cap(p));
     return d;
+}
+
+/// 上半个的皮：和下半个同样的橙色，大片地深浅不匀，蒂旁边一圈偏黄绿。
+static Matter capLook(float3 p) {
+    Matter m;
+    m.layer = 1;
+    float top = RIM - 20, star = 0, sepal = p.z > 110 ? calyx(p, star) : 1e5f;
+    if (length(p.xy) < 3.2f && p.z > top - 0.5f) {
+        m.color = mix(hex(0x6B5232), hex(0x8A6E45), noise3(p * 1.3f));
+        m.rough = 0.7f;
+        m.spec = 0.03f;
+        return m;
+    }
+    if (sepal < 0.3f && star < 0.6f) {
+        m.color = mix(hex(0x56602A), hex(0x7C7236), noise3(p * 0.9f));
+        m.rough = 0.55f;
+        m.spec = 0.04f;
+        return m;
+    }
+    float grain = fbm(p * 0.5f, 3), patch = fbm(p * 0.035f + 3, 3);
+    m.color = mix(hex(0xF26A04), hex(0xFF860F), grain);
+    m.color = mix(m.color, hex(0xFF9726), smoothstep(0.45f, 0.80f, patch) * 0.45f);
+    m.color = mix(m.color, hex(0xE3962E), (1 - smoothstep(10.0f, 26.0f, length(p.xy))) * smoothstep(top - 8, top - 2, p.z) * 0.6f);
+    m.rough = 0.34f;
+    m.spec = 0.05f;
+    return m;
 }
 
 static Matter look(float3 p, float3 n, constant Shot &s, constant float4 *) {
     Matter m;
     Slice c = slice(p.xy, s.count, 0), mine = s.variant ? slice(p.xy, s.count, s.variant) : c;
-    float fruit = s.flags & 1 ? pieces(p, mine) : 1e5f, rind = s.flags & 2 ? peel(p, c) : 1e5f;
-    if (s.flags & 4 && p.z - FLOOR < min(fruit, rind)) { m.layer = 3; m.color = 0.8f; m.spec = 0; return m; }
+    float fruit = s.flags & 1 ? pieces(p, mine) : 1e5f, rind = s.flags & 2 ? peel(p, c) : 1e5f, top = s.flags & 8 ? cap(p) : 1e5f;
+    if (s.flags & 4 && p.z - FLOOR < min(min(fruit, rind), top)) { m.layer = 3; m.color = 0.8f; m.spec = 0; return m; }
+    if (top < min(fruit, rind)) return capLook(p);
     if (fruit < rind) {
         Pulp k = pulp(mine);
         float tint = hash12(k.id + mine.id * 7.3f);

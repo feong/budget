@@ -23,6 +23,13 @@ struct StrawberrySkin: Skin {
         return Photo(Cell("strawberry-board-\(count)" + (scheme == .dark ? "-dark" : "")), of: board, left: 18, top: 18, right: 58, bottom: 46)
     }
 
+    /// 还没轮到的那天，木板上罩着一只同样木头的盒盖，把手露在外面，盖上挖一道指槽。轮到时盒盖被拿起来移走。
+    func cover(count: Int, scheme: ColorScheme) -> Cover? {
+        let board = rows.bounds(count: count, margin: CGSize(width: 33, height: 48))
+        return Cover(Photo(Cell("strawberry-lid-\(count)" + (scheme == .dark ? "-dark" : "")), of: board, left: 18, top: 18, right: 60, bottom: 84),
+                     opening: .lift(Exit(offset: CGSize(width: 150, height: -230), turn: .degrees(10), scale: 1.08)))
+    }
+
     /// 像被手指捏起来：往上抬、微微变大、淡出。
     func exit(_ index: Int, of count: Int) -> Exit {
         Exit(offset: CGSize(width: index % 2 == 0 ? 14 : -14, height: -150),

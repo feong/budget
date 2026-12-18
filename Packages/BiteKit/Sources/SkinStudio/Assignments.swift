@@ -31,7 +31,8 @@ import SwiftUI
     // MARK: 怎么拍
 
     private struct Part {
-        static let piece: UInt32 = 1, holder: UInt32 = 2, desk: UInt32 = 4
+        /// `cover` 是还没轮到的日子盖着的东西：整个的橘子和石榴的上半个、皮夹的盖、碟子和木板的盖。
+        static let piece: UInt32 = 1, holder: UInt32 = 2, desk: UInt32 = 4, cover: UInt32 = 8
     }
 
     /// 画布坐标换成场景里的坐标：原点在画布正中，y 往上。
@@ -118,6 +119,12 @@ import SwiftUI
                 }
             }))
         }
+        // 没切开的上半个，和它比半个橘子多投下的影子。几瓣都一样，拍一张。
+        if let whole = skin.cover(count: Board.counts.lowerBound, scheme: .light)?.photo {
+            var shot = Shot()
+            shot.count = 8
+            list.append(Assignment(file: whole.cell.file, cells: [piece("orange", whole, shot, [], flags: Part.holder | Part.desk, adding: Part.cover)]))
+        }
         return list + [tokens(skin, "segment", reach: 26) { index in
             var shot = Shot()
             shot.variant = Int32(index)
@@ -166,7 +173,18 @@ import SwiftUI
                 return holder("blueberry", dish, shot, place(skin.spots(count: count)))
             }
         }
-        return dishes + [fruits(skin, "blueberry"), tokens(skin, "blueberry", reach: 25.5) { index in
+        // 扣在碟子上的盖，和它投下的影子。
+        let lids = Board.counts.flatMap { count in
+            [ColorScheme.light, .dark].compactMap { scheme -> Assignment? in
+                guard let lid = skin.cover(count: count, scheme: scheme)?.photo else { return nil }
+                var shot = slab(skin.back(count: count, scheme: scheme).subject, corner: 40)
+                shot.count = Int32(count)
+                shot.h = scheme == .dark ? 1 : 0
+                return Assignment(file: lid.cell.file, cells: [piece("blueberry", lid, shot, place(skin.spots(count: count)),
+                                                                   flags: Part.holder | Part.desk, adding: Part.cover, samples: 128)])
+            }
+        }
+        return dishes + lids + [fruits(skin, "blueberry"), tokens(skin, "blueberry", reach: 25.5) { index in
             var shot = Shot()
             shot.count = 1
             shot.variant = Int32(index)
@@ -187,7 +205,19 @@ import SwiftUI
                 return holder("strawberry", board, shot, place(skin.spots(count: count)))
             }
         }
-        return boards + [fruits(skin, "strawberry"), tokens(skin, "strawberry", reach: 31) { index in
+        // 罩在板上的盒盖，和它投下的影子。
+        let lids = Board.counts.flatMap { count in
+            [ColorScheme.light, .dark].compactMap { scheme -> Assignment? in
+                guard let lid = skin.cover(count: count, scheme: scheme)?.photo else { return nil }
+                var shot = slab(skin.back(count: count, scheme: scheme).subject, corner: 30)
+                shot.count = Int32(count)
+                shot.f = 1
+                shot.h = scheme == .dark ? 1 : 0
+                return Assignment(file: lid.cell.file, cells: [piece("strawberry", lid, shot, place(skin.spots(count: count)),
+                                                                   flags: Part.holder | Part.desk, adding: Part.cover, samples: 128)])
+            }
+        }
+        return boards + lids + [fruits(skin, "strawberry"), tokens(skin, "strawberry", reach: 31) { index in
             var shot = Shot()
             shot.count = 1
             shot.variant = Int32(index)
@@ -218,7 +248,17 @@ import SwiftUI
                 return piece("pomegranate", centered(photo, at: center), shot, place([center]), samples: 320)
             })
         }
-        return husks + seeds + [tokens(skin, "pomegranate", reach: 23, samples: 400) { index in
+        // 没剖开的上半个，和它比半个石榴多投下的影子。几粒都一样，拍一张。
+        var whole: [Assignment] = []
+        let five = 5
+        if let cover = skin.cover(count: five, scheme: .light)?.photo {
+            var shot = Shot()
+            shot.count = Int32(five)
+            shot.a = Float(skin.piece(0, of: five).subject.width / 2)
+            whole.append(Assignment(file: cover.cell.file, cells: [piece("pomegranate", cover, shot, place(skin.spots(count: five)),
+                                                                         flags: Part.holder | Part.desk, adding: Part.cover)]))
+        }
+        return husks + seeds + whole + [tokens(skin, "pomegranate", reach: 23, samples: 400) { index in
             var shot = Shot()
             shot.count = 1
             shot.variant = Int32(index + 20)
@@ -284,6 +324,12 @@ import SwiftUI
             shot.d = Float(wallet.height / 2)
             shot.e = Float(pocket.midY - wallet.midY)
             list.append(holder("cash", back.moved(by: move), shot, []))
+            // 合上时的盖。几张大小一样的皮夹共用一张，拍一次就够。
+            if let cover = skin.cover(count: count, scheme: .light)?.photo, !list.contains(where: { $0.file == cover.cell.file }) {
+                list.append(Assignment(file: cover.cell.file, cells: [
+                    piece("cash", cover.moved(by: move), shot, [], flags: Part.piece | Part.holder | Part.desk | 16, adding: Part.cover, samples: 192),
+                ]))
+            }
             // 口袋只有一张，拍一次就够。
             if count == Board.counts.lowerBound {
                 list.append(Assignment(file: front.cell.file, cells: [

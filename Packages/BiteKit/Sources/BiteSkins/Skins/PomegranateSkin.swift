@@ -58,6 +58,12 @@ struct PomegranateSkin: Skin {
         Photo(Cell("pomegranate-husk-\(count)"), of: CGRect(around: center, width: radius * 2, height: radius * 2), left: 24, top: 40, right: 44, bottom: 54)
     }
 
+    /// 还没轮到的那天是一整个没剖开的石榴。轮到时，剖下来的上半个被拿起来移走。小冠长在下半个上，一直在。几粒都是同一张。
+    func cover(count: Int, scheme: ColorScheme) -> Cover? {
+        Cover(Photo(Cell("pomegranate-whole"), of: CGRect(around: center, width: radius * 2, height: radius * 2), left: 22, top: 22, right: 64, bottom: 90),
+              opening: .lift(Exit(offset: CGSize(width: 170, height: -250), turn: .degrees(16), scale: 1.1)))
+    }
+
     /// 从组中心往外、往上蹦出去。
     func exit(_ index: Int, of count: Int) -> Exit {
         let spot = spots(count: count)[index], middle = group(index, of: count)

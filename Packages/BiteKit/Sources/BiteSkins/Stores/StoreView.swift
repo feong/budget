@@ -58,6 +58,13 @@ public struct StoreView: View {
     private static func anchor(_ x: CGFloat, _ y: CGFloat) -> UnitPoint {
         UnitPoint(x: x / size.width, y: y / size.height)
     }
+
+    /// 零点结算时东西从哪里进去（罐口、羊圈后面的栅栏顶、柜门上沿），和装了 `portions` 份时落进去的一份有多大。
+    /// 都是存放处自己的坐标（`size` 那么大的画布）。从外面抛过来的，飞到这里正好接上里面往下落的。
+    public static func entry(for skin: any Skin, portions: Int) -> (point: CGPoint, size: CGFloat) {
+        let places = Heap.places(min(max(portions, 1), Heap.mostDrawn), of: skin)
+        return (CGPoint(x: size.width / 2, y: Heap.mouth(skin.store)), places.last?.size ?? 30)
+    }
 }
 
 extension StoreKind {

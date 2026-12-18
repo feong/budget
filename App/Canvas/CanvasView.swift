@@ -17,8 +17,8 @@ struct CanvasView: View {
     /// 手指正在左右拖，或刚拖完一小会儿。这时两边露出的几天不当作被点了：快速一甩手指可能还停在旁边那块上，
     /// 按钮会以为是点，跳到能花的那天，和拖动的换一天叠在一起，镜头就多跳一格。
     @State private var paging = false
-    /// 往后去不了时，被拒的那一天轻轻晃一下。按第几天各记各的次数，只有被拒的那块会晃。
-    @State private var nudges: [Int: Int] = [:]
+    /// 往后去不了时，被拒的那一天轻轻晃一下。按哪一天各记各的次数，只有被拒的那块会晃。
+    @State private var nudges: [Day: Int] = [:]
     /// 点数字旁边的按钮回退了几次，只用来触发手感。
     @State private var undone = 0
     /// 设置的最后一步正在试的分法。今天的橘子先按它来画，点"开始"后还是同一个橘子。
@@ -29,8 +29,16 @@ struct CanvasView: View {
     @State private var picking = false
     /// 镜头停在哪：今天、存放处、设置、改每天的钱、改分成几份。
     @State private var screen = Screen.today
-    /// 正在播的零点结算。
-    @State private var settling: Settling?
+    /// 新一天第一次打开时正在播的那一段，见 `beginNewDay`。
+    @State private var ceremony: Ceremony?
+    @State private var ceremonyRun: Task<Void, Never>?
+    /// 存放处的盖子（羊圈的门、柜门）开着：新一天收昨天剩下的时候。
+    @State private var lidOpen = false
+    /// 最近一次落进存放处的几份。播完了也留着：换成不落的画法时，罐口那几份会闪一下。
+    @State private var landing: Arrival?
+    /// 轮到了、镜头也去过的以后的日子。轮到了也先盖着，镜头移过去才打开；打开过的一直开着，又轮不到它时才盖回去。
+    @State private var revealed: Set<Day> = []
+    @State private var revealing: Task<Void, Never>?
     /// 镜头在今天（0）和存放处（1）之间的位置。今天、存放处和罐子都只看它。
     @State private var rise = Track()
     /// 镜头在存放处（0）和设置（1）之间的位置，像镜头往右移：存放处整页往左走，设置从右边跟进来。
@@ -46,8 +54,8 @@ struct CanvasView: View {
     @State private var swipeIgnored = false
 
     private var skin: any Skin { Skins.skin((draftSkin ?? budget.ledger.skin).skin(on: budget.today)) }
-    /// 今天和后面两天的份数。照片按它们提前读好。
-    private var counts: [Int] { (0...2).map { budget.ledger.portions(on: budget.today + $0) } }
+    /// 今天、后面两天和昨天的份数。照片按它们提前读好：昨天的在新一天收剩下的时候露面。
+    private var counts: [Int] { [0, 1, 2, -1].map { budget.ledger.portions(on: budget.today + $0) } }
     private var focusDay: Day { budget.today + focus }
 
     var body: some View {
@@ -69,6 +77,11 @@ struct CanvasView: View {
                         .padding(40)
                 } else {
                     ZStack { days(side: side, in: size) }
+                        // 镜头停到刚轮到的那天上，它才打开。又轮不到的（回退了前面的），下次轮到时也要等镜头过去。
+                        .onChange(of: focus) { _, now in reveal(budget.today + now) }
+                        .onChange(of: budget.ledger.openDay(today: budget.today)) { _, open in
+                            revealed = revealed.filter { $0 <= (open ?? budget.today) }
+                        }
                         // 挑皮肤时，今天的画面缩小退开，让位给一排卡片。
                         .scaleEffect(picking ? 0.82 : 1)
                         .opacity(picking ? 0 : 1)
@@ -143,16 +156,10 @@ struct CanvasView: View {
                         }
                     }
                 }
-                if let settling {
-                    SettleView(skin: skin, dropped: settling.dropped, days: settling.days, after: settling.after,
-                               amount: settling.amount) {
-                        withAnimation(.easeOut(duration: 0.25)) {
-                            budget.settle()
-                            self.settling = nil
-                        }
-                    }
-                    .transition(.opacity)
-                    .zIndex(3)
+                if let ceremony, ceremony.dropped > 0, !budget.unreadable {
+                    // 在罐子后面飞，进罐口时像是掉了进去。
+                    strays(ceremony, in: size).zIndex(1.4)
+                    catcher(ceremony).zIndex(3)
                 }
             }
             // 上下拖：今天往上拖出存放处，存放处往下拖回今天，画面跟着手指走，松手看拖了多远、甩得多快决定去留。
@@ -174,18 +181,20 @@ struct CanvasView: View {
             budget.refresh()
         }
         .onChange(of: budget.today) {
-            focus = 0
-            checkSettlement()
+            if ceremony == nil { focus = 0 }
+            revealed = revealed.filter { $0 > budget.today }
+            beginNewDay()
         }
-        .onAppear(perform: checkSettlement)
-        .sensoryFeedback(.impact(weight: .medium), trigger: picking) { _, now in now }
-        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: undone)
+        .onAppear(perform: beginNewDay)
+        // 在存放处、设置里，或者正挑皮肤时跨过了零点：回到今天再播。
+        .onChange(of: screen == .today && !picking) { _, back in if back { beginNewDay() } }
+        .modifier(Feel(picking: picking, undone: undone, landed: landing?.down ?? false, lidOpen: lidOpen))
         // 退到后台时系统可能把读好的照片清掉，回来再读一遍；都还在的话几乎不花时间。
         .task(id: [skin.id.rawValue, "\(scheme)", "\(phase == .background)"] + counts.map(String.init)) {
             if phase != .background { await warmUp() }
         }
         .task(id: picking) { if picking { await warmUpStores() } }
-        .task(id: settling == nil && !budget.needsSetup) { await setUpPages() }
+        .task(id: ceremony == nil && !budget.needsSetup) { await setUpPages() }
         .alert("problem.title", isPresented: $budget.saveFailed) {
             Button("problem.ok") {}
         } message: {
@@ -196,7 +205,7 @@ struct CanvasView: View {
     /// 在后台把照片读好：先读正在用的皮肤，歇一下再读别的，长按换皮肤时一排卡片才能马上出来。
     private func warmUp() async {
         let mine = skin, counts = counts, scheme = scheme
-        await Task.detached(priority: .userInitiated) { Skins.load(mine, counts: counts, scheme: scheme, store: true) }.value
+        await Task.detached(priority: .userInitiated) { Skins.load(mine, counts: counts, scheme: scheme, store: true, covers: true) }.value
         try? await Task.sleep(for: .seconds(1))
         for id in SkinID.allCases where id != mine.id && !Task.isCancelled {
             await Task.detached(priority: .utility) { Skins.load(Skins.skin(id), counts: [counts[0]], scheme: scheme, store: false) }.value
@@ -214,7 +223,7 @@ struct CanvasView: View {
     /// 刚打开时先只画今天，歇一会儿再摆存放处，再歇一会儿摆设置：不耽误打开，也不和设置流程、零点结算的动画抢时间。
     /// 还没摆好就要用到的，`drag`、`move`、`turn` 会马上摆。
     private func setUpPages() async {
-        guard settling == nil, !budget.needsSetup else { return }
+        guard ceremony == nil, !budget.needsSetup else { return }
         for ready in [$storeReady, $settingsReady] where !ready.wrappedValue {
             repeat { try? await Task.sleep(for: .milliseconds(700)) } while rise.moving && !Task.isCancelled
             if Task.isCancelled { return }
@@ -225,21 +234,24 @@ struct CanvasView: View {
     // MARK: 几天并排
 
     private func days(side: CGFloat, in size: CGSize) -> some View {
-        let settingUp = budget.needsSetup
-        return ForEach(max(0, focus - 1)...(focus + 2), id: \.self) { ahead in
-            let day = budget.today + ahead
-            DayBoard(skin: skin, day: day, side: side, active: ahead == focus, spendable: spendable(day), draft: draft,
-                     longPressed: ahead == 0 ? { pickSkin() } : nil) {
+        let settingUp = budget.needsSetup, today = budget.today
+        // 平时过去的日子不显示。新一天收昨天剩下的时候，昨天也摆出来。
+        // 按日子认每一块：午夜时正看着的那块原地不动，变成昨天；右边露出的明天变成今天。
+        let first = (ceremony?.dropped ?? 0) > 0 ? -1 : 0, stow = stow(side: side, in: size)
+        return ForEach((max(first, focus - 1)...(focus + 2)).map { today + $0 }, id: \.self) { day in
+            let ahead = day - today
+            DayBoard(skin: skin, day: day, side: side, active: ahead == focus && first == 0, spendable: spendable(day), draft: draft,
+                     closed: sealed(day), stow: ahead < 0 ? stow : nil, longPressed: ahead == 0 ? { pickSkin() } : nil) {
                 afterSpending(on: ahead)
             } blocked: {
                 refuse()
             }
             .equatable()
-            .phaseAnimator([0, -7, 6, -3, 0], trigger: nudges[ahead, default: 0]) { view, x in
+            .phaseAnimator([0, -7, 6, -3, 0], trigger: nudges[day, default: 0]) { view, x in
                 view.offset(x: x)
             } animation: { _ in .spring(duration: 0.14, bounce: 0) }
             .overlay {
-                if abs(ahead - focus) == 1 {
+                if abs(ahead - focus) == 1, ahead >= 0, ceremony == nil {
                     Button { if !paging { look(towards: ahead) } } label: { Color.clear.contentShape(Rectangle()) }
                         .accessibilityLabel(ahead > focus ? "board.next" : "board.back")
                         .accessibilityIdentifier(ahead > focus ? "next-day" : "previous-day")
@@ -262,7 +274,7 @@ struct CanvasView: View {
     /// 能不能从这里开始左右拖。两边露出的几天和板子上下的空白都算。
     /// 正看着的板子上是花钱的地方，还有剩的时候不算；花完了，上面没什么可花，就和空白一样能左右拖。
     private func canSlide(from start: CGPoint, size: CGSize, side: CGFloat) -> Bool {
-        guard screen == .today, !picking, settling == nil, !budget.needsSetup, !budget.unreadable else { return false }
+        guard screen == .today, !picking, ceremony == nil, !budget.needsSetup, !budget.unreadable else { return false }
         return !touchesPortion(start, size: size, side: side)
     }
 
@@ -294,6 +306,27 @@ struct CanvasView: View {
         budget.ledger.openDay(today: budget.today) == day
     }
 
+    /// 这一天现在盖着：还没轮到的日子；轮到了、镜头还没去过的以后的日子；新的一天刚开始、还没打开的今天。
+    /// 花过的就是打开过的（比如在小组件上花的），不再盖着。
+    private func sealed(_ day: Day) -> Bool {
+        guard !budget.needsSetup else { return false }
+        let today = budget.today, ledger = budget.ledger, fresh = ledger.spentIndexes(on: day).isEmpty
+        if ceremony != nil, day == today, fresh { return true }
+        if day > (ledger.openDay(today: today) ?? today) { return true }
+        return day > today && fresh && !revealed.contains(day)
+    }
+
+    /// 镜头移到一个轮到了、还盖着的日子上：等镜头差不多到了再打开，一次只动一样。还没到就又走开了，就不打开。
+    private func reveal(_ day: Day) {
+        revealing?.cancel()
+        guard sealed(day), day > budget.today, day <= (budget.ledger.openDay(today: budget.today) ?? budget.today) else { return }
+        revealing = Task {
+            try? await Task.sleep(for: .seconds(0.35))
+            guard !Task.isCancelled, focusDay == day else { return }
+            revealed.insert(day)
+        }
+    }
+
     private func look(towards ahead: Int) {
         goHome?.cancel()
         guard ahead > focus else {
@@ -318,7 +351,7 @@ struct CanvasView: View {
 
     /// 能不能从这里开始上下拖。今天的板子上是花钱的地方，不算。
     private func canPull(from start: CGPoint, size: CGSize, side: CGFloat) -> Bool {
-        guard !picking, settling == nil, !budget.needsSetup, !budget.unreadable else { return false }
+        guard !picking, ceremony == nil, !budget.needsSetup, !budget.unreadable else { return false }
         switch screen {
         case .today:
             let center = size.height * 0.385
@@ -433,36 +466,172 @@ struct CanvasView: View {
         reduceMotion ? .opacity : .move(edge: edge).combined(with: .opacity)
     }
 
-    // MARK: 零点结算
+    // MARK: 新的一天
 
-    private struct Settling {
+    /// 新一天第一次打开时的那一段：镜头从昨天开始，昨天剩下的几份一份接一份抛进存放处，盖子盖上，镜头回到今天，
+    /// 今天的这一份打开（橘子切开、皮夹打开……）。隔了几天才打开的，昨天以前存下的从屏幕左边飞进来，合起来只播一次。
+    /// 3 秒以内播完，点一下就跳过。什么都没存下的，今天的直接打开。
+    private struct Ceremony {
+        /// 这次收进去几份，合并了几天，收完以后存放处里（这一期）有几份，这几天存下的钱。
         var dropped: Int
         var days: Int
         var after: Int
         var amount: String
+        /// 其中昨天板子上还剩的几份。
+        var left: Int
+        /// 已经往存放处抛了。
+        var tossed = false
+
+        var caption: Text {
+            days == 1 ? Text("settle.yesterday \(dropped)") : Text("settle.days \(days) \(dropped)")
+        }
+
+        /// 从左边飞进来的：昨天以前存下的，最多画这么多。
+        var strays: Int { min(max(dropped - left, 0), 12) }
     }
 
-    /// 新一天第一次打开时播结算。这几天什么都没存下，就不播，直接记下。
-    private func checkSettlement() {
-        guard settling == nil, let pending = budget.unsettled else { return }
-        let since = pending.since, dropped = pending.portions
-        guard dropped > 0 else { return budget.settle() }
-        let ledger = budget.ledger, today = budget.today
-        let start = ledger.plan(on: today)?.period(containing: today).start
-        let amount = ledger.saved(since: since, before: today).amount
-        settling = Settling(dropped: dropped, days: today - since,
+    /// 新一天第一次看到今天的画面时开始。在存放处、设置里，或者正挑皮肤时先不播，回到今天再播。
+    private func beginNewDay() {
+        guard ceremony == nil, screen == .today, !picking, let pending = budget.unsettled else { return }
+        let ledger = budget.ledger, today = budget.today, plan = ledger.plan(on: today)
+        // 什么都没存下，今天也已经在小组件上花过（不用打开）：没什么可播的，直接记下。
+        guard pending.portions > 0 || ledger.spentIndexes(on: today).isEmpty else { return budget.settle() }
+        let start = plan?.period(containing: today).start
+        goHome?.cancel()
+        let next = Ceremony(dropped: pending.portions, days: today - pending.since,
                             after: ledger.saved(since: start, before: today).portions,
-                            amount: amount.money(ledger.plan(on: today)?.currency ?? "CNY"))
+                            amount: ledger.saved(since: pending.since, before: today).amount.money(plan?.currency ?? "CNY"),
+                            left: min(ledger.left(on: today - 1), pending.portions))
+        // 不带动画：有存下的，镜头从昨天开始，罐子里要落进去的几份先藏起来。上一次落进去的不会再飞回罐口。
+        var quiet = Transaction()
+        quiet.disablesAnimations = true
+        withTransaction(quiet) {
+            ceremony = next
+            focus = next.dropped > 0 ? -1 : 0
+            if next.dropped > 0 { landing = Arrival(count: next.dropped, down: false, falls: !reduceMotion) }
+        }
+        ceremonyRun?.cancel()
+        ceremonyRun = Task { await playNewDay() }
+    }
+
+    private func playNewDay() async {
+        #if DEBUG
+        guard await wait(DebugLaunch.hold) else { return }
+        #endif
+        guard let start = ceremony else { return }
+        guard start.dropped > 0 else {
+            // 什么都没存下：停一下，让人看见今天还盖着，再打开。
+            guard await wait(0.35) else { return }
+            return finishNewDay()
+        }
+        if reduceMotion {
+            // 减弱动态效果：不抛、不落、不开盖子。昨天的几份原地淡掉，罐子里的淡入，镜头直接换到今天。
+            withAnimation(.easeOut(duration: 0.3)) {
+                ceremony?.tossed = true
+                landing?.down = true
+            }
+            guard await wait(0.9) else { return }
+            return finishNewDay()
+        }
+        // 盖子掀开一点就开始抛。第一份快到罐口时，罐子里接着往下落，一份份接上。
+        // 最后一份进了罐口，镜头回今天；罐子里落得差不多了盖上盖子；镜头快到了，今天的打开。
+        let toss = 0.25, fall = toss + Stow.flight * 0.85
+        let thrown = toss + Stow.duration(max(start.left, start.strays)), fallen = fall + Arrival.duration(start.dropped)
+        let shut = max(thrown + 0.05, fallen - 0.25), pan = thrown + 0.1, open = max(pan + 0.35, shut)
+        let steps: [(at: Double, run: () -> Void)] = [
+            (0, { withAnimation(Motion.close) { lidOpen = true } }),
+            (toss, { ceremony?.tossed = true }),
+            (fall, { landing?.down = true }),
+            (shut, { withAnimation(Motion.close) { lidOpen = false } }),
+            (pan, { withAnimation(Motion.camera) { focus = 0 } }),
+        ]
+        var now = 0.0
+        for step in steps.sorted(by: { $0.at < $1.at }) {
+            guard await wait(step.at - now) else { return }
+            now = step.at
+            step.run()
+        }
+        guard await wait(open - now) else { return }
+        finishNewDay()
+    }
+
+    /// 等一会儿。被跳过了就返回 false。
+    private func wait(_ seconds: Double) async -> Bool {
+        if seconds > 0 { try? await Task.sleep(for: .seconds(seconds)) }
+        return !Task.isCancelled && ceremony != nil
+    }
+
+    /// 播完了，或者被点掉：盖子盖上，镜头回到今天，今天的打开，昨天的淡掉，记下播过了。
+    private func finishNewDay() {
+        guard ceremony != nil else { return }
+        ceremonyRun?.cancel()
+        if lidOpen { withAnimation(Motion.close) { lidOpen = false } }
+        if landing?.down == false { withAnimation(.easeOut(duration: 0.3)) { landing?.down = true } }
+        if focus != 0 { withAnimation(reduceMotion ? nil : Motion.camera) { focus = 0 } }
+        withAnimation(.easeOut(duration: 0.3)) { ceremony = nil }
+        budget.settle()
+    }
+
+    /// 昨天剩下的往哪里抛：存放处的入口（罐子只露出一截时），换成昨天那块板子自己的坐标。那时它在正中间。
+    private func stow(side: CGFloat, in size: CGSize) -> Stow? {
+        guard let ceremony, ceremony.dropped > 0 else { return nil }
+        let entry = StoreView.entry(for: skin, portions: max(ceremony.after, ceremony.dropped))
+        let mouth = jarPoint(entry.point, in: size), scale = side / Board.side
+        let corner = CGPoint(x: (size.width - side) / 2, y: size.height * 0.385 - side / 2)
+        return Stow(target: CGPoint(x: (mouth.x - corner.x) / scale, y: (mouth.y - corner.y) / scale),
+                    size: entry.size * Haul.peek / scale, gone: ceremony.tossed, still: reduceMotion)
+    }
+
+    /// 存放处画布上的一点，镜头停在今天、罐子只在底下露出一截时，在屏幕上的哪里。
+    private func jarPoint(_ point: CGPoint, in size: CGSize) -> CGPoint {
+        CGPoint(x: size.width / 2 + (point.x - StoreView.size.width / 2) * Haul.peek,
+                y: size.height + Haul.drop + (point.y - StoreView.size.height / 2) * Haul.peek)
+    }
+
+    /// 隔了几天才打开：昨天以前存下的从屏幕左边飞进存放处。减弱动态效果时不飞，罐子里照样淡入。
+    private func strays(_ ceremony: Ceremony, in size: CGSize) -> some View {
+        let count = reduceMotion ? 0 : ceremony.strays
+        let entry = StoreView.entry(for: skin, portions: max(ceremony.after, ceremony.dropped))
+        let mouth = jarPoint(entry.point, in: size), token = entry.size * Haul.peek
+        return ZStack {
+            ForEach(0..<count, id: \.self) { index in
+                let from = CGPoint(x: -token, y: size.height * (0.22 + 0.05 * CGFloat(index % 6)))
+                let to = CGPoint(x: mouth.x + CGFloat(index % 3 - 1) * token * 0.3, y: mouth.y)
+                TokenView(skin: skin, size: token, variant: index)
+                    .position(from)
+                    .tossed(ceremony.tossed, from: from, to: to, scale: 1, spin: index % 2 == 0 ? 40 : -40, still: false,
+                            delay: Stow.gap(count) * Double(index))
+            }
+        }
+        .colorMultiply(skin.palette.light(scheme))
+        .frame(width: size.width, height: size.height)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    /// 播的时候盖在最上面：点哪里都是跳过。旁白读出这几天存下多少。
+    private func catcher(_ ceremony: Ceremony) -> some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .ignoresSafeArea()
+            .onTapGesture(perform: finishNewDay)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(ceremony.caption)
+            .accessibilityValue(Text(verbatim: ceremony.amount))
+            .accessibilityHint("settle.skip")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction(.default, finishNewDay)
+            .accessibilityIdentifier("settlement")
     }
 
     private func refuse() {
-        nudges[0, default: 0] += 1
+        nudges[budget.today, default: 0] += 1
         if focus != 0 { withAnimation(Motion.camera) { focus = 0 } }
     }
 
     /// 往后去不了：镜头停在正看着的这一天，它轻轻晃一下。
     private func stay() {
-        nudges[focus, default: 0] += 1
+        nudges[focusDay, default: 0] += 1
     }
 
     /// 用了后面的日子，停一会儿让人看清缺口，再回到今天。
@@ -491,7 +660,9 @@ struct CanvasView: View {
 
     private var reading: some View {
         let ledger = budget.ledger
-        let left = ledger.left(on: focusDay)
+        // 新一天收昨天剩下的时候（镜头还在昨天），读的是这几天存下的。
+        let saving = focus < 0 ? ceremony : nil
+        let left = saving?.dropped ?? ledger.left(on: focusDay)
         let ink = skin.palette.ink(scheme)
         // 旁白已经在板子上读过份数和金额，这里的字都不再读，只留回退按钮。
         return VStack(spacing: 0) {
@@ -506,7 +677,7 @@ struct CanvasView: View {
                     .accessibilityHidden(true)
                 undoButton(ink)
             }
-            Text(ledger.leftAmount(on: focusDay).money(ledger.plan(on: focusDay)?.currency ?? "CNY"))
+            Text(verbatim: saving?.amount ?? ledger.leftAmount(on: focusDay).money(ledger.plan(on: focusDay)?.currency ?? "CNY"))
                 .font(.system(size: 19, weight: .medium, design: .rounded))
                 .foregroundStyle(ink.opacity(0.55))
                 .contentTransition(.numericText())
@@ -523,7 +694,7 @@ struct CanvasView: View {
 
     /// 数字旁边的回退按钮：点一下，最近花掉的那份放回去，再点再退一份。没有可回退的就不出现，地方照样留着。
     private func undoButton(_ ink: Color) -> some View {
-        let shown = budget.lastSpent != nil
+        let shown = budget.lastSpent != nil && ceremony == nil
         return ZStack {
             if shown {
                 // 和罐口一样用点按手势而不用 Button：从这里开始往上拖时，按钮跟着画面一起走，一直在手指底下，
@@ -550,7 +721,9 @@ struct CanvasView: View {
     @ViewBuilder private var caption: some View {
         let ledger = budget.ledger
         let used = ledger.borrowed(today: budget.today)
-        if focus == 1 {
+        if focus < 0, let ceremony {
+            ceremony.caption
+        } else if focus == 1 {
             Text("day.tomorrow")
         } else if focus > 1 {
             Text(focusDay.utcDate, format: Date.FormatStyle(timeZone: .gmt).month().day().weekday())
@@ -573,7 +746,9 @@ struct CanvasView: View {
         let saved = budget.ledger.saved(since: period?.start, before: budget.today)
         // 点罐口也能进存放处。用点按手势而不用 Button：从罐子上开始拖时，Button 会在松手时再算一次点按，
         // 又调一次 `go(.store)`，打断松手后那段动画；按下时还会变暗。点按手势一拖动就不算了。
-        return StoreView(skin: skin, portions: saved.portions)
+        // 正赶上新的一期时，这一期里还没有收进来的几份，也照样先看着它们落进去。
+        return StoreView(skin: skin, portions: ceremony.map { max($0.after, $0.dropped) } ?? saved.portions,
+                         open: lidOpen && !reduceMotion, arrival: landing)
             .contentShape(Rectangle())
             .onTapGesture { go(.store) }
             .accessibilityElement(children: .ignore)
@@ -584,6 +759,22 @@ struct CanvasView: View {
             .accessibilityLabel("store.open")
             .accessibilityIdentifier("store")
             .accessibilityHidden(away)
+    }
+}
+
+/// 手感：长按打开挑皮肤时重一点，回退时轻一点；新一天收昨天剩下的时候，落进存放处轻轻一下，盖子盖上重一点。
+private struct Feel: ViewModifier {
+    var picking: Bool
+    var undone: Int
+    var landed: Bool
+    var lidOpen: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .sensoryFeedback(.impact(weight: .medium), trigger: picking) { _, now in now }
+            .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: undone)
+            .sensoryFeedback(.impact(weight: .light), trigger: landed) { _, now in now }
+            .sensoryFeedback(.impact(weight: .medium), trigger: lidOpen) { was, now in was && !now }
     }
 }
 
@@ -614,19 +805,23 @@ private struct Haul: ViewModifier {
     /// 存放处里的空位。
     var slot: CGRect
 
+    /// 镜头在今天时罐子缩到多大，中心在屏幕底下多远。
+    static let peek: CGFloat = 0.86, drop: CGFloat = 78
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         // 减弱动态效果时，点按钮进出不移动，直接换位置。
         let at = reduceMotion && !rise.riding ? rise.end : rise.at
         let aside = reduceMotion && !side.riding ? 0 : side.at * size.width
-        let peek: CGFloat = 0.86, full = slot.height / StoreView.size.height
+        let peek = Self.peek, full = slot.height / StoreView.size.height
         content
             // 罐子里的每一份、玻璃、盖子合成一层来挪，和 `Page` 一样。
             .compositingGroup()
             .scaleEffect(peek + (full - peek) * at)
-            .position(x: size.width / 2, y: size.height + 78)
-            .transformEffect(CGAffineTransform(translationX: (slot.midX - size.width / 2) * at - aside, y: (slot.midY - 78 - size.height) * at))
+            .position(x: size.width / 2, y: size.height + Self.drop)
+            .transformEffect(CGAffineTransform(translationX: (slot.midX - size.width / 2) * at - aside,
+                                               y: (slot.midY - Self.drop - size.height) * at))
             .opacity(reduceMotion ? 1 - side.at : 1)
     }
 }
