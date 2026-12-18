@@ -24,6 +24,8 @@ struct CanvasView: View {
     @State private var nudges: [Day: Int] = [:]
     /// 点数字旁边的按钮回退了几次，只用来触发手感。
     @State private var undone = 0
+    /// 这一次连着花的到点了（最后一份过了一分钟）就加一，让数字下面那行再看一次。账没变，画面不会自己重算。
+    @State private var purchaseCheck = 0
     /// 设置的最后一步正在试的分法。今天的橘子先按它来画，点"开始"后还是同一个橘子。
     @State private var draft: Plan?
     /// 设置最后一步正在试的皮肤。点"开始"时才记进账本。
@@ -780,8 +782,8 @@ struct CanvasView: View {
         // 新一天收昨天剩下的时候（镜头还在昨天），读的是这几天存下的。
         let saving = focus < 0 ? ceremony : nil
         let left = saving?.dropped ?? ledger.left(on: focusDay)
-        let ink = skin.palette.ink(scheme)
-        // 旁白已经在板子上读过份数和金额，这里的字都不再读，只留回退按钮。
+        let ink = skin.palette.ink(scheme), purchase = self.purchase
+        // 旁白已经在板子上读过份数和金额，这里只读板子上没有的：一份多少钱、这一次花了多少，还有回退按钮。
         return VStack(spacing: 0) {
             HStack(spacing: 10) {
                 // 左边空出和按钮一样宽的地方，数字才在正中间。数字占的宽度固定，从 10 变成 9 时按钮不动。
@@ -794,19 +796,61 @@ struct CanvasView: View {
                     .accessibilityHidden(true)
                 undoButton(ink)
             }
-            Text(verbatim: saving?.amount ?? ledger.leftAmount(on: focusDay).money(ledger.plan(on: focusDay)?.currency ?? "CNY"))
-                .font(.system(size: 19, weight: .medium, design: .rounded))
-                .foregroundStyle(ink.opacity(0.55))
-                .contentTransition(.numericText())
-                .accessibilityHidden(true)
-            caption
+            amountLine(saving: saving?.amount, ink: ink)
+            caption(purchase: purchase)
                 .font(.system(size: 15, weight: .medium, design: .rounded))
-                .foregroundStyle(ink.opacity(0.55))
+                .foregroundStyle(ink.opacity(purchase == nil ? 0.55 : 0.8))
+                .contentTransition(.numericText())
                 .frame(height: 22)
                 .padding(.top, 6)
-                .accessibilityHidden(true)
+                // 这一次花了多少，板子上没有读，这里读出来；别的提示照旧不读。
+                .accessibilityHidden(purchase == nil)
+                .accessibilityIdentifier("purchase")
         }
         .animation(Motion.portion, value: left)
+        .animation(Motion.portion, value: purchase)
+        // 最后一份过了一分钟，到点再看一次，那一行就收起来。又花了、退了一份，账一变就重新等。
+        .task(id: budget.currentPurchase?.ends) {
+            guard let ends = budget.currentPurchase?.ends else { return }
+            try? await Task.sleep(for: .seconds(max(0, budget.seconds(until: ends)) + 0.05))
+            if !Task.isCancelled { purchaseCheck += 1 }
+        }
+    }
+
+    /// 刚才这一次连着点掉的一共多少钱，只在看着今天时显示。一次花钱常常要连着点好几份：
+    /// 离上一份不到一分钟就算同一次（`Ledger.purchaseGap`），提前用了明天的也接着算。回退一份就少一份的钱，全退完就没有了。
+    /// 只写金额，不写几份。
+    private var purchase: String? {
+        _ = purchaseCheck
+        guard focus == 0, ceremony == nil, let current = budget.currentPurchase else { return nil }
+        return current.amount.money(budget.ledger.currency ?? "CNY")
+    }
+
+    /// 数字下面那行：还剩多少钱，后面是那天一份多少钱。新一天收昨天剩下的时候是这几天存下的。
+    private func amountLine(saving: String?, ink: Color) -> some View {
+        let ledger = budget.ledger, plan = ledger.plan(on: focusDay)
+        let currency = plan?.currency ?? "CNY"
+        let left = ledger.leftAmount(on: focusDay).money(currency)
+        let each = plan.map { $0.portion(on: focusDay) }.flatMap { $0 > 0 ? $0.money(currency) : nil }
+        return Group {
+            if let saving {
+                Text(verbatim: saving)
+            } else if let each {
+                Text("reading.amount \(left) \(each)")
+            } else {
+                Text(verbatim: left)
+            }
+        }
+        .font(.system(size: 19, weight: .medium, design: .rounded))
+        .foregroundStyle(ink.opacity(0.55))
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .contentTransition(.numericText())
+        // 还剩多少板子上已经读过，这里只读一份多少钱。
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(each.map { Text("reading.portion \($0)") } ?? Text(verbatim: ""))
+        .accessibilityHidden(saving != nil || each == nil)
+        .accessibilityIdentifier("portion")
     }
 
     /// 左上角的“‹ 今天”：只在看着以后的日子时出现。用点按手势而不用 Button，理由同回退按钮：
@@ -866,11 +910,14 @@ struct CanvasView: View {
         .animation(Motion.portion, value: shown)
     }
 
-    @ViewBuilder private var caption: some View {
+    @ViewBuilder private func caption(purchase: String?) -> some View {
         let ledger = budget.ledger
         let used = ledger.borrowed(today: budget.today)
         if focus < 0, let ceremony {
             ceremony.caption
+        } else if let purchase {
+            // 刚花完的这一次比“已用明天几份”“点右边”这些提示要紧，先占着这一行，过一分钟再让回去。
+            Text("purchase.now \(purchase)")
         } else if focus == 1 {
             Text("day.tomorrow")
         } else if focus > 1 {

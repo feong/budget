@@ -69,6 +69,33 @@ final class StoreTests: XCTestCase {
         expect("9 份，¥189")
     }
 
+    /// 月历上点一天，看那天几点花了多少：连着点的几份合成一次，只写金额。
+    func testTappingADayShowsWhenTheMoneyWasSpent() {
+        launch()
+        wedge(0).tap()
+        wedge(1).tap()
+        expect("7 份，¥147")
+        app.buttons["store"].tap()
+        XCTAssertTrue(total.comesUp())
+
+        // 示例数据里 15 日中午连着花了 2 份。
+        app.descendants(matching: .any)["day-2026-12-15"].tap()
+        let list = app.descendants(matching: .any)["day-purchases"]
+        XCTAssertTrue(list.waitForExistence(timeout: 3))
+        XCTAssertTrue(list.staticTexts["花了 ¥42"].exists)
+        XCTAssertTrue(list.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH '12:00' AND label CONTAINS '¥42'")).firstMatch.exists)
+        snapshot("day-purchases")
+        app.tap() // 点外面收起来
+        XCTAssertFalse(list.waitForExistence(timeout: 1.5))
+
+        // 今天刚才连着点的两份也是一次。
+        app.descendants(matching: .any)["day-2026-12-16"].tap()
+        XCTAssertTrue(list.waitForExistence(timeout: 3))
+        XCTAssertTrue(list.staticTexts["花了 ¥42"].exists)
+        // 每一次是一行，读出来是时刻和金额。
+        XCTAssertEqual(list.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '¥'")).count, 2, "两份合成一次：顶上一共花了多少，下面一行")
+    }
+
     private func openSettings() {
         app.buttons["store"].tap()
         XCTAssertTrue(app.buttons["settings"].comesUp())

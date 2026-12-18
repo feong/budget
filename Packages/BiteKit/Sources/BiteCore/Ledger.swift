@@ -11,6 +11,15 @@ public struct Slot: Hashable, Codable, Sendable {
     }
 }
 
+/// 连着点掉的几份，算一次花钱。
+public struct Purchase: Hashable, Sendable {
+    /// 按点下去的先后。
+    public var slots: [Slot]
+    /// 第一份和最后一份点下去的时刻。
+    public var start: Date
+    public var end: Date
+}
+
 /// 全部状态：用过的分法，和哪天的第几份在什么时候花掉了。其余数字都由此算出。
 public struct Ledger: Equatable, Codable, Sendable {
     /// 第 2 版起分法按一天几份记，花掉的时刻精确到毫秒。第 1 版的账本照样读得懂，读进来就算第 2 版；
@@ -143,6 +152,53 @@ public struct Ledger: Equatable, Codable, Sendable {
     public mutating func undo(today: Day) -> Slot? {
         guard let slot = lastSpent(today: today), putBack(slot, today: today) else { return nil }
         return slot
+    }
+
+    // MARK: 一次花了多少
+
+    /// 一次花钱常常要连着点好几份。连着点：每份离上一份不到这么多秒，就算同一次。
+    public static let purchaseGap: TimeInterval = 60
+
+    /// 某一天的份是在哪几次花掉的，从早到晚。连着点的几份合成一次（见 `purchaseGap`）。
+    /// 提前用掉的那几份记的是真正点下去的时刻，可能在前面的日子。
+    public func purchases(on day: Day) -> [Purchase] {
+        Self.group(moments(on: day))
+    }
+
+    /// 刚才这一次连着花掉的：今天和以后的份里最近的一次，最后一份离 `now` 也不到 `purchaseGap`。
+    /// 回退的份已经不在账上，所以退一份这一次就少一份，全退完就没有了。
+    public func currentPurchase(today: Day, now: Date) -> Purchase? {
+        let slots = spent.keys.filter { $0 >= today }.flatMap(moments(on:))
+        guard let last = Self.group(slots).last, now.timeIntervalSince(last.end) < Self.purchaseGap else { return nil }
+        return last
+    }
+
+    /// 那天花掉的每一份和点下去的时刻。
+    private func moments(on day: Day) -> [(slot: Slot, at: Date)] {
+        guard let times = spent[day] else { return [] }
+        return spentIndexes(on: day).compactMap { index in
+            guard let at = times[index] else { return nil }
+            return (slot: Slot(day, index), at: at)
+        }
+    }
+
+    /// 几份一共多少钱。每份按它那天一份的钱算：跨了发薪日的两天，一份不一样大。
+    public func amount(of slots: [Slot]) -> Decimal {
+        slots.reduce(0) { $0 + (plan(on: $1.day)?.portion(on: $1.day) ?? 0) }
+    }
+
+    /// 按时刻排好，离上一份不到 `purchaseGap` 的并进上一次。
+    static func group(_ slots: [(slot: Slot, at: Date)]) -> [Purchase] {
+        var result: [Purchase] = []
+        for (slot, at) in slots.sorted(by: { ($0.at, $0.slot.day, $0.slot.index) < ($1.at, $1.slot.day, $1.slot.index) }) {
+            if let last = result.last, at.timeIntervalSince(last.end) < purchaseGap {
+                result[result.count - 1].slots.append(slot)
+                result[result.count - 1].end = at
+            } else {
+                result.append(Purchase(slots: [slot], start: at, end: at))
+            }
+        }
+        return result
     }
 
     // MARK: 存下的

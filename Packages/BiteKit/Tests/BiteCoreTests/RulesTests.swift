@@ -382,3 +382,51 @@ private extension Ledger {
         #expect(ledger == Ledger())
     }
 }
+
+/// 一次花钱常常要连着点好几份：离上一份不到一分钟就算同一次。
+@Suite struct PurchaseTests {
+    let today = Day(2026, 12, 16)
+
+    @Test func tapsCloseTogetherAreOnePurchase() {
+        var ledger = makeLedger(today: today)
+        for (index, second) in [0, 5, 40, 200].enumerated() {
+            ledger.spend(Slot(today, index), today: today, at: now.addingTimeInterval(Double(second)))
+        }
+        let purchases = ledger.purchases(on: today)
+        #expect(purchases.map(\.slots) == [[Slot(today, 0), Slot(today, 1), Slot(today, 2)], [Slot(today, 3)]])
+        #expect(purchases.first?.start == now)
+        #expect(purchases.map { ledger.amount(of: $0.slots) } == [63, 21])
+        #expect(ledger.purchases(on: today + 1).isEmpty)
+
+        #expect(ledger.currentPurchase(today: today, now: now.addingTimeInterval(210))?.slots == [Slot(today, 3)])
+        // 最后一份过了一分钟，这一次就算完了。
+        #expect(ledger.currentPurchase(today: today, now: now.addingTimeInterval(260)) == nil)
+    }
+
+    @Test func undoTakesPortionsOutOfThisPurchase() {
+        var ledger = makeLedger(today: today)
+        ledger.spend(1, today: today, at: now)
+        ledger.spend(3, today: today, at: now.addingTimeInterval(300))
+        let later = now.addingTimeInterval(310)
+        #expect(ledger.currentPurchase(today: today, now: later).map { ledger.amount(of: $0.slots) } == 63)
+        ledger.undo(today: today)
+        #expect(ledger.currentPurchase(today: today, now: later).map { ledger.amount(of: $0.slots) } == 42)
+        ledger.undo(today: today)
+        ledger.undo(today: today)
+        // 这一次全退完了；更早的那一次早就过了，不会冒出来。
+        #expect(ledger.currentPurchase(today: today, now: later) == nil)
+        #expect(ledger.purchases(on: today).count == 1)
+    }
+
+    /// 连着点到了明天：这一次一直算到明天的份，每份按它那天的钱算。
+    @Test func aPurchaseCanRunIntoTheNextPeriod() {
+        let today = Day(2026, 11, 30)
+        var ledger = makeLedger(makePlan(count: 4), today: today)
+        ledger.spend(6, today: today, at: now)
+        let purchase = ledger.currentPurchase(today: today, now: now.addingTimeInterval(1))
+        #expect(purchase?.slots.count == 6)
+        // 11 月 30 天，一份 ¥50；12 月 31 天，一份 ¥48。
+        #expect(purchase.map { ledger.amount(of: $0.slots) } == 4 * 50 + 2 * 48)
+        #expect(ledger.purchases(on: today + 1).map(\.slots) == [[Slot(today + 1, 0), Slot(today + 1, 1)]])
+    }
+}

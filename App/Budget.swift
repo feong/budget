@@ -87,6 +87,16 @@ final class Budget {
     /// 最近花掉、还能放回的那一份。今天和以后都没花过就是 nil。
     var lastSpent: Slot? { ledger.lastSpent(today: today) }
 
+    /// 刚才这一次连着点掉的一共多少钱，和过了什么时候就不算这一次了。最后一份过了一分钟，或者这一次全退回去了，是 nil。
+    /// 跟着时间变，不跟着账变的那一下要画布自己到点再看一次（见 `CanvasView.reading`）。
+    var currentPurchase: (amount: Decimal, ends: Date)? {
+        guard let purchase = ledger.currentPurchase(today: today, now: clock.now) else { return nil }
+        return (ledger.amount(of: purchase.slots), purchase.end.addingTimeInterval(Ledger.purchaseGap))
+    }
+
+    /// 离 `date` 还有几秒，按这里的钟（调试时可能调过）。
+    func seconds(until date: Date) -> TimeInterval { date.timeIntervalSince(clock.now) }
+
     /// 回退一份：把最近花掉的那份放回去。
     func undo() {
         change { [today] in $0.undo(today: today) }

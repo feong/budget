@@ -67,6 +67,28 @@ final class TodayTests: XCTestCase {
         XCTAssertFalse(undo.waitForExistence(timeout: 1), "退完了按钮就收起来")
     }
 
+    /// 数字下面写着一份多少钱。连着点的几份算一次，写着这一次花了多少；回退一份就少一份的钱，全退完就收起来。
+    func testShowsWhatOnePortionCostsAndWhatThisTimeCost() {
+        launch()
+        let portion = app.descendants(matching: .any)["portion"]
+        let purchase = app.descendants(matching: .any)["purchase"]
+        XCTAssertTrue(portion.waitForExistence(timeout: 3))
+        XCTAssertEqual(portion.label, "每份 ¥21")
+        XCTAssertFalse(purchase.exists, "还没花")
+        wedge(2).tap()
+        wedge(5).tap()
+        expect("7 份，¥147")
+        XCTAssertTrue(purchase.waitForExistence(timeout: 3))
+        XCTAssertEqual(purchase.label, "这一次花了 ¥42")
+        snapshot("purchase")
+        undo.tap()
+        expect("8 份，¥168")
+        XCTAssertEqual(purchase.label, "这一次花了 ¥21")
+        undo.tap()
+        expect("9 份，¥189")
+        XCTAssertFalse(purchase.waitForExistence(timeout: 1), "全退完了就没有这一次")
+    }
+
     /// 最近花的是明天的：镜头过去看着它回来，再回到今天。接着退就是今天的。
     func testTakingBackTomorrowsGoesThereAndComesBack() {
         launch()

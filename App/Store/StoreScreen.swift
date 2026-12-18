@@ -130,6 +130,8 @@ struct MonthCalendar: View {
     var ink: Color
     var mark: Color
     @Binding var monthsBack: Int
+    /// 点开了哪一天，看那天几点花了多少。
+    @State private var shownDay: Day?
 
     private var calendar: Calendar { .current }
 
@@ -210,12 +212,21 @@ struct MonthCalendar: View {
                 .opacity(isToday ? 1 : 0)
         }
         .frame(maxWidth: .infinity, minHeight: 36)
+        // 有圆圈的日子（过去、今天、提前用过的以后）点一下，看那天几点花了多少。
+        .contentShape(Rectangle())
+        .onTapGesture { if ring != nil { shownDay = day } }
+        .popover(isPresented: Binding { shownDay == day } set: { if !$0 { shownDay = nil } }, arrowEdge: .bottom) {
+            DayPurchases(ledger: ledger, day: day)
+                .presentationCompactAdaptation(.popover)
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(day.utcDate, format: Date.FormatStyle(timeZone: .gmt).month().day()))
         .accessibilityValue(saved.map { Text("store.day.saved \($0)") }
             ?? used.map { Text("store.day.ahead \($0) \(ring?.whole ?? 0)") }
             ?? ring.map { Text("store.day.left \($0.left) \($0.whole)") }
             ?? Text(verbatim: ""))
+        .accessibilityAddTraits(ring != nil ? .isButton : [])
+        .accessibilityAction { if ring != nil { shownDay = day } }
         .accessibilityIdentifier("day-\(day)")
     }
 
@@ -249,5 +260,60 @@ struct MonthCalendar: View {
         let months = parts.year * 12 + parts.month - 1 - monthsBack
         let year = months >= 0 ? months / 12 : (months - 11) / 12
         return Day(year, months - year * 12 + 1, 1)
+    }
+}
+
+/// 月历上点开的一天：那天的份是几点花掉的，每次多少钱。连着点的几份合成一次（`Ledger.purchases(on:)`，
+/// 和今天画面上“这一次花了多少”同一个规则）。只写金额，不写几份。提前用掉的日子，点下去的时刻在前面的日子，连日期一起写。
+struct DayPurchases: View {
+    var ledger: Ledger
+    var day: Day
+
+    var body: some View {
+        let purchases = ledger.purchases(on: day)
+        let currency = ledger.plan(on: day)?.currency ?? "CNY"
+        let total = purchases.reduce(Decimal(0)) { $0 + ledger.amount(of: $1.slots) }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(day.utcDate, format: Date.FormatStyle(timeZone: .gmt).month().day().weekday())
+                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                Spacer(minLength: 16)
+                if !purchases.isEmpty {
+                    Text("store.day.spent \(total.money(currency))")
+                        .font(.system(size: 15, weight: .medium, design: .rounded))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if purchases.isEmpty {
+                Text("store.day.none")
+                    .font(.system(size: 15, weight: .medium, design: .rounded))
+                    .foregroundStyle(.secondary)
+            } else {
+                // 一天点很多次时也放得下：超过一屏就在里面滚。
+                ScrollView {
+                    VStack(spacing: 8) {
+                        ForEach(purchases, id: \.self) { purchase in
+                            let time = Date.FormatStyle.dateTime.hour().minute()
+                            HStack {
+                                Text(purchase.start, format: Day(purchase.start) == day ? time : time.month().day())
+                                    .foregroundStyle(.secondary)
+                                Spacer(minLength: 24)
+                                Text(verbatim: ledger.amount(of: purchase.slots).money(currency))
+                            }
+                            .font(.system(size: 17, weight: .medium, design: .rounded))
+                            .monospacedDigit()
+                            .accessibilityElement(children: .combine)
+                        }
+                    }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: 280)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(16)
+        .frame(minWidth: 200)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("day-purchases")
     }
 }
