@@ -43,7 +43,7 @@ struct SettingsView: View, Equatable {
             VStack(spacing: 12) {
                 if let plan = ledger.plan(on: start) {
                     row(title: "settings.money", id: "settings-money", action: editMoney) {
-                        Text("settings.money.value \(plan.income.money(plan.currency)) \(plan.payday) \(plan.dailyAmount(on: start).about(plan.currency))")
+                        Text("settings.money.value \(plan.spendable.money(plan.currency)) \(plan.payday) \(plan.dailyAmount(on: start).about(plan.currency))")
                     }
                     row(title: "settings.count", id: "settings-count", action: editCount) {
                         Text("settings.count.value \(plan.portions(on: start)) \(plan.portion(on: start).money(plan.currency))")

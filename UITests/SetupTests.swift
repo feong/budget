@@ -10,14 +10,14 @@ final class SetupTests: XCTestCase {
         app.launchArguments = common + ["-reset", "1"]
         app.launch()
 
-        let income = app.textFields["income"]
-        XCTAssertTrue(income.waitForExistence(timeout: 10))
+        // 只填一个数：每个月能花多少。
+        let amount = app.textFields["amount"]
+        XCTAssertTrue(amount.waitForExistence(timeout: 10))
+        XCTAssertEqual(app.textFields.count, 1)
         XCTAssertFalse(app.buttons["next"].isEnabled)
         snapshot("1")
-        income.tap()
-        income.typeText("8000")
-        app.textFields["reserved"].tap()
-        app.textFields["reserved"].typeText("2000")
+        amount.tap()
+        amount.typeText("6000")
         snapshot("2")
         app.buttons["next"].tap()
 
@@ -81,9 +81,9 @@ final class SetupTests: XCTestCase {
         XCTAssertTrue(currency.comesUp())
         XCTAssertTrue(currency.label.contains("港元"), currency.label)
 
-        let income = app.textFields["income"]
-        income.tap()
-        income.typeText("8000")
+        let amount = app.textFields["amount"]
+        amount.tap()
+        amount.typeText("8000")
         app.buttons["next"].tap()
         XCTAssertTrue(app.buttons["payday-1"].waitForExistence(timeout: 5))
         app.buttons["payday-1"].tap()

@@ -148,6 +148,7 @@ enum DebugLaunch {
         guard options.bool(forKey: "seed") else { return }
         let history = [3, 6, 4, 9, 2, 5, 7, 3, 6, 8, 4, 5, 9, 6, 2]
         _ = try? store.update { ledger in
+            // 故意用以前分开记收入和先留出来的样子，测试改设置时旧账填的是相减以后的数。
             let plan = Plan(from: today, income: 8000, reserved: 2000, payday: 1, split: .count(9), currency: "CNY")
             ledger.adopt(plan, today: today - history.count)
             for (offset, count) in history.enumerated() {

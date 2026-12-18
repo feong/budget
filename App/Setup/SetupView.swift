@@ -2,7 +2,7 @@ import BiteCore
 import BiteSkins
 import SwiftUI
 
-/// 第一次打开：每月多少钱，几号发，每天分成几份，挑一个样子。
+/// 第一次打开：每月能花多少钱，几号发，每天分成几份，挑一个样子。
 /// 从设置里进来改的时候也用它：先填好现在的，只走要改的那几步，最后一步存下。
 struct SetupView: View {
     var skin: any Skin
@@ -31,19 +31,18 @@ struct SetupView: View {
     }
 
     private enum Step: Int { case money, payday, count, skin }
-    private enum Field { case income, reserved }
 
     /// 走到哪一步。nil 是还没动过，停在第一步。
     @State private var step: Step?
     @State private var forward = true
-    @State private var income: String
-    @State private var reserved: String
+    /// 每月能花的钱，只填这一个数：房租等固定开支已经减掉了。
+    @State private var amount: String
     @State private var payday: Int?
     @State private var count: Int
     /// 用哪种货币记。第一次设置默认按手机地区，可以在第一步换；从设置里进来时沿用现在的。
     @State private var currency: String
     @State private var pickingCurrency = false
-    @FocusState private var field: Field?
+    @FocusState private var typing: Bool
 
     init(skin: any Skin, boardBottom: CGFloat, draft: Binding<Plan?>, skinDraft: Binding<SkinChoice?>,
          editing: Editing? = nil, close: (() -> Void)? = nil) {
@@ -55,8 +54,8 @@ struct SetupView: View {
         self.close = close
         // 从设置里进来时先填上现在的。一开始就填好，页面滑进来时才是完整的，不会半路才冒出来。
         let plan = editing?.plan
-        _income = State(initialValue: plan.map { Self.digits($0.income) } ?? "")
-        _reserved = State(initialValue: plan.map { $0.reserved > 0 ? Self.digits($0.reserved) : "" } ?? "")
+        // 以前的分法可能还分开记着收入和先留出来的，这里填的是两者相减、真正拿来分的那个数。
+        _amount = State(initialValue: plan.map { Self.digits($0.spendable) } ?? "")
         _payday = State(initialValue: plan?.payday)
         _count = State(initialValue: editing.map { min(max($0.count, Plan.portionRange.lowerBound), Plan.portionRange.upperBound) } ?? 6)
         _currency = State(initialValue: plan?.currency ?? CurrencyPicker.regional)
@@ -64,9 +63,7 @@ struct SetupView: View {
 
     private var ink: Color { skin.palette.ink(scheme) }
 
-    private var incomeAmount: Decimal { Decimal(string: income) ?? 0 }
-    private var reservedAmount: Decimal { Decimal(string: reserved) ?? 0 }
-    private var spendable: Decimal { max(0, incomeAmount - reservedAmount) }
+    private var spendable: Decimal { Decimal(string: amount) ?? 0 }
 
     /// 这次要走的几步。
     private var steps: [Step] {
@@ -83,7 +80,8 @@ struct SetupView: View {
 
     private var plan: Plan? {
         guard let payday, Plan.canSplit(spendable: spendable) else { return nil }
-        return Plan(from: start, income: incomeAmount, reserved: reservedAmount, payday: payday, split: .count(count), currency: currency)
+        // 只填一个数，就当它是全部收入，不再另外留。
+        return Plan(from: start, income: spendable, reserved: 0, payday: payday, split: .count(count), currency: currency)
     }
 
     var body: some View {
@@ -128,7 +126,7 @@ struct SetupView: View {
     }
 
     private func go(to next: Step) {
-        field = nil
+        typing = false
         forward = next.rawValue > current.rawValue
         // 先让方向生效，再换页，离开的那一页才会往对的方向走。
         Task { withAnimation(Motion.camera) {
@@ -137,36 +135,35 @@ struct SetupView: View {
         } }
     }
 
-    // MARK: 每月多少钱
+    // MARK: 每月能花多少钱
 
     private var money: some View {
         VStack(spacing: 24) {
-            title("setup.income.title")
+            VStack(spacing: 8) {
+                title("setup.money.title")
+                Text("setup.money.hint")
+                    .font(.subheadline.weight(.medium))
+                    .opacity(0.6)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 32)
+            }
             VStack(spacing: 0) {
-                amountField($income, focus: .income, size: 52, label: "setup.income.title")
+                amountField(size: 52)
                 // 第一次设置时在这里换货币。从设置里进来时，货币在设置里单独一行。
                 if editing == nil { currencyButton }
             }
-            VStack(spacing: 6) {
-                Text("setup.reserved").font(.subheadline.weight(.medium)).opacity(0.6)
-                amountField($reserved, focus: .reserved, size: 30, label: "setup.reserved")
-            }
-            Text("setup.reserved.tooMuch")
-                .font(.footnote.weight(.medium))
-                .opacity(incomeAmount > 0 && reservedAmount >= incomeAmount ? 0.6 : 0)
-                .accessibilityHidden(reservedAmount < incomeAmount)
             next("setup.next", enabled: Plan.canSplit(spendable: spendable)) { go(to: .payday) }
         }
         .padding(.top, 56)
-        .onAppear { field = .income }
-        .sheet(isPresented: $pickingCurrency, onDismiss: { if income.isEmpty { field = .income } }) {
+        .onAppear { typing = true }
+        .sheet(isPresented: $pickingCurrency, onDismiss: { if amount.isEmpty { typing = true } }) {
             CurrencyPicker(selected: currency) { currency = $0 }
         }
     }
 
     private var currencyButton: some View {
         Button {
-            field = nil
+            typing = false
             pickingCurrency = true
         } label: {
             HStack(spacing: 4) {
@@ -183,27 +180,27 @@ struct SetupView: View {
         .accessibilityIdentifier("setup-currency")
     }
 
-    private func amountField(_ text: Binding<String>, focus: Field, size: CGFloat, label: LocalizedStringKey) -> some View {
+    private func amountField(size: CGFloat) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             Text(verbatim: symbol).font(.system(size: size * 0.6, weight: .semibold, design: .rounded)).opacity(0.5)
-            TextField("", text: text, prompt: Text(verbatim: "0").foregroundStyle(ink.opacity(0.25)))
+            TextField("", text: $amount, prompt: Text(verbatim: "0").foregroundStyle(ink.opacity(0.25)))
                 .font(.system(size: size, weight: .semibold, design: .rounded))
                 .keyboardType(.numberPad)
-                .focused($field, equals: focus)
+                .focused($typing)
                 .fixedSize()
                 .tint(skin.palette.accent)
-                .accessibilityLabel(label)
-                .accessibilityIdentifier(focus == .income ? "income" : "reserved")
-                .onChange(of: text.wrappedValue) { _, value in
+                .accessibilityLabel("setup.money.title")
+                .accessibilityIdentifier("amount")
+                .onChange(of: amount) { _, value in
                     let digits = value.compactMap(\.wholeNumberValue).map(String.init).joined()
                     let clean = String(digits.drop { $0 == "0" }.prefix(9))
-                    if clean != value { text.wrappedValue = clean }
+                    if clean != value { amount = clean }
                 }
         }
         .padding(.horizontal, 24)
         .frame(minWidth: 200, minHeight: 48)
         .contentShape(Rectangle())
-        .onTapGesture { field = focus }
+        .onTapGesture { typing = true }
     }
 
     private var symbol: String { CurrencyPicker.symbol(currency) }

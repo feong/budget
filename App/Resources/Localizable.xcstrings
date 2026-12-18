@@ -242,53 +242,36 @@
         }
       }
     },
-    "setup.income.title": {
+    "setup.money.title": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "How much do you get each month?"
+            "value": "How much can you spend each month?"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "每月到手多少钱？"
+            "value": "每个月能花多少钱？"
           }
         }
       }
     },
-    "setup.reserved": {
+    "setup.money.hint": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Set aside first: rent and other bills"
+            "value": "What’s left after rent and other fixed bills"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "先留出来：房租等固定开支"
-          }
-        }
-      }
-    },
-    "setup.reserved.tooMuch": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nothing is left to split after that"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "留出来以后，没有剩下可以分的了"
+            "value": "工资减掉房租等固定开支，剩下的"
           }
         }
       }
