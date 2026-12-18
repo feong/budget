@@ -195,15 +195,17 @@ struct MonthHeader: View {
 }
 
 /// 曲线上点开的一天（原来是月历上点开的）。重点是那天存下多少钱（含零头，提前存下的也算）；还没过完的今天写还剩多少，以后提前用过的日子写提前用了多少。
-/// 下面小字是那天的份是几点花掉的，每次多少钱：连着点的几份合成一次（`Ledger.purchases(on:)`，和今天画面上“这一次花了多少”同一个规则），
-/// 只写金额，不写几份。提前用掉的日子，点下去的时刻在前面的日子，连日期一起写。
+/// 下面小字是那天几点花了多少钱：连着点的几份合成一次（和今天画面上“这一次花了多少”同一个规则），只写金额，不写几份。
+/// 过去和今天按点下去的那天算（`Ledger.purchases(madeOn:)`），一次用掉以后几天的份也整笔写在点下去的那天；
+/// 以后提前用过的日子写那天的份是哪几次用掉的（`Ledger.purchases(on:)`），点下去的时刻在前面的日子，连日期一起写。
 struct DayPurchases: View {
     var ledger: Ledger
     var day: Day
     var today: Day
 
     var body: some View {
-        let purchases = ledger.purchases(on: day)
+        // 过去和今天：那天点下去的每一次，一次用掉以后几天的也是整笔（12-18 Feong）。以后的日子：那天的份是哪几次提前用掉的。
+        let purchases = day > today ? ledger.purchases(on: day) : ledger.purchases(madeOn: day)
         let currency = ledger.plan(on: day)?.currency ?? "CNY"
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {

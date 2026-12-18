@@ -1581,6 +1581,23 @@
           }
         }
       }
+    },
+    "store.chart.ahead %@ %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ used ahead, %2$@ left"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已提前用了 %1$@，还能花 %2$@"
+          }
+        }
+      }
     }
   }
 }

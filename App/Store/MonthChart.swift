@@ -1,9 +1,10 @@
 import BiteCore
 import SwiftUI
 
-/// 存放处下面的曲线：一个月每天花了多少连成一条线，背后一条虚线是每天能花多少。
-/// 线在虚线下面的部分就是存下的（还没过完的今天是还剩的），铺一层淡淡的皮肤主色。虚线一直画到月底，花的线只画到今天；
-/// 以后已经提前用掉的日子，在用掉的钱数那里画一个空心的点。
+/// 存放处下面的曲线：一个月每天点下去花了多少连成一条线，背后一条虚线是每天能花多少。
+/// 一次连着用掉以后几天的份，整笔算在点下去的那天（12-18 Feong），所以那天的线会高过虚线。
+/// 虚线下面铺一层淡淡的皮肤主色，厚度是那天存下的钱（还没过完的今天是还剩的）：平常就是线和虚线之间，被前面提前用掉的日子就薄。
+/// 虚线一直画到月底，花的线只画到今天；以后被提前用掉了的日子，虚线降到那天还能花的钱。
 ///
 /// 从今天往上拉进存放处时，线跟着镜头从左往右画出来，松手停在哪画到哪；停稳在存放处时，今天那个点轻轻跳一下。
 /// 手指按住左右划，上面一行写那天花了多少、存了多少；松手时弹出那天的明细（`DayPurchases`：存下多少、几点花了多少、那天的皮肤），
@@ -30,7 +31,8 @@ struct MonthChart: View {
     @State private var shownDay: Day?
 
     var body: some View {
-        let top = max(days.map(\.allowance).max() ?? 0, 0.01)
+        // 一次用掉以后几天的那天会高过日额，顶上按两者大的那个算。
+        let top = max(days.map(\.allowance).max() ?? 0, days.compactMap(\.spent).max() ?? 0, 0.01)
         VStack(alignment: .leading, spacing: 6) {
             caption
                 .font(.system(size: 13, weight: .medium, design: .rounded))
@@ -121,14 +123,15 @@ struct MonthChart: View {
         Text("store.chart.month \(days.compactMap(\.spent).reduce(0, +).money(currency))")
     }
 
-    /// 那天的数：过去的日子是花了多少、存了多少；还没过完的今天是花了多少、还剩多少；以后的日子是提前用了多少，或者能花多少。
+    /// 那天的数：过去的日子是点下去花了多少、存了多少；还没过完的今天是花了多少、还剩多少；
+    /// 以后的日子是已经被提前用了多少、还能花多少，没被动过的就是能花多少。
     private func amounts(_ day: DayMoney) -> Text {
         if let spent = day.spent, let saved = day.saved {
             Text("store.chart.day \(spent.money(currency)) \(saved.money(currency))")
         } else if let spent = day.spent, let left = day.left {
             Text("store.chart.today \(spent.money(currency)) \(left.money(currency))")
         } else if let ahead = day.ahead {
-            Text("store.day.ahead.amount \(ahead.money(currency))")
+            Text("store.chart.ahead \(ahead.money(currency)) \(ledger.leftAmount(on: day.day).money(currency))")
         } else {
             Text("store.chart.later \(day.allowance.money(currency))")
         }
@@ -180,37 +183,38 @@ private struct Lines: View, Equatable {
     var body: some View {
         Canvas { context, size in
             guard !days.isEmpty else { return }
-            let allowance = days.indices.map { CGPoint(x: Self.x($0, count: days.count, width: size.width),
-                                                        y: Self.y(days[$0].allowance, top: top, height: size.height)) }
-            let spent = days.indices.compactMap { index in
-                days[index].spent.map { CGPoint(x: Self.x(index, count: days.count, width: size.width), y: Self.y($0, top: top, height: size.height)) }
+            func at(_ index: Int, _ value: Decimal) -> CGPoint {
+                CGPoint(x: Self.x(index, count: days.count, width: size.width), y: Self.y(value, top: top, height: size.height))
             }
-            let reached = spent.count
-            // 花的线和虚线之间：存下的（今天是还剩的）。
-            if reached > 1 {
+            // 到今天为止的日子（有花的线的）。
+            let reached = days.indices.filter { days[$0].spent != nil }
+            // 每天能花多少：过去和今天是日额；以后被提前用掉了的，降到那天还能花的。
+            let limit = days.indices.map { index in
+                let day = days[index]
+                return at(index, day.spent == nil ? max(day.allowance - (day.ahead ?? 0), 0) : day.allowance)
+            }
+            // 存下的（今天是还剩的）：从日额往下铺那天存下的钱那么厚。
+            if reached.count > 1 {
+                let kept = reached.map { index in
+                    at(index, days[index].allowance - (days[index].saved ?? days[index].left ?? 0))
+                }
                 var area = Path()
-                area.addLines(Array(allowance.prefix(reached)) + spent.reversed())
+                area.addLines(reached.map { limit[$0] } + kept.reversed())
                 area.closeSubpath()
                 context.fill(area, with: .color(mark.opacity(0.18)))
             }
-            // 每天能花多少：到今天为止深一点，以后的淡一点。
+            // 虚线：到今天为止深一点，以后的淡一点。
             let dash = StrokeStyle(lineWidth: 1, lineCap: .round, dash: [3, 3])
-            if reached > 1 {
-                context.stroke(Self.line(Array(allowance.prefix(reached))), with: .color(ink.opacity(0.35)), style: dash)
+            if reached.count > 1 {
+                context.stroke(Self.line(reached.map { limit[$0] }), with: .color(ink.opacity(0.35)), style: dash)
             }
-            if reached < allowance.count {
-                context.stroke(Self.line(Array(allowance.suffix(from: max(reached - 1, 0)))), with: .color(ink.opacity(0.18)), style: dash)
+            if reached.count < limit.count {
+                context.stroke(Self.line(Array(limit.suffix(from: max(reached.count - 1, 0)))), with: .color(ink.opacity(0.18)), style: dash)
             }
-            // 每天花了多少。
-            if reached > 1 {
+            // 每天点下去花了多少。
+            if reached.count > 1 {
+                let spent = reached.map { at($0, days[$0].spent ?? 0) }
                 context.stroke(Self.line(spent), with: .color(mark), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-            }
-            // 以后已经提前用掉的日子：空心的点。
-            for index in days.indices {
-                guard let ahead = days[index].ahead else { continue }
-                let center = CGPoint(x: Self.x(index, count: days.count, width: size.width), y: Self.y(ahead, top: top, height: size.height))
-                let dot = Path(ellipseIn: CGRect(x: center.x - 3, y: center.y - 3, width: 6, height: 6))
-                context.stroke(dot, with: .color(mark), lineWidth: 1.5)
             }
         }
         .accessibilityHidden(true)
