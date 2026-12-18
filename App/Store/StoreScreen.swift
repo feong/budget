@@ -218,7 +218,7 @@ struct MonthCalendar: View {
         .contentShape(Rectangle())
         .onTapGesture { if ring != nil { shownDay = day } }
         .popover(isPresented: Binding { shownDay == day } set: { if !$0 { shownDay = nil } }, arrowEdge: .bottom) {
-            DayPurchases(ledger: ledger, day: day)
+            DayPurchases(ledger: ledger, day: day, today: today)
                 .presentationCompactAdaptation(.popover)
         }
         .accessibilityElement(children: .ignore)
@@ -265,57 +265,65 @@ struct MonthCalendar: View {
     }
 }
 
-/// 月历上点开的一天：那天的份是几点花掉的，每次多少钱。连着点的几份合成一次（`Ledger.purchases(on:)`，
-/// 和今天画面上“这一次花了多少”同一个规则）。只写金额，不写几份。提前用掉的日子，点下去的时刻在前面的日子，连日期一起写。
+/// 月历上点开的一天。重点是那天存下多少钱（含零头，提前存下的也算）；还没过完的今天写还剩多少，以后提前用过的日子写提前用了多少。
+/// 下面小字是那天的份是几点花掉的，每次多少钱：连着点的几份合成一次（`Ledger.purchases(on:)`，和今天画面上“这一次花了多少”同一个规则），
+/// 只写金额，不写几份。提前用掉的日子，点下去的时刻在前面的日子，连日期一起写。
 struct DayPurchases: View {
     var ledger: Ledger
     var day: Day
+    var today: Day
 
     var body: some View {
         let purchases = ledger.purchases(on: day)
         let currency = ledger.plan(on: day)?.currency ?? "CNY"
-        let total = purchases.reduce(Decimal(0)) { $0 + ledger.amount(of: $1.slots) }
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(day.utcDate, format: Date.FormatStyle(timeZone: .gmt).month().day().weekday())
-                    .font(.system(size: 15, weight: .semibold, design: .rounded))
-                Spacer(minLength: 16)
-                if !purchases.isEmpty {
-                    Text("store.day.spent \(total.money(currency))")
-                        .font(.system(size: 15, weight: .medium, design: .rounded))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            if purchases.isEmpty {
-                Text("store.day.none")
-                    .font(.system(size: 15, weight: .medium, design: .rounded))
+                    .font(.system(size: 13, weight: .medium, design: .rounded))
                     .foregroundStyle(.secondary)
-            } else {
+                headline(currency: currency)
+                    .font(.system(size: 26, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+            }
+            if !purchases.isEmpty {
                 // 一天点很多次时也放得下：超过一屏就在里面滚。
                 ScrollView {
-                    VStack(spacing: 8) {
+                    VStack(spacing: 6) {
                         ForEach(purchases, id: \.self) { purchase in
                             let time = Date.FormatStyle.dateTime.hour().minute()
                             HStack {
                                 Text(purchase.start, format: Day(purchase.start) == day ? time : time.month().day())
-                                    .foregroundStyle(.secondary)
                                 Spacer(minLength: 24)
                                 Text(verbatim: ledger.amount(of: purchase.slots).money(currency))
                             }
-                            .font(.system(size: 17, weight: .medium, design: .rounded))
+                            .font(.system(size: 15, weight: .medium, design: .rounded))
+                            .foregroundStyle(.secondary)
                             .monospacedDigit()
                             .accessibilityElement(children: .combine)
                         }
                     }
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: 280)
+                .frame(maxHeight: 240)
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(16)
-        .frame(minWidth: 200)
+        .frame(minWidth: 200, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("day-purchases")
+    }
+
+    /// 顶上的大字：过去的日子和提前存下的今天是存下多少；还没过完的今天是还剩多少；以后的日子是提前用了多少。
+    private func headline(currency: String) -> Text {
+        if ledger.savedPortions(on: day, today: today) != nil {
+            Text("store.day.saved.amount \(ledger.saved(since: day, before: day + 1).amount.money(currency))")
+        } else if day > today {
+            Text("store.day.ahead.amount \(ledger.amount(of: ledger.spentIndexes(on: day).map { Slot(day, $0) }).money(currency))")
+        } else {
+            Text("store.day.left.amount \(ledger.leftAmount(on: day).money(currency))")
+        }
     }
 }

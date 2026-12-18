@@ -39,7 +39,7 @@
 - 过去的日子锁定。存下的没有取出入口。
 - 今天不想再花了，可以不等零点，点「提前存下」把今天剩下的马上存下（`Ledger.closeEarly`、`closedEarly`）。只能存今天的：以后的还没轮到，过去的已经存下了。存下后今天不能再花、也不能点空位放回，接着轮到明天（`openDay` 跳过它），再花就是用明天的。剩下的份还在账上（`left(on:)` 不变），能花的是 0（`usable(on:)`、`leftAmount(on:)`）；算存下从今天就开始（`savedEnd(today:)`、`savedPortions`）。改分法时也算动过今天，从明天起。回退按钮和花掉一份排在同一条先后里（`Ledger.Step`、`lastStep`）：存下以后又用了明天的，先退明天的，再取回今天存下的（`reopen`），到了第二天就取不回来了。
 - 改设置从第一个还没动过的日子起生效。
-- 每份花掉的时刻都记着（`Ledger.spent`），不另存流水。存放处的月历上点有圆圈的一天，弹出那天几点花了多少：按上面「同一次」的规则合成一行，只写时刻和金额，顶上写那天一共花了多少；提前用掉的日子，时刻前面带日期（`DayPurchases`）。
+- 每份花掉的时刻都记着（`Ledger.spent`），不另存流水。存放处的月历上点有圆圈的一天，弹出一个小框。重点是大字写那天存下多少钱（含零头，提前存下的今天也算）；还没过完的今天写还剩多少，以后提前用过的日子写提前用了多少（12-18 Feong：重点是存了多少，不是花了多少）。下面小字是那天几点花了多少：按上面「同一次」的规则合成一行，只写时刻和金额；提前用掉的日子，时刻前面带日期（`DayPurchases`）。
 - 整本账只有一种货币（`Ledger.currency`）。第一次设置默认用手机地区的货币，取不到用人民币，第一步金额下面能换。设置里「货币」一行随时能换（`Ledger.use(currency:)`）：只换显示的符号，金额不换算，以前的日子也跟着换。新的分法沿用账本的货币。
 - **皮肤只换样子，不影响账。**
 
@@ -256,7 +256,7 @@ swift run -c release SkinStudio --out <文件夹> sheep-token   # 先拍到别�
 
 ### 第 5 步：存放处、结算、修改设置
 
-- ~~存放处~~ 已写：`App/Store/StoreScreen.swift`。在今天的画面底下往上滑，或点露出的罐口进来；往下滑或点左上角回到今天。大数字是一共存下多少（含零头），中间的存放处画这一期存下的每一份，下面是小月历，可以往前翻到第一个分法开始的月份。每个日期外面套一个圆圈表示那天还剩多少，没花是整圈，花了就缺一块，点一下看那天几点花了多少；以后的日子只有提前用掉过才画圈；今天的日期用皮肤主色，底下一个小点；提前用到下个月时能往后翻到那个月。
+- ~~存放处~~ 已写：`App/Store/StoreScreen.swift`。在今天的画面底下往上滑，或点露出的罐口进来；往下滑或点左上角回到今天。大数字是一共存下多少（含零头），中间的存放处画这一期存下的每一份，下面是小月历，可以往前翻到第一个分法开始的月份。每个日期外面套一个圆圈表示那天还剩多少，没花是整圈，花了就缺一块，点一下看那天存下多少、几点花了多少；以后的日子只有提前用掉过才画圈；今天的日期用皮肤主色，底下一个小点；提前用到下个月时能往后翻到那个月。
 - 上下拖跟手：在今天的板子以外往上拖，存放处跟着手指升上来；在存放处往下拖回今天。位置只有一条 `Track`（`CanvasView.rise`，0 是今天，1 是存放处）：拖动时直接跟手，手指走开 12 点才算拖，这 12 点不补给画面，所以起手不跳；松手、手势被打断、点按钮都走 `move(to:)`，从当时的位置、带着手指的速度自己走完；没走完又按上来，就从那里接着拖。松手时按拖了多远和甩得多快决定去留。速度从最近 0.07 秒走过的路自己算，系统给的那个在手指停住后也不归零，罐子会冲出去。
 - 松手后的曲线是 `Motion.settle`：接着手指的速度走，一开始加速度是零，不会冲过头。普通弹簧一出发就是最大的加速度，看上去会猛地一窜。由 `Glide` 一帧一帧改值，不交给 SwiftUI 的动画插值：交给动画时，松手那一帧罐子和月历会直接跳到终点附近。
 - 罐子只画一个（`CanvasView.jar`），今天底下露出的那截跟着手指平滑移到存放处里的位置，存放处只留空位并报出位置（`StoreScreen.placed`）。罐子的位置和大小是 `rise` 的一次函数。今天和存放处上下错开整块屏幕的高度（连上下安全区，`travel`），回到今天后存放处的顶栏不会露在屏幕最底下。
@@ -267,7 +267,7 @@ swift run -c release SkinStudio --out <文件夹> sheep-token   # 先拍到别�
 - ~~没轮到的日子盖着~~ 已写：整个的橘子、没剖开的石榴、合上的皮夹、碟子扣着同样釉的瓷盖、木板罩着同样木头的盒盖（把手露在外面）、小羊在夜里（板子照着深蓝的光）。轮到时打开：橘子、石榴的上半个和两种盖子先拿起来一点，再往右上方拿走；皮夹的盖绕上沿翻开；小羊那里天亮，浅色模式下先泛一点暖。都是同一段动画的正反两个方向，随时能掉头。盖子的照片只读正在用的皮肤的。
 - 要看：小屏上存放处和月历挤不挤、旁白读月历的效果。
 
-完成标准：UI 测试用 `-now` 覆盖换日、隔几天、跳过结算、改设置只影响未动过的日子。已写 `SettleTests`（换日、隔三天合并、点掉、播过不再播）和 `StoreTests`（滑进滑出、点进点出、月历、改份数只影响明天起、改工资份数不变、从设置换皮肤），都已通过。12-18 换样子页改了操作，`SkinTests` 加了撤销、滑到中间就换上和往右拖返回，`StoreTests.testTheSkinCanBeChangedFromSettings` 改成点完再返回，还没跑过。12-18 加了 `StoreTests.testTheCurrencyCanBeChangedFromSettings` 和 `SetupTests.testTheCurrencyFollowsTheRegionAndCanBeChanged`，还没跑过。12-18 又加了 `StoreTests.testTappingADayShowsWhenTheMoneyWasSpent`、`TodayTests.testShowsWhatOnePortionCostsAndWhatThisTimeCost` 和 `RulesTests.PurchaseTests`，也还没跑过。
+完成标准：UI 测试用 `-now` 覆盖换日、隔几天、跳过结算、改设置只影响未动过的日子。已写 `SettleTests`（换日、隔三天合并、点掉、播过不再播）和 `StoreTests`（滑进滑出、点进点出、月历、改份数只影响明天起、改工资份数不变、从设置换皮肤），都已通过。12-18 换样子页改了操作，`SkinTests` 加了撤销、滑到中间就换上和往右拖返回，`StoreTests.testTheSkinCanBeChangedFromSettings` 改成点完再返回，还没跑过。12-18 加了 `StoreTests.testTheCurrencyCanBeChangedFromSettings` 和 `SetupTests.testTheCurrencyFollowsTheRegionAndCanBeChanged`，还没跑过。12-18 又加了 `StoreTests.testTappingADayShowsWhatWasSavedAndWhenMoneyWasSpent`、`TodayTests.testShowsWhatOnePortionCostsAndWhatThisTimeCost` 和 `RulesTests.PurchaseTests`，也还没跑过。
 
 ### 第 6 步：各种入口
 
