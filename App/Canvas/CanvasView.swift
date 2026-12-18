@@ -780,21 +780,25 @@ struct CanvasView: View {
         // 新一天收昨天剩下的时候（镜头还在昨天），读的是这几天存下的。
         let saving = focus < 0 ? ceremony : nil
         let left = saving?.dropped ?? ledger.left(on: focusDay)
+        let money = ledger.leftAmount(on: focusDay)
         let ink = skin.palette.ink(scheme), purchase = self.purchase
-        // 旁白已经在板子上读过份数和金额，这里只读板子上没有的：一份多少钱、这一次花了多少，还有回退按钮。
+        // 大字写还剩多少钱，下面一行写还剩几份、一份多少钱。旁白已经在板子上读过份数和金额，这里只读板子上没有的：一份多少钱、这一次花了多少，还有回退按钮。
         return VStack(spacing: 0) {
             HStack(spacing: 10) {
-                // 左边空出和按钮一样宽的地方，数字才在正中间。数字占的宽度固定，从 10 变成 9 时按钮不动。
+                // 左边空出和按钮一样宽的地方，大字才在正中间。大字占的宽度固定，金额变长变短时按钮不动；
+                // 太长放不下就缩小。
                 Color.clear.frame(width: 48, height: 48)
-                Text(left, format: .number)
-                    .font(.system(size: 92, weight: .semibold, design: .rounded))
+                Text(verbatim: saving?.amount ?? money.money(ledger.plan(on: focusDay)?.currency ?? "CNY"))
+                    .font(.system(size: 72, weight: .semibold, design: .rounded))
                     .foregroundStyle(ink)
-                    .contentTransition(.numericText(value: Double(left)))
-                    .frame(width: 124)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.4)
+                    .contentTransition(saving == nil ? .numericText(value: NSDecimalNumber(decimal: money).doubleValue) : .numericText())
+                    .frame(width: 220, height: 104)
                     .accessibilityHidden(true)
                 undoButton(ink)
             }
-            amountLine(saving: saving?.amount, ink: ink)
+            countLine(left: left, saving: saving != nil, ink: ink)
             caption(purchase: purchase)
                 .font(.system(size: 15, weight: .medium, design: .rounded))
                 .foregroundStyle(ink.opacity(purchase == nil ? 0.55 : 0.8))
@@ -824,19 +828,16 @@ struct CanvasView: View {
         return current.amount.money(budget.ledger.currency ?? "CNY")
     }
 
-    /// 数字下面那行：还剩多少钱，后面是那天一份多少钱。新一天收昨天剩下的时候是这几天存下的。
-    private func amountLine(saving: String?, ink: Color) -> some View {
-        let ledger = budget.ledger, plan = ledger.plan(on: focusDay)
+    /// 大字（还剩多少钱）下面那行：还剩几份，后面是那天一份多少钱。新一天收昨天剩下的时候是这几天存下几份。
+    private func countLine(left: Int, saving: Bool, ink: Color) -> some View {
+        let plan = budget.ledger.plan(on: focusDay)
         let currency = plan?.currency ?? "CNY"
-        let left = ledger.leftAmount(on: focusDay).money(currency)
-        let each = plan.map { $0.portion(on: focusDay) }.flatMap { $0 > 0 ? $0.money(currency) : nil }
+        let each = saving ? nil : plan.map { $0.portion(on: focusDay) }.flatMap { $0 > 0 ? $0.money(currency) : nil }
         return Group {
-            if let saving {
-                Text(verbatim: saving)
-            } else if let each {
-                Text("reading.amount \(left) \(each)")
+            if let each {
+                Text("reading.count \(left) \(each)")
             } else {
-                Text(verbatim: left)
+                Text("reading.portions \(left)")
             }
         }
         .font(.system(size: 19, weight: .medium, design: .rounded))
@@ -844,10 +845,10 @@ struct CanvasView: View {
         .lineLimit(1)
         .minimumScaleFactor(0.7)
         .contentTransition(.numericText())
-        // 还剩多少板子上已经读过，这里只读一份多少钱。
+        // 还剩几份板子上已经读过，这里只读一份多少钱。
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(each.map { Text("reading.portion \($0)") } ?? Text(verbatim: ""))
-        .accessibilityHidden(saving != nil || each == nil)
+        .accessibilityHidden(each == nil)
         .accessibilityIdentifier("portion")
     }
 
