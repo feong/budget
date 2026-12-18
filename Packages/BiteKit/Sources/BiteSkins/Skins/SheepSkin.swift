@@ -37,4 +37,10 @@ struct SheepSkin: Skin {
     func exit(_ index: Int, of count: Int) -> Exit {
         Exit(offset: CGSize(width: 64, height: -190), turn: .degrees(-14), scale: 0.8)
     }
+
+    /// 平时抬着头的低下去吃草；每五只里的第四只平时就在吃草，抬起头来看着你（`SkinStudio` 的 sheep.msl 里，头的样子按这个轮）。
+    /// 一只一个文件，八格。份数不同时第几只还是同一张照片（`piece`），所以也和份数无关。
+    func head(_ index: Int, of count: Int) -> Head? {
+        Head(frames: (0..<8).map { Cell("sheep-head-\(index)", $0, of: 8) }, low: index % 5 == 3)
+    }
 }

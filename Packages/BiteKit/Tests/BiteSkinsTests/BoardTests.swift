@@ -108,7 +108,9 @@ import Testing
         if let front = skin.front(count: count) { photos.append(front) }
         // 还没轮到的日子盖着的：整个的橘子、合上的皮夹、碟子和木板的盖子。羊在夜里，不用照片。
         photos += [ColorScheme.light, .dark].compactMap { skin.cover(count: count, scheme: $0)?.photo }
-        for cell in photos.map(\.cell) + (0..<8).map { skin.token($0) } {
+        // 草地上的羊闲着时头一格一格地挪，每一格也是照片。
+        let heads = (0..<count).flatMap { skin.head($0, of: count)?.frames ?? [] }
+        for cell in photos.map(\.cell) + (0..<8).map { skin.token($0) } + heads {
             #expect(Darkroom.photo(cell) != nil, "\(cell)")
         }
     }

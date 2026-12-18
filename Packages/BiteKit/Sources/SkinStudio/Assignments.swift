@@ -42,10 +42,11 @@ import SwiftUI
     private let middle = CGPoint(x: Board.side / 2, y: Board.side / 2)
 
     private func take(_ scene: String, _ frame: CGRect, _ flags: UInt32, _ shot: Shot, _ spots: [SIMD4<Float>] = [],
-                      scale: Double? = nil, samples: Double = 96) throws -> Negative {
+                      scale: Double? = nil, samples: Double = 96, steady: Bool = false) throws -> Negative {
         var shot = shot
         shot.flags = flags
-        return try stage.shoot(scene, frame: frame, scale: scale ?? self.scale, samples: max(4, Int(samples * care)), shot: shot, spots: spots)
+        return try stage.shoot(scene, frame: frame, scale: scale ?? self.scale, samples: max(4, Int(samples * care)), shot: shot, spots: spots,
+                               steady: steady)
     }
 
     /// 没有东西挡着时，桌面有多亮。只和镜头的仰角有关。
@@ -70,10 +71,10 @@ import SwiftUI
 
     /// 一份，连同它落在容器上的影子。`flags` 是容器那几样。
     private func piece(_ scene: String, _ photo: Photo, _ shot: Shot, _ spots: [SIMD4<Float>], flags: UInt32 = Part.holder,
-                       adding: UInt32 = Part.piece, scale: Double? = nil, samples: Double = 160) -> () throws -> Print {
+                       adding: UInt32 = Part.piece, scale: Double? = nil, samples: Double = 160, steady: Bool = false) -> () throws -> Print {
         { [self] in
-            let with = try take(scene, photo.frame, flags | adding, shot, spots, scale: scale, samples: samples)
-            let without = try take(scene, photo.frame, flags, shot, spots, scale: scale, samples: samples)
+            let with = try take(scene, photo.frame, flags | adding, shot, spots, scale: scale, samples: samples, steady: steady)
+            let without = try take(scene, photo.frame, flags, shot, spots, scale: scale, samples: samples, steady: steady)
             return Print.piece(with, over: without, rough: scene == "sheep")
         }
     }
@@ -316,9 +317,28 @@ import SwiftUI
         let flock = Assignment(file: skin.piece(0, of: most).cell.file, cells: (0..<most).map { index in
             var shot = field
             shot.variant = Int32(index)
-            return piece("sheep", centered(skin.piece(index, of: most)), shot, place([middle]), samples: 192)
+            return piece("sheep", centered(skin.piece(index, of: most)), shot, place([middle]), samples: 192, steady: true)
         })
-        return meadows + [flock, tokens(skin, "sheep", reach: 31, flags: Part.holder) { index in
+        // 闲着时头一格一格挪到另一头：和平时那张同一个场景，只挪头。没有羊的那张草地每一格都一样，拍一次。
+        // 和平时那张一样每轮只放一遍（`steady`），每个像素的随机数只看像素和第几遍，碰不到头的光线每一格都一样，
+        // 身子一点不变，淡入淡出时羊毛不会闪。平时那张（`sheep`）要和这些一起重拍。
+        let heads = (0..<most).compactMap { index -> Assignment? in
+            guard let head = skin.head(index, of: most) else { return nil }
+            let photo = centered(skin.piece(index, of: most))
+            var grass: Negative?
+            return Assignment(file: head.frames[0].file, cells: head.frames.indices.map { step in
+                { [self] in
+                    var shot = field
+                    shot.variant = Int32(index)
+                    shot.h = Float(step + 1) / Float(head.frames.count)
+                    let with = try take("sheep", photo.frame, Part.holder | Part.piece, shot, place([middle]), samples: 192, steady: true)
+                    let without = try grass ?? take("sheep", photo.frame, Part.holder, shot, place([middle]), samples: 192, steady: true)
+                    grass = without
+                    return Print.piece(with, over: without, rough: true)
+                }
+            })
+        }
+        return meadows + [flock] + heads + [tokens(skin, "sheep", reach: 31, flags: Part.holder) { index in
             var shot = field
             shot.variant = Int32(index + 100)
             return shot

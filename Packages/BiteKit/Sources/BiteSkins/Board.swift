@@ -15,6 +15,7 @@ public struct Board: View {
     var size: CGFloat
     var closed: Bool
     var stow: Stow?
+    var graze: Graze?
     /// 只给 `SkinSheet` 看盖子打开到一半的样子用：盖子开到几成，不看 `closed`。
     package var opened: Double?
 
@@ -23,7 +24,9 @@ public struct Board: View {
 
     /// `closed`：还没轮到这一天，盖着（整个的橘子、合上的皮夹、夜里的羊）。变成 false 时打开，变回 true 时盖回去。
     /// `stow`：零点结算时，剩下的几份收进存放处。
-    public init(skin: any Skin, count: Int, spent: Set<Int>, held: Set<Int> = [], size: CGFloat, closed: Bool = false, stow: Stow? = nil) {
+    /// `graze`：草地上的羊闲着时自己吃草、抬头（只有 App 里今天的板子有，小组件里的不动）。
+    public init(skin: any Skin, count: Int, spent: Set<Int>, held: Set<Int> = [], size: CGFloat, closed: Bool = false, stow: Stow? = nil,
+                graze: Graze? = nil) {
         self.skin = skin
         self.count = count
         self.spent = spent
@@ -31,6 +34,7 @@ public struct Board: View {
         self.size = size
         self.closed = closed
         self.stow = stow
+        self.graze = graze
     }
 
     public var body: some View {
@@ -45,7 +49,7 @@ public struct Board: View {
             PhotoView(photo: skin.back(count: laid, scheme: scheme))
             ForEach(0..<count, id: \.self) { index in
                 let piece = skin.piece(index, of: count)
-                PhotoView(photo: piece)
+                Piece(photo: piece, head: graze == nil ? nil : skin.head(index, of: count), spot: graze?.spot(index))
                     .modifier(Departure(
                         gone: spent.contains(index),
                         held: held.contains(index),
@@ -78,6 +82,31 @@ public struct Board: View {
         let scale = stow.size / max(piece.subject.width, piece.subject.height, 1)
         return Tossing(progress: stow.gone ? 1 : 0, from: spot, to: to, scale: scale, spin: index % 2 == 0 ? 38 : -38,
                        still: stow.still, delay: Double(order) * Stow.gap(kept))
+    }
+}
+
+/// 一份的照片。闲着会动的（草地上的羊）头挪到哪就换成哪一格（`Skin.head`），挪到两格中间时两张叠着淡入淡出。
+/// 只有这一份读 `spot`：头动的时候只重画这一只。
+struct Piece: View {
+    var photo: Photo
+    var head: Head?
+    var spot: Graze.Spot?
+
+    var body: some View {
+        if let head, let spot, spot.reach > 0 {
+            let steps = head.frames.count, at = min(spot.reach, 1) * Double(steps)
+            let lower = min(Int(at), steps - 1), mix = at - Double(lower)
+            // 两张按比例加起来，影子和羊毛的毛边才不会在中间变淡：照片是乘过透明度的颜色，相加正好是两张之间。
+            ZStack {
+                Shown(cell: lower == 0 ? photo.cell : head.frames[lower - 1]).opacity(1 - mix)
+                if mix > 0 { Shown(cell: head.frames[lower]).opacity(mix).blendMode(.plusLighter) }
+            }
+            .compositingGroup()
+            .frame(width: photo.frame.width, height: photo.frame.height)
+            .position(x: photo.frame.midX, y: photo.frame.midY)
+        } else {
+            PhotoView(photo: photo)
+        }
     }
 }
 

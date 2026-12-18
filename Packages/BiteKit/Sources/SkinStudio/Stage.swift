@@ -51,7 +51,12 @@ struct Negative {
     }
 
     /// `frame` 用皮肤画布的坐标（左上角是原点，y 往下）；场景里的原点在画布正中。
-    func shoot(_ name: String, frame: CGRect, scale: Double, samples: Int, shot: Shot, spots: [SIMD4<Float>] = []) throws -> Negative {
+    ///
+    /// 随机数每一轮从 `pass` 起头，一轮里的几遍接着往下用；一轮放几遍平时看 GPU 快慢定，所以 GPU 忙一点，
+    /// 同一张重拍出来噪点就不一样。`steady` 是每轮只放一遍：第几遍用哪串随机数只看第几遍，
+    /// 几张要用同一串随机数的照片（草地上的羊头那几格和平时那张）这样拍。慢不了多少。
+    func shoot(_ name: String, frame: CGRect, scale: Double, samples: Int, shot: Shot, spots: [SIMD4<Float>] = [],
+               steady: Bool = false) throws -> Negative {
         let pipeline = try scene(name)
         var shot = shot
         let width = Int((frame.width * scale).rounded()), height = Int((frame.height * scale).rounded())
@@ -78,6 +83,7 @@ struct Negative {
                     for (index, film) in films.enumerated() { encoder.setBuffer(film, offset: 0, index: index + 2) }
                 }
                 done += Int(shot.spp)
+                guard !steady else { continue }
                 if took < 0.25 { each = min(each * 2, 64) } else if took > 0.9 { each = max(each / 2, 1) }
             }
         }

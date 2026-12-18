@@ -54,6 +54,8 @@ struct CanvasView: View {
     @State private var swipeIgnored = false
     /// 存放处里的东西跟着手机动：玻璃罐里的滚，羊圈里的羊走。
     @State private var tilt = Tilt()
+    /// 今天草地上的羊闲着时自己吃草、抬头。
+    @State private var pasture = Pasture()
 
     private var skin: any Skin { Skins.skin((draftSkin ?? budget.ledger.skin).skin(on: budget.today)) }
     /// 今天、后面两天和昨天的份数。照片按它们提前读好：昨天的在新一天收剩下的时候露面。
@@ -78,6 +80,15 @@ struct CanvasView: View {
         var count: Int
     }
 
+    /// 正看着今天，今天是草地上的羊时，羊闲着自己吃草、抬头。在别处、看着别的日子、退到后台、打开了“减弱动态效果”、
+    /// 今天还盖着（夜里）、正在挑皮肤、正在播新一天的那一段时是 nil。
+    private var grazing: Lot? {
+        guard screen == .today, phase != .background, !reduceMotion, !picking, ceremony == nil, focus == 0,
+              !budget.needsSetup, !budget.unreadable, !sealed(budget.today) else { return nil }
+        let count = budget.ledger.portions(on: budget.today)
+        guard count > 0, skin.head(0, of: count) != nil else { return nil }
+        return Lot(skin: skin.id, count: count)
+    }
 
     var body: some View {
         @Bindable var budget = budget
@@ -212,6 +223,9 @@ struct CanvasView: View {
         .onChange(of: shaking, initial: true) { _, now in
             if let now { tilt.begin(Skins.skin(now.skin), count: now.count) } else { tilt.end() }
         }
+        .onChange(of: grazing, initial: true) { _, now in
+            if let now { pasture.begin(Skins.skin(now.skin), count: now.count) } else { pasture.end() }
+        }
         .modifier(Feel(picking: picking, undone: undone, landed: landing?.down ?? false, lidOpen: lidOpen))
         // 退到后台时系统可能把读好的照片清掉，回来再读一遍；都还在的话几乎不花时间。
         .task(id: [skin.id.rawValue, "\(scheme)", "\(phase == .background)"] + counts.map(String.init)) {
@@ -265,7 +279,8 @@ struct CanvasView: View {
         return ForEach((max(first, focus - 1)...(focus + 2)).map { today + $0 }, id: \.self) { day in
             let ahead = day - today
             DayBoard(skin: skin, day: day, side: side, active: ahead == focus && first == 0, spendable: spendable(day), draft: draft,
-                     closed: sealed(day), stow: ahead < 0 ? stow : nil, longPressed: ahead == 0 ? { pickSkin() } : nil) {
+                     closed: sealed(day), stow: ahead < 0 ? stow : nil, graze: ahead == 0 ? pasture.graze : nil,
+                     longPressed: ahead == 0 ? { pickSkin() } : nil) {
                 afterSpending(on: ahead)
             } blocked: {
                 refuse()

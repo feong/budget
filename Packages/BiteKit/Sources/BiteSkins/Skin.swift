@@ -42,6 +42,8 @@ public protocol Skin: Sendable {
     func lift(_ index: Int, of count: Int) -> CGSize
     /// 花掉时往哪里走。
     func exit(_ index: Int, of count: Int) -> Exit
+    /// 闲着时自己会动的一份（草地上的羊）：头怎么动。不会动的是 nil。
+    func head(_ index: Int, of count: Int) -> Head?
 }
 
 public extension Skin {
@@ -62,6 +64,7 @@ public extension Skin {
     var feel: Feel { Feel() }
     var shade: Shade { Shade(offset: CGVector(dx: 0.055, dy: 0.1), blur: 8, strength: 0.3) }
     func lift(_ index: Int, of count: Int) -> CGSize { CGSize(width: 0, height: -7) }
+    func head(_ index: Int, of count: Int) -> Head? { nil }
 
     /// 单独一份有八个样子，存放处里轮着用，堆在一起才不会个个一样。`variant` 随便给，`dim` 是暗几档。
     /// `part` 是整张照片，还是只要东西本身、只要影子（罐子里分开画）。
@@ -110,6 +113,19 @@ public struct Hub: Sendable {
     public init(center: CGPoint, radius: CGFloat) {
         self.center = center
         self.radius = radius
+    }
+}
+
+/// 一份闲着时头怎么动（草地上的羊）：从平时那张照片（`Skin.piece`）往另一头挪，每一格都拍好了，`Graze` 照着挪。
+public struct Head: Sendable {
+    /// 往另一头去的每一格，不含平时那张；最后一格就是另一头。挪到两格之间时两张叠着淡入淡出。
+    package var frames: [Cell]
+    /// 平时就低着头在吃草：闲着时抬起头看看、嚼两口。别的平时抬着头，闲着时低下去吃一会儿草。
+    package var low: Bool
+
+    package init(frames: [Cell], low: Bool) {
+        self.frames = frames
+        self.low = low
     }
 }
 

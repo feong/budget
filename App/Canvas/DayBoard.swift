@@ -18,6 +18,8 @@ struct DayBoard: View, Equatable {
     var closed = false
     /// 新一天开始时，这一天（昨天）剩下的几份收进存放处。
     var stow: Stow? = nil
+    /// 草地上的羊闲着时自己吃草、抬头。只有今天的有。
+    var graze: Graze? = nil
     /// 按住不动一会儿：换皮肤。只有今天的画面才有。
     var longPressed: (() -> Void)? = nil
     var spent: () -> Void
@@ -45,7 +47,7 @@ struct DayBoard: View, Equatable {
     /// 画布每次重算都会给一套新的回调，样子没变就不用跟着重算。账本变了它自己会知道。
     nonisolated static func == (a: DayBoard, b: DayBoard) -> Bool {
         a.skin.id == b.skin.id && a.day == b.day && a.side == b.side && a.active == b.active
-            && a.spendable == b.spendable && a.draft == b.draft && a.closed == b.closed && a.stow == b.stow
+            && a.spendable == b.spendable && a.draft == b.draft && a.closed == b.closed && a.stow == b.stow && a.graze === b.graze
     }
 
     var body: some View {
@@ -57,6 +59,8 @@ struct DayBoard: View, Equatable {
                 .gesture(touch(count: count, gone: gone, in: proxy), isEnabled: active)
         }
         .frame(width: side, height: side)
+        // 花掉的、手指按着的羊不自己吃草。
+        .onChange(of: gone.union(held), initial: true) { _, away in graze?.away = away }
         .onChange(of: touching) { _, touching in
             guard !touching else { return }
             Task { if !self.touching, !held.isEmpty { finish(.ignored, moved: 0) } }
@@ -76,7 +80,7 @@ struct DayBoard: View, Equatable {
 
     private func board(count: Int, gone: Set<Int>) -> some View {
         ZStack {
-            Board(skin: skin, count: count, spent: gone, held: pushedIn ? [] : Set(held), size: side, closed: closed, stow: stow)
+            Board(skin: skin, count: count, spent: gone, held: pushedIn ? [] : Set(held), size: side, closed: closed, stow: stow, graze: graze)
                 // 份数变了就整块换掉，不让每一瓣各自变形。旧的等新的盖上来再退，中间不会变淡。
                 .id(count)
                 .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2)),

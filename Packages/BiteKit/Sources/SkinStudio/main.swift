@@ -4,6 +4,7 @@ import Foundation
 // 把皮肤要用的照片全部拍好，写进 BiteSkins/Resources：
 //   swift run -c release SkinStudio                 全部重拍
 //   swift run -c release SkinStudio orange jar-     只拍名字这样开头的
+//   swift run -c release SkinStudio 'sheep$'        只拍叫这个名字的
 //   swift run -c release SkinStudio --draft sheep-  粗糙但很快，用来试样子
 //   --out <文件夹>                                  写到别处
 var names: [String] = [], care = 1.0
@@ -20,7 +21,9 @@ while !words.isEmpty {
 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 setvbuf(stdout, nil, _IOLBF, 0)
 
-let list = Assignments(stage: try Stage(), care: care).all.filter { job in names.isEmpty || names.contains { job.file.hasPrefix($0) } }
+let list = Assignments(stage: try Stage(), care: care).all.filter { job in
+    names.isEmpty || names.contains { $0.hasSuffix("$") ? job.file == $0.dropLast() : job.file.hasPrefix($0) }
+}
 let started = Date()
 for (index, job) in list.enumerated() {
     let file = folder.appending(path: job.file + ".heic")

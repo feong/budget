@@ -23,13 +23,22 @@ static float3 heading(float3 p, int i, constant Shot &s) {
 }
 
 struct Pose { float3 crown, nose, cap; };
-/// 头抬着、转过来、低着吃草，各不一样。
-static Pose pose(int i, constant Shot &s) {
-    int kind = (i + s.variant) % 5;
+/// 头的几种样子：1 转过来看着你，3 低着吃草，4 抬得高，别的是平常抬着。
+static Pose stance(int kind) {
     if (kind == 1) return { float3(17, -4, 32), float3(23, -10.5f, 25.5f), float3(14.5f, -2.5f, 36) };
     if (kind == 3) return { float3(20, -3, 18), float3(25.5f, -5, 9.5f), float3(17, -2, 23.5f) };
     if (kind == 4) return { float3(17, -2, 34), float3(25, -4, 28.5f), float3(14, -1.5f, 37.5f) };
     return { float3(17.5f, -2.5f, 31.5f), float3(24.5f, -6, 24.5f), float3(14.5f, -2, 35.5f) };
+}
+
+/// 头抬着、转过来、低着吃草，各不一样。`s.h` 是头往另一头挪了几成（草地上的羊闲着时一格一格拍）：
+/// 平时抬着头的低下去吃草，平时在吃草的抬起来看着你。
+static Pose pose(int i, constant Shot &s) {
+    int kind = (i + s.variant) % 5;
+    Pose from = stance(kind);
+    if (s.h <= 0) return from;
+    Pose to = stance(kind == 3 ? 1 : 3);
+    return { mix(from.crown, to.crown, s.h), mix(from.nose, to.nose, s.h), mix(from.cap, to.cap, s.h) };
 }
 
 /// 羊身上的硬东西：脸、耳朵、腿。
@@ -54,17 +63,33 @@ static float limbs(float3 p, int i, constant Shot &s) {
     return d;
 }
 
-/// 羊毛的外形：身子、头顶一撮、尾巴，外面鼓着一团团卷。
+/// 羊毛一团团卷：`p` 这里往外鼓多少。
+static float curls(float3 p, float3 odd) {
+    float f = pits(p / 7.4f + odd, 0.9f);
+    return 4.6f * sqrt(max(1 - f * f / 0.64f, 0.0f));
+}
+
+/// 头顶那撮毛从平时的地方挪开了多远。头没挪（`s.h` 是 0）时是 0。
+static float3 moved(int i, constant Shot &s) {
+    return pose(i, s).cap - stance((i + s.variant) % 5).cap;
+}
+
+/// 这一点有几成算头顶那撮毛的：在那撮毛里面是 1，离它比离身子远 3 以上是 0。
+static float tuft(float body, float cap) { return smoothstep(3.0f, -3.0f, cap - body); }
+
+/// 羊毛的外形：身子、头顶一撮、尾巴，外面鼓着一团团卷。头顶那撮毛带着自己的卷：头挪开时（`s.h`）卷跟着它走，
+/// 不留在原地，不然这撮毛每一格都换个样子，挪到半路边上还会毛糙一下。
+/// 离那撮毛远的地方（`tuft` 是 0，`smin` 也就是 `min`）算出来的数和头挪没挪一点关系都没有：碰不到头的光线每一格都和平时那张一样，
+/// 身子只有头底下那一块跟着变暗变亮。
 static float wool(float3 p, int i, constant Shot &s) {
-    Pose a = pose(i, s);
-    float d = ellipsoid(p - float3(-3.5f, 0, 21.5f), float3(18.5f, 12, 12));
-    d = smin(d, length(p - a.cap) - 3.4f, 3);
-    d = smin(d, length(p - float3(-22.5f, 0.5f, 22.5f)) - 2.6f, 3);
+    float body = ellipsoid(p - float3(-3.5f, 0, 21.5f), float3(18.5f, 12, 12));
+    body = smin(body, length(p - float3(-22.5f, 0.5f, 22.5f)) - 2.6f, 3);
+    float cap = length(p - pose(i, s).cap) - 3.4f, d = smin(body, cap, 3);
     if (d > 9) return d - 5;
     float3 odd = float3(i * 11.3f + s.variant * 7.7f, i * 3.1f, 0);
-    float f = pits(p / 7.4f + odd, 0.9f);
-    d -= 4.6f * sqrt(max(1 - f * f / 0.64f, 0.0f));
-    return d * 0.8f;
+    float bump = curls(p, odd), own = tuft(body, cap);
+    if (own > 0) bump = mix(bump, curls(p - moved(i, s), odd), own);
+    return (d - bump) * 0.8f;
 }
 
 static float flock(float3 p, constant Shot &s, constant float4 *spots, bool hard, thread int &mine) {
@@ -190,6 +215,13 @@ static float4 fuzz(float3 p, constant Shot &s, constant float4 *spots) {
         // 卷毛：外缘毛茸茸，往里越来越密。
         float3 q = heading(p - stand(mine, s, spots), mine, s);
         float curl = noise3(q * 1.25f + mine * 9.1f) * 0.65f + noise3(q * 2.9f + 4) * 0.35f;
+        // 头顶那撮毛的绒毛也跟着头走，和身子挨着的地方两边按 `tuft` 掺着算。
+        float body = ellipsoid(q - float3(-3.5f, 0, 21.5f), float3(18.5f, 12, 12)), cap = length(q - pose(mine, s).cap) - 3.4f;
+        float own = tuft(body, cap);
+        if (own > 0) {
+            float3 r = q - moved(mine, s);
+            curl = mix(curl, noise3(r * 1.25f + mine * 9.1f) * 0.65f + noise3(r * 2.9f + 4) * 0.35f, own);
+        }
         float dense = smoothstep(0.55f, -1.1f, w + (curl - 0.5f) * 3.0f);
         float deep = smoothstep(0.5f, -3.0f, w);
         return float4(mix(float3(0.997f, 0.994f, 0.985f), float3(0.990f, 0.978f, 0.950f), deep), dense);

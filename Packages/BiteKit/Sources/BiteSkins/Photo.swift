@@ -127,6 +127,11 @@ package enum Darkroom {
         return shelf.photos.object(forKey: key)
     }
 
+    /// 一时用不上的先扔掉（草地上的羊动完了，头的那几格），下次用到再读。
+    package static func forget(_ cells: [Cell]) {
+        for cell in cells { shelf.photos.removeObject(forKey: key(cell)) }
+    }
+
     private static func key(_ cell: Cell) -> NSString {
         "\(cell.file) \(cell.index) \(cell.dim) \(cell.part)" as NSString
     }
