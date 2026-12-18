@@ -2,7 +2,8 @@ import BiteCore
 import SwiftUI
 
 /// 存放处下面的曲线：这个月从 1 号起一共存下多少，一天天攒起来（12-18 Feong 选的，只有这一种）。下面铺一层淡淡的皮肤主色。
-/// 背后一条虚线是一分都不花能存下多少（日额一天天加起来），画到月底；存下的线只画到今天，今天这一点是今天不再花的话今晚的数。
+/// 横着从 1 号排到月底，还没开始记账的日子空着；线只画到今天，今天这一点是今天不再花的话今晚的数。
+/// 竖着按实际存下的多少定高低，最高的那天顶到上面（12-18 Feong 去掉了「一分不花能存多少」那根虚线）。
 /// 一次花的钱整笔算在点下去的那天（12-18 Feong），连着用掉以后几天的那天，线会往下掉，甚至掉到零下面；那几天到了、没再花，又补回来。
 ///
 /// 从今天往上拉进存放处时，线跟着镜头从左往右画出来，松手停在哪画到哪；停稳在存放处时，今天那个点轻轻跳一下。
@@ -43,7 +44,7 @@ struct MonthChart: View {
             GeometryReader { proxy in
                 let size = proxy.size
                 ZStack(alignment: .topLeading) {
-                    Lines(days: days, scale: scale, ink: ink, mark: mark)
+                    Lines(days: days, length: length, scale: scale, ink: ink, mark: mark)
                         .equatable()
                         .modifier(Reveal(rise: rise))
                     if let index = days.firstIndex(where: { $0.day == today }), let total = days[index].total {
@@ -146,8 +147,18 @@ struct MonthChart: View {
         Text(day.day.utcDate, format: Date.FormatStyle(timeZone: .gmt).month().day()) + Text(verbatim: ", ") + amounts(day)
     }
 
+    /// 这个月有几天。横轴总是 1 号到月底。
+    private var length: Int {
+        days.first.map { Day.daysInMonth(year: $0.day.parts.year, month: $0.day.parts.month) } ?? 1
+    }
+
     private func x(_ index: Int, in width: CGFloat) -> CGFloat {
-        Lines.x(index, count: days.count, width: width)
+        Lines.x(days[index].day, length: length, width: width)
+    }
+
+    /// 离手指最近的、有账的那天。
+    private func nearest(_ location: CGFloat, width: CGFloat) -> Int? {
+        days.indices.min { abs(x($0, in: width) - location) < abs(x($1, in: width) - location) }
     }
 
     private func point(_ index: Int, _ value: Decimal, scale: Scale, in size: CGSize) -> CGPoint {
@@ -163,9 +174,7 @@ struct MonthChart: View {
                     vertical = true
                     touched = nil
                 }
-                guard !vertical, !days.isEmpty else { return }
-                let step = days.count > 1 ? width / CGFloat(days.count - 1) : width
-                let index = min(max(Int((value.location.x / max(step, 1)).rounded()), 0), days.count - 1)
+                guard !vertical, let index = nearest(value.location.x, width: width) else { return }
                 if touched != days[index].day { touched = days[index].day }
             }
             .onEnded { _ in
@@ -176,7 +185,7 @@ struct MonthChart: View {
     }
 }
 
-/// 竖着从多少画到多少：最下面是零（一次用掉以后几天、累计到了零下面时是最低的那天），最上面是一分不花能存下的。
+/// 竖着从多少画到多少：最下面是零（一次用掉以后几天、累计到了零下面时是最低的那天），最上面是存得最多的那天。
 private struct Scale: Equatable {
     var low: Decimal
     var high: Decimal
@@ -184,7 +193,7 @@ private struct Scale: Equatable {
     init(_ days: [DayMoney]) {
         let totals = days.compactMap(\.total)
         low = min(totals.min() ?? 0, 0)
-        high = max(days.last?.ceiling ?? 0, totals.max() ?? 0, low + 0.01)
+        high = max(totals.max() ?? 0, low + 0.01)
     }
 
     /// 金额的纵坐标，上下各留一点给线的粗细。
@@ -195,9 +204,10 @@ private struct Scale: Equatable {
     }
 }
 
-/// 存下的线、下面那层淡色和背后的虚线。账本没变就不重画，镜头怎么走都不用重算。
+/// 存下的线和下面那层淡色。账本没变就不重画，镜头怎么走都不用重算。
 private struct Lines: View, Equatable {
     var days: [DayMoney]
+    var length: Int
     var scale: Scale
     var ink: Color
     var mark: Color
@@ -206,7 +216,7 @@ private struct Lines: View, Equatable {
         Canvas { context, size in
             guard !days.isEmpty else { return }
             func at(_ index: Int, _ value: Decimal) -> CGPoint {
-                CGPoint(x: Self.x(index, count: days.count, width: size.width), y: scale.y(value, height: size.height))
+                CGPoint(x: Self.x(days[index].day, length: length, width: size.width), y: scale.y(value, height: size.height))
             }
             // 到今天为止的日子（有存下的线的）。
             let reached = days.indices.filter { days[$0].total != nil }
@@ -217,15 +227,6 @@ private struct Lines: View, Equatable {
                 line.move(to: CGPoint(x: 0, y: zero))
                 line.addLine(to: CGPoint(x: size.width, y: zero))
                 context.stroke(line, with: .color(ink.opacity(0.12)), lineWidth: 1)
-            }
-            // 一分不花能存下多少：到今天为止深一点，以后的淡一点。
-            let ceiling = days.indices.map { at($0, days[$0].ceiling) }
-            let dash = StrokeStyle(lineWidth: 1, lineCap: .round, dash: [3, 3])
-            if reached.count > 1 {
-                context.stroke(Self.line(Array(ceiling.prefix(reached.count))), with: .color(ink.opacity(0.35)), style: dash)
-            }
-            if reached.count < ceiling.count {
-                context.stroke(Self.line(Array(ceiling.suffix(from: max(reached.count - 1, 0)))), with: .color(ink.opacity(0.18)), style: dash)
             }
             guard reached.count > 1 else { return }
             // 存下的线，和它到零之间的淡色。
@@ -245,9 +246,9 @@ private struct Lines: View, Equatable {
         return path
     }
 
-    /// 第 `index` 天的横坐标：1 号在最左，月底在最右。
-    static func x(_ index: Int, count: Int, width: CGFloat) -> CGFloat {
-        count > 1 ? width * CGFloat(index) / CGFloat(count - 1) : width / 2
+    /// 那天的横坐标：1 号在最左，月底在最右，没账的日子也占着位置。
+    static func x(_ day: Day, length: Int, width: CGFloat) -> CGFloat {
+        length > 1 ? width * CGFloat(day.parts.day - 1) / CGFloat(length - 1) : width / 2
     }
 }
 

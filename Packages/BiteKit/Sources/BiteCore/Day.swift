@@ -63,7 +63,7 @@ public struct Day: Hashable, Comparable, Sendable {
     public static func - (a: Day, n: Int) -> Day { Day(number: a.number - n) }
     public static func - (a: Day, b: Day) -> Int { a.number - b.number }
 
-    static func daysInMonth(year: Int, month: Int) -> Int {
+    public static func daysInMonth(year: Int, month: Int) -> Int {
         let next = month == 12 ? Day(year + 1, 1, 1) : Day(year, month + 1, 1)
         return next - Day(year, month, 1)
     }

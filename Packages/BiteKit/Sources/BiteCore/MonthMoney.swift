@@ -14,8 +14,6 @@ public struct DayMoney: Hashable, Sendable {
     /// 这个月从 1 号（或者第一个分法开始那天）到这天一共存下多少，就是 `net` 一天天加起来。以后的日子是 nil。
     /// 过完的日子加起来，和存放处「这一期」写的数一样；只有一次用掉了以后几天的份时，这里先少了，那几天到了再补回来。
     public var total: Decimal?
-    /// 这个月从 1 号到这天一分都不花能存下多少：日额一天天加起来。曲线背后的虚线。
-    public var ceiling: Decimal
     /// 还没过完的今天还剩多少能花，不含零头。过完了、存下了或者还没到是 nil。
     public var left: Decimal?
     /// 以后的日子已经被提前用掉多少。今天和以前、或者那天还没被提前动过是 nil。
@@ -29,16 +27,15 @@ extension Ledger {
         let parts = day.parts, first = Day(parts.year, parts.month, 1)
         let next = Day(parts.year, parts.month, Day.daysInMonth(year: parts.year, month: parts.month)) + 1
         let made = spentByDay(from: first, before: min(next, today + 1), in: timeZone)
-        var total: Decimal = 0, ceiling: Decimal = 0
+        var total: Decimal = 0
         return (first.number..<next.number).compactMap { number in
             let day = Day(number: number)
             guard let plan = plan(on: day) else { return nil }
             let allowance = plan.dailyAmount(on: day)
-            ceiling += allowance
             let spent = day <= today ? made[day] ?? 0 : nil
             let net = spent.map { allowance - $0 }
             if let net { total += net }
-            return DayMoney(day: day, allowance: allowance, spent: spent, net: net, total: net.map { _ in total }, ceiling: ceiling,
+            return DayMoney(day: day, allowance: allowance, spent: spent, net: net, total: net.map { _ in total },
                             left: day <= today && savedPortions(on: day, today: today) == nil ? leftAmount(on: day) : nil,
                             ahead: usedAhead(on: day, today: today).map { Decimal($0) * plan.portion(on: day) })
         }

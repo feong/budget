@@ -34,9 +34,14 @@ import Testing
         #expect(days.first?.day == Day(2026, 12, 1))
         #expect(days.last?.day == Day(2026, 12, 31))
         #expect(days.allSatisfy { $0.day > today || $0.spent == 0 })
-        // 一分没花：每天存下整个日额，加起来和一分不花的虚线一样。
-        #expect(days.allSatisfy { $0.day > today ? $0.total == nil : same($0.total, $0.ceiling) })
-        #expect(same(days.last?.ceiling, 6000))
+        // 一分没花：每天存下整个日额，累计就是日额一天天加起来。
+        var sum: Decimal = 0
+        for day in days where day.day <= today {
+            sum += day.allowance
+            #expect(same(day.total, sum))
+        }
+        #expect(days.allSatisfy { $0.day <= today || $0.total == nil })
+        #expect(same(days.reduce(0) { $0 + $1.allowance }, 6000))
     }
 
     /// 过完的日子加起来，和存放处「这一期」写的一样。
