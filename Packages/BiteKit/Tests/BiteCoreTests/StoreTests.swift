@@ -26,7 +26,8 @@ import Testing
         let saved = try store.update {
             $0.adopt(makePlan(), today: today)
             $0.spend(11, today: today, at: now)
-            $0.skin = .daily
+            $0.choose(.daily, today: today - 1)
+            $0.choose(.fixed(.sheep), today: today)
         }.ledger
         #expect(try store.read() == saved)
         let text = try String(contentsOf: store.url, encoding: .utf8)

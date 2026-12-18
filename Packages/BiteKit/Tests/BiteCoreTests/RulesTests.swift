@@ -188,6 +188,34 @@ let now = Date(timeIntervalSince1970: 1_797_000_000)
         #expect(ledger.ringParts(today + 2, today + 1) == nil)
     }
 
+    @Test func pastDaysKeepTheSkinTheyHad() {
+        var ledger = makeLedger()
+        #expect(ledger.skin(on: today - 30) == .orange)
+        // 今天换成羊：今天和以后是羊，昨天还是橘子。
+        ledger.choose(.fixed(.sheep), today: today)
+        #expect(ledger.skin(on: today - 1) == .orange)
+        #expect(ledger.skin(on: today) == .sheep)
+        #expect(ledger.skin(on: today + 5) == .sheep)
+        // 同一天又换成钞票，再撤回羊：昨天仍是橘子，只记一笔。
+        ledger.choose(.fixed(.cash), today: today)
+        ledger.choose(.fixed(.sheep), today: today)
+        #expect(ledger.pastSkins?.count == 1)
+        #expect(ledger.skin(on: today - 1) == .orange)
+        // 选一样的不记。
+        ledger.choose(.fixed(.sheep), today: today + 2)
+        #expect(ledger.pastSkins?.count == 1)
+        // 三天后改成每天随机：中间这几天是羊，以后每天按日期定。
+        ledger.choose(.daily, today: today + 3)
+        #expect(ledger.skin(on: today + 2) == .sheep)
+        #expect(ledger.skinChoice(on: today + 3) == .daily)
+        for offset in 3..<20 {
+            #expect(ledger.skin(on: today + offset) == SkinChoice.daily.skin(on: today + offset))
+        }
+        #expect(ledger.skin(on: today - 1) == .orange)
+        #expect(ledger.pastSkins == [PastSkin(until: today, choice: .fixed(.orange)),
+                                     PastSkin(until: today + 3, choice: .fixed(.sheep))])
+    }
+
     @Test func overspendingRunsThroughLaterDaysAndPastPayday() {
         let eve = Day(2026, 12, 30)
         var ledger = makeLedger(today: eve)

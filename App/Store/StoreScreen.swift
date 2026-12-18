@@ -124,7 +124,7 @@ extension StoreScreen {
     }
 }
 
-/// 小月历，可以往前翻。每个日期外面套一个圆圈表示那天还剩多少：没花是整圈，花了就缺一块。以后的日子只有提前用掉过才画圈。今天的日期用主色，底下有个小点。
+/// 小月历，可以往前翻。每个日期外面套一个圆圈表示那天还剩多少：没花是整圈，花了就缺一块。以后的日子只有提前用掉过才画圈。圆圈底下画那天用的皮肤的一小份，过去的日子按当时用的皮肤。今天的日期用主色，整格铺一层淡底。
 /// 提前用到了下个月时，也能往后翻到那个月。
 struct MonthCalendar: View {
     var ledger: Ledger
@@ -171,7 +171,7 @@ struct MonthCalendar: View {
                     HStack(spacing: 2) {
                         ForEach(0..<7, id: \.self) { column in
                             let index = week * 7 + column
-                            if index < cells.count, let day = cells[index] { cell(day) } else { Color.clear.frame(height: 36) }
+                            if index < cells.count, let day = cells[index] { cell(day) } else { Color.clear.frame(height: 39) }
                         }
                     }
                 }
@@ -186,10 +186,11 @@ struct MonthCalendar: View {
         let used = ledger.usedAhead(on: day, today: today)
         let ring = ledger.ring(on: day, today: today)
         let isToday = day == today
-        return VStack(spacing: 3) {
+        let skin = ledger.skin(on: day)
+        return VStack(spacing: 2) {
             Text(day.parts.day, format: .number)
                 .font(.system(size: 11, weight: isToday ? .bold : .medium, design: .rounded))
-                // 今天的日期用皮肤的主色，底下再点一个同色的小点。
+                // 今天的日期用皮肤的主色，整格再铺一层同色的淡底。
                 .foregroundStyle(isToday ? mark : ink)
                 .opacity(isToday ? 1 : ring == nil ? 0.45 : 0.75)
                 .frame(width: 24, height: 24)
@@ -208,12 +209,17 @@ struct MonthCalendar: View {
                         .transition(.opacity)
                     }
                 }
-            Circle()
-                .fill(mark)
-                .frame(width: 5, height: 5)
-                .opacity(isToday ? 1 : 0)
+            // 圆圈底下是那天用的皮肤的一小份（橘子一瓣、一只羊、一张钞票……），过去的日子按当时用的画。
+            // 用实物而不是颜色：草莓和石榴、羊和钞票的主色太像，小格子里分不出来。
+            ZStack {
+                if ring != nil { TokenView(skin: Skins.skin(skin), size: 11, variant: day.number) }
+            }
+            .frame(height: 11)
         }
-        .frame(maxWidth: .infinity, minHeight: 36)
+        .frame(maxWidth: .infinity, minHeight: 39)
+        .background {
+            if isToday { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(mark.opacity(0.16)) }
+        }
         // 有圆圈的日子（过去、今天、提前用过的以后）点一下，看那天几点花了多少。
         .contentShape(Rectangle())
         .onTapGesture { if ring != nil { shownDay = day } }
@@ -222,7 +228,9 @@ struct MonthCalendar: View {
                 .presentationCompactAdaptation(.popover)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(day.utcDate, format: Date.FormatStyle(timeZone: .gmt).month().day()))
+        .accessibilityLabel(ring == nil
+            ? Text(day.utcDate, format: Date.FormatStyle(timeZone: .gmt).month().day())
+            : Text(day.utcDate, format: Date.FormatStyle(timeZone: .gmt).month().day()) + Text(verbatim: ", ") + Text(SkinChoice.fixed(skin).name))
         .accessibilityValue(saved.map { Text("store.day.saved \($0)") }
             ?? used.map { Text("store.day.ahead \($0) \(ring?.whole ?? 0)") }
             ?? ring.map { Text("store.day.left \($0.left) \($0.whole)") }
@@ -278,7 +286,9 @@ struct DayPurchases: View {
         let currency = ledger.plan(on: day)?.currency ?? "CNY"
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(day.utcDate, format: Date.FormatStyle(timeZone: .gmt).month().day().weekday())
+                // 日期后面写那天用的皮肤。
+                (Text(day.utcDate, format: Date.FormatStyle(timeZone: .gmt).month().day().weekday())
+                    + Text(verbatim: " · ") + Text(SkinChoice.fixed(ledger.skin(on: day)).name))
                     .font(.system(size: 13, weight: .medium, design: .rounded))
                     .foregroundStyle(.secondary)
                 headline(currency: currency)

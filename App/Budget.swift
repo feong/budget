@@ -66,7 +66,7 @@ final class Budget {
 
     /// 换皮肤。只换样子，不影响账。
     func choose(_ skin: SkinChoice) {
-        change { $0.skin = skin }
+        change { [today] in $0.choose(skin, today: today) }
     }
 
     /// 零点结算还没播的几天：从哪天起，一共存下几份。隔了几天也合成一次。没有要播的返回 nil。
@@ -180,7 +180,7 @@ enum DebugLaunch {
                 ledger.spend(count, today: day, at: day.start().addingTimeInterval(43_200))
             }
             ledger.settledBefore = today - options.integer(forKey: "unsettled")
-            if let skin = options.string(forKey: "skin").flatMap(SkinID.init) { ledger.skin = .fixed(skin) }
+            if let skin = options.string(forKey: "skin").flatMap(SkinID.init) { ledger.choose(.fixed(skin), today: today - history.count) }
         }
     }
 }

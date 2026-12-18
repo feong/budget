@@ -20,6 +20,17 @@ public struct Purchase: Hashable, Sendable {
     public var end: Date
 }
 
+/// 在 `until` 这天之前用的皮肤选择。
+public struct PastSkin: Equatable, Codable, Sendable {
+    public var until: Day
+    public var choice: SkinChoice
+
+    public init(until: Day, choice: SkinChoice) {
+        self.until = until
+        self.choice = choice
+    }
+}
+
 /// 全部状态：用过的分法，和哪天的第几份在什么时候花掉了。其余数字都由此算出。
 public struct Ledger: Equatable, Codable, Sendable {
     /// 第 2 版起分法按一天几份记，花掉的时刻精确到毫秒。第 1 版的账本照样读得懂，读进来就算第 2 版；
@@ -29,7 +40,11 @@ public struct Ledger: Equatable, Codable, Sendable {
     public internal(set) var version = Ledger.currentVersion
     public private(set) var plans: [Plan] = []
     public private(set) var spent: [Day: [Int: Date]] = [:]
-    public var skin: SkinChoice = .fixed(.orange)
+    /// 现在选的皮肤。换皮肤用 `choose(_:today:)`，好把以前的日子用过什么记下来。
+    public private(set) var skin: SkinChoice = .fixed(.orange)
+    /// 以前用过的皮肤：每一项是 `until` 这天之前用的选择，按日子从早到晚排。
+    /// 旧账本里没有这一项，所以是可选的；没有记录的日子按现在的选择算。
+    public private(set) var pastSkins: [PastSkin]?
     /// 零点结算动画已经播到哪一天（不含）。只影响画面，不影响账。
     public var settledBefore: Day?
     /// 不等零点、提前把剩下的存进存放处的日子，和存进去的时刻。那天剩下的从这时起就算存下，不能再花。
@@ -277,6 +292,27 @@ public struct Ledger: Equatable, Codable, Sendable {
             }
         }
         return result
+    }
+
+    // MARK: 皮肤
+
+    /// 某一天用的是哪种选择（固定一种，或者每天随机）。
+    public func skinChoice(on day: Day) -> SkinChoice {
+        pastSkins?.first { day < $0.until }?.choice ?? skin
+    }
+
+    /// 某一天看到的是哪个皮肤。过去的日子按那时的选择算，今天和以后按现在的。
+    public func skin(on day: Day) -> SkinID {
+        skinChoice(on: day).skin(on: day)
+    }
+
+    /// 换皮肤：从今天起用新的，今天以前的日子记住原来的。同一天换几次，今天以前的照旧。
+    public mutating func choose(_ choice: SkinChoice, today: Day) {
+        guard choice != skin else { return }
+        if pastSkins?.last.map({ $0.until < today }) ?? true {
+            pastSkins = (pastSkins ?? []) + [PastSkin(until: today, choice: skin)]
+        }
+        skin = choice
     }
 
     // MARK: 存下的
