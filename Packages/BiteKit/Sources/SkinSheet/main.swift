@@ -35,7 +35,8 @@ struct Sheet: View {
                 covered(count: 9, opened: 0)
             }
             HStack(spacing: 40) {
-                ForEach([4, 40, 160], id: \.self) { saved in
+                // 160 份哪种都装不下，画出来的是装满的样子。
+                ForEach([4, 20, 160], id: \.self) { saved in
                     StoreView(skin: skin, portions: saved)
                 }
                 // 零点结算时开着的样子。

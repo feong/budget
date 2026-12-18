@@ -126,23 +126,41 @@ import Testing
         }
     }
 
-    /// 再存一份，前面存下的不会跳到别处；画得下的份数都画出来。
+    /// 再存一份，前面存下的不会跳到别处，也不会变小；装满以前每一份都画出来。
     @MainActor @Test(arguments: SkinID.allCases) func savingOneMoreLeavesTheRestInPlace(id: SkinID) {
-        let skin = Skins.skin(id)
+        let skin = Skins.skin(id), full = Heap.capacity(skin.store)
         #expect(Heap.places(0, of: skin).isEmpty)
         let room = switch skin.store {
         case .jar: Heap.jar
         case .pen: Heap.pen
         case .safe: Heap.safe
         }
-        for count in 1...Heap.mostDrawn {
+        for count in 1...full {
             let places = Heap.places(count, of: skin)
             #expect(places.count == count)
-            let before = Heap.places(count - 1, of: skin)
-            // 换小一号时整堆重新码过，那一次不比。
-            if before.first?.size == places.first?.size { #expect(places.dropLast().map(\.center) == before.map(\.center)) }
-            #expect(places.allSatisfy { room.contains($0.center) }, "\(count)")
+            #expect(places.dropLast().map(\.center) == Heap.places(count - 1, of: skin).map(\.center), "\(count)")
+            #expect(places.allSatisfy { room.contains($0.center) && $0.size == Heap.size(of: skin) }, "\(count)")
         }
+    }
+
+    /// 装满了就是满的：再存多少，里面都还是那么多，一份都不挪。
+    @MainActor @Test(arguments: SkinID.allCases) func aFullStoreStaysAsItIs(id: SkinID) {
+        let skin = Skins.skin(id), full = Heap.capacity(skin.store)
+        let brim = Heap.places(full, of: skin).map(\.center)
+        for count in [full + 1, full * 3, 10_000] {
+            #expect(Heap.places(count, of: skin).map(\.center) == brim, "\(count)")
+        }
+    }
+
+    /// 零点结算时落进来的是这一堆最后那几份；快满时只落装得下的，满了一份都不落。
+    @MainActor @Test(arguments: [StoreKind.jar, .pen, .safe]) func onlyWhatFitsFallsIn(kind: StoreKind) {
+        let full = Heap.capacity(kind)
+        #expect(Heap.falling(3, into: 10, of: kind) == 7..<10)
+        #expect(Heap.falling(12, into: 12, of: kind) == 0..<12)
+        #expect(Heap.falling(3, into: full, of: kind) == full - 3..<full)
+        #expect(Heap.falling(3, into: full + 1, of: kind) == full - 2..<full)
+        #expect(Heap.falling(3, into: full + 3, of: kind).isEmpty)
+        #expect(Heap.falling(3, into: full + 50, of: kind).isEmpty)
     }
 
     @Test func aFastSlideStillFindsEveryPortionOnTheWay() {

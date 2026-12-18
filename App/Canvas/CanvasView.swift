@@ -575,7 +575,7 @@ struct CanvasView: View {
     /// 昨天剩下的往哪里抛：存放处的入口（罐子只露出一截时），换成昨天那块板子自己的坐标。那时它在正中间。
     private func stow(side: CGFloat, in size: CGSize) -> Stow? {
         guard let ceremony, ceremony.dropped > 0 else { return nil }
-        let entry = StoreView.entry(for: skin, portions: max(ceremony.after, ceremony.dropped))
+        let entry = StoreView.entry(for: skin)
         let mouth = jarPoint(entry.point, in: size), scale = side / Board.side
         let corner = CGPoint(x: (size.width - side) / 2, y: size.height * 0.385 - side / 2)
         return Stow(target: CGPoint(x: (mouth.x - corner.x) / scale, y: (mouth.y - corner.y) / scale),
@@ -591,7 +591,7 @@ struct CanvasView: View {
     /// 隔了几天才打开：昨天以前存下的从屏幕左边飞进存放处。减弱动态效果时不飞，罐子里照样淡入。
     private func strays(_ ceremony: Ceremony, in size: CGSize) -> some View {
         let count = reduceMotion ? 0 : ceremony.strays
-        let entry = StoreView.entry(for: skin, portions: max(ceremony.after, ceremony.dropped))
+        let entry = StoreView.entry(for: skin)
         let mouth = jarPoint(entry.point, in: size), token = entry.size * Haul.peek
         return ZStack {
             ForEach(0..<count, id: \.self) { index in

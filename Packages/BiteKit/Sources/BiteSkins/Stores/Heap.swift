@@ -55,14 +55,37 @@ private struct Fall: ViewModifier, Animatable {
     }
 }
 
-/// 存放处里的一堆：每一份都真的画出来。装满了才开始缩小，始终装得下。
+/// 存放处里的一堆：每一份都真的画出来，一直是一样大，不会为了多装几份缩小。
+/// 装满了（`capacity`）就是满的：再存下的照样抛进罐口，只是不再往里放。
 /// 同一份每次都落在同一个地方，再存一份，前面的不会乱跳。
 struct Heap: View, Equatable {
     var skin: any Skin
     var portions: Int
     var arrival: Arrival?
 
-    static let mostDrawn = 160
+    /// 一份画多大，用存放处自己的坐标。存了多少都是这么大。
+    static let size: CGFloat = 46
+
+    /// 最多装几份：一份 `size` 那么大时装得下几份。玻璃罐 61 份，羊圈 45 只，保险柜 28 捆。
+    static func capacity(_ kind: StoreKind) -> Int {
+        switch kind {
+        case .jar: Int(jar.width * jar.height / (size * size * 0.36) * 0.83)
+        case .pen: herd.columns * herd.rows
+        case .safe: shelf.columns * shelf.layers
+        }
+    }
+
+    /// 这种皮肤的一份在存放处里画多大。罐子里隔开的距离都一样，瘦长的（橘子瓣）挨得更近、画得大一点，才不显得空。
+    static func size(of skin: any Skin) -> CGFloat {
+        skin.store == .jar ? size * 0.6 / skin.snug : size
+    }
+
+    /// 零点结算时 `arriving` 份落进来，收完以后一共 `portions` 份：落下来的是这一堆里的哪几份。
+    /// 就是最后那几份；装满以后再存的不往里放，罐子里什么都不落。
+    static func falling(_ arriving: Int, into portions: Int, of kind: StoreKind) -> Range<Int> {
+        let drawn = min(max(portions, 0), capacity(kind))
+        return min(max(portions - arriving, 0), drawn)..<drawn
+    }
 
     /// 外面重算时，这一堆没变就不用跟着重算。
     nonisolated static func == (a: Heap, b: Heap) -> Bool {
@@ -70,8 +93,8 @@ struct Heap: View, Equatable {
     }
 
     var body: some View {
-        let places = Self.places(min(portions, Self.mostDrawn), of: skin)
-        let resting = places.count - min(arrival?.count ?? 0, places.count)
+        let places = Self.places(portions, of: skin)
+        let resting = arrival.map { Self.falling($0.count, into: portions, of: skin.store).lowerBound } ?? places.count
         // 单独圈成一层：前后次序只在这一堆里面算，不会跑到玻璃外面去。
         ZStack {
             ForEach(places.indices, id: \.self) { index in
@@ -85,7 +108,8 @@ struct Heap: View, Equatable {
                             .modifier(Fall(progress: arrival.down ? 1 : 0, height: height,
                                            aside: skin.store == .jar ? Self.mouth(for: place) - place.center.x : 0,
                                            spin: Self.noise(index, 7) * (skin.store == .jar ? 1.4 : 0.35), size: place.size))
-                            .animation(arrival.motion(index - resting, of: places.count - resting), value: arrival.down)
+                            // 一份接一份隔多久按收进来的份数算，和抛过来的接得上；装不下的那几份只抛不落。
+                            .animation(arrival.motion(index - resting, of: arrival.count), value: arrival.down)
                     } else {
                         token
                     }
@@ -129,21 +153,17 @@ struct Heap: View, Equatable {
     /// 码法算过一次就记住。
     private static var known: [SkinID: [Place]] = [:]
 
+    /// 存了 `count` 份时每一份在哪。装满了就只有 `capacity` 份。
     static func places(_ count: Int, of skin: any Skin) -> [Place] {
+        let count = min(max(count, 0), capacity(skin.store))
         if let ready = known[skin.id], ready.count == count { return ready }
         let places = switch skin.store {
-        case .jar: tumbled(count, snug: skin.snug)
+        case .jar: tumbled(count, size: size(of: skin))
         case .pen: grazing(count)
         case .safe: stacked(count)
         }
         known[skin.id] = places
         return places
-    }
-
-    /// 一份有多大：装得下就用最大的，装不下再换小一号。`room` 是这么大的能装几份。
-    private static func size(for count: Int, room: (CGFloat) -> Int) -> CGFloat {
-        let sizes: [CGFloat] = [46, 41, 37, 33, 29, 26, 23, 20]
-        return sizes.first { room($0) >= count } ?? sizes[sizes.count - 1]
     }
 
     /// 每一份固定的随机数，-1…1。
@@ -154,9 +174,9 @@ struct Heap: View, Equatable {
 
     // MARK: 罐子里：一份份落下去，滚到不能再低为止
 
-    private static func tumbled(_ count: Int, snug: CGFloat) -> [Place] {
-        // 前后好几层叠在一起看，所以画面上挨得比真的碰到还近。圆的、瘦长的隔开一样的距离，瘦长的画得大一点。
-        let gap = size(for: count) { Int(jar.width * jar.height / ($0 * $0 * 0.36) * 0.83) } * 0.6, size = gap / snug
+    private static func tumbled(_ count: Int, size: CGFloat) -> [Place] {
+        // 前后好几层叠在一起看，所以画面上挨得比真的碰到还近。圆的、瘦长的隔开一样的距离，瘦长的画得大一点（`size(of:)`）。
+        let gap = Self.size * 0.6
         let half = (jar.width - size * 0.80) / 2, bend: CGFloat = 46
         var xs: [CGFloat] = [], ys: [CGFloat] = []
 
@@ -202,9 +222,11 @@ struct Heap: View, Equatable {
 
     // MARK: 羊圈里：东一只西一只，多了才挤
 
+    /// 羊圈里一排站几只、站几排。前后错开站，所以挨得比身子还近。
+    private static let herd = (columns: Int(pen.width / (size * 0.80)), rows: Int(pen.height / (size * 0.42)))
+
     private static func grazing(_ count: Int) -> [Place] {
-        func grid(_ size: CGFloat) -> (columns: Int, rows: Int) { (Int(pen.width / (size * 0.80)), Int(pen.height / (size * 0.42))) }
-        let size = size(for: count) { grid($0).columns * grid($0).rows }, (columns, rows) = grid(size)
+        let (columns, rows) = herd
         let pitch = CGSize(width: pen.width / CGFloat(columns), height: pen.height / CGFloat(rows))
         var free = (0..<rows * columns).map { slot in
             let row = slot / columns
@@ -225,10 +247,11 @@ struct Heap: View, Equatable {
 
     // MARK: 保险柜里：一捆捆码整齐
 
+    /// 保险柜里一层放几捆、码几层、一层多高。上面一捆往里缩一点，下面那捆的顶露出一条边，才分得清一捆捆。
+    private static let shelf = (columns: Int(safe.width / (size * 1.04)), layers: Int((safe.height - 4) / (size * 0.45)), tall: size * 0.45)
+
     private static func stacked(_ count: Int) -> [Place] {
-        // 上面一捆往里缩一点，下面那捆的顶露出一条边，才分得清一捆捆。
-        func grid(_ size: CGFloat) -> (columns: Int, tall: CGFloat) { (Int(safe.width / (size * 1.04)), size * 0.45) }
-        let size = size(for: count) { grid($0).columns * Int((safe.height - 4) / grid($0).tall) }, (columns, tall) = grid(size)
+        let (columns, _, tall) = shelf
         let pitch = safe.width / CGFloat(columns)
         return (0..<count).map { index in
             let layer = index / columns, column = index % columns
