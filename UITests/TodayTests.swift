@@ -214,7 +214,8 @@ final class TodayTests: XCTestCase {
         wedge(4).tap()
         expect("9 份，¥189", "明天还没轮到，点了也不花")
         todayButton.tap()
-        XCTAssertFalse(todayButton.waitForExistence(timeout: 1) && todayButton.isHittable, "回到了今天")
+        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: todayButton)
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 2), .completed, "回到了今天，按钮收起来")
         expect("9 份，¥189", "今天一份都没少")
         for index in 0..<9 { wedge(index).tap() }
         expect("0 份，¥0")
