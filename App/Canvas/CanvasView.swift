@@ -17,6 +17,8 @@ struct CanvasView: View {
     /// 手指正在左右拖，或刚拖完一小会儿。这时两边露出的几天不当作被点了：快速一甩手指可能还停在旁边那块上，
     /// 按钮会以为是点，和拖动的换一天叠在一起，镜头就多跳一格。
     @State private var paging = false
+    /// 点“‹ 今天”滑回来的路上，今天后面多摆出来的几天。滑完归零。
+    @State private var homing = 0
     /// 往后去不了时，被拒的那一天轻轻晃一下。按哪一天各记各的次数，只有被拒的那块会晃。
     @State private var nudges: [Day: Int] = [:]
     /// 点数字旁边的按钮回退了几次，只用来触发手感。
@@ -109,6 +111,8 @@ struct CanvasView: View {
                         .padding(40)
                 } else {
                     ZStack { days(side: side, in: size) }
+                        // 滑回今天走完了，多摆出来的几天收掉。
+                        .onChange(of: pan.moving) { _, moving in if !moving && homing > 0 { homing = 0 } }
                         // 镜头停到刚轮到的那天上，它才打开。又轮不到的（回退了前面的），下次轮到时也要等镜头过去。
                         .onChange(of: focus) { _, now in reveal(budget.today + now) }
                         .onChange(of: budget.ledger.openDay(today: budget.today)) { _, open in
@@ -284,7 +288,7 @@ struct CanvasView: View {
         // 平时过去的日子不显示。新一天收昨天剩下的时候，昨天也摆出来。
         // 按日子认每一块：午夜时正看着的那块原地不动，变成昨天；右边露出的明天变成今天。
         let first = (ceremony?.dropped ?? 0) > 0 ? -1 : 0, stow = stow(side: side, in: size)
-        return ForEach((max(first, focus - 1)...(focus + 2)).map { today + $0 }, id: \.self) { day in
+        return ForEach((max(first, focus - 1)...(focus + 2 + homing)).map { today + $0 }, id: \.self) { day in
             let ahead = day - today
             DayBoard(skin: skin, day: day, side: side, active: ahead == focus && first == 0, spendable: spendable(day), draft: draft,
                      closed: sealed(day), stow: ahead < 0 ? stow : nil, graze: ahead == 0 ? pasture.graze : nil,
@@ -320,7 +324,7 @@ struct CanvasView: View {
 
     /// 能不能从这里开始左右拖。两边露出的几天和板子上下的空白都算，板子上只有按在还能花的一份上不算。
     private func canSlide(from start: CGPoint, size: CGSize, side: CGFloat) -> Bool {
-        guard screen == .today, !picking, ceremony == nil, !budget.needsSetup, !budget.unreadable else { return false }
+        guard screen == .today, homing == 0, !picking, ceremony == nil, !budget.needsSetup, !budget.unreadable else { return false }
         return !touchesPortion(start, size: size, side: side)
     }
 
@@ -379,11 +383,25 @@ struct CanvasView: View {
     }
 
     /// 点“今天”：从看着的哪一天都直接回到今天。
+    /// 点“‹ 今天”：从看着的哪一天都快速滑回今天，中间的几天从眼前一块块滑过去，和手指拖一样的走法。
+    /// 镜头先换成从今天量（画面不动），再走到今天。离得很远时只滑最后几天：还没轮到的日子都盖着，看起来一样，
+    /// 先悄悄挪近几天看不出来，也不用一下摆出几十块板子。
     private func backToToday() {
         guard !paging, focus > 0 else { return }
         goHome?.cancel()
-        withAnimation(Motion.camera) { focus = 0 }
+        guard !reduceMotion else {
+            focus = 0
+            return
+        }
+        let far = min(focus, Self.homeRun)
+        homing = far
+        focus = 0
+        pan.rebase(by: CGFloat(far))
+        pan.go(to: 0)
     }
+
+    /// 点“‹ 今天”时最多滑过几天。
+    private static let homeRun = 6
 
     private func pickSkin() {
         goHome?.cancel()
