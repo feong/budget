@@ -247,7 +247,7 @@ swift run -c release SkinStudio --out <文件夹> sheep-token   # 先拍到别�
 - 照片解码后一种皮肤约 12–23 MB，六种都读进来约 65 MB，罐子里压暗的几张另外约 3 MB，内存紧张时系统会自己清掉。当前皮肤一打开就读，其余的在后台读（`CanvasView.warmUp`）；别的皮肤的存放处等换皮肤的卡片打开时才读（`warmUpStores`），不然点卡片那一下会卡住。模拟器里整个 App 占 62–80 MB（其中约 6 MB 是一直留着的存放处和设置），换成照片以前是二十几 MB。
 - 钞票十张时每张只露 21.6 点高，点和往上抽准不准要在真机上试。
 - 羊跑的是花掉的；存下的羊在零点结算时进羊圈。
-- ~~换皮肤~~ 已写：`App/Canvas/SkinPicker.swift`。按住今天的画面不动 0.5 秒（手指挪开超过 10 点就取消）打开，抬起的那份落回去，松手什么都不花；今天的画面缩小退开，换成一排卡片，左右滑，点一张换上，最后一张是「每天随机」。每张卡片画的是今天真实的份数和缺口。12-18 改成和设置页一样是一页：像换表盘一样，左右滑停在中间的那张就换上，不用再点（松手停稳才换，`onScrollPhaseChange` 到 idle），点旁边那张会挪到中间换上，页面不关，可以多滑几种比一比；左上角返回（和设置页同一个位置、同一个样子），或者从卡片那一排以外往右拖返回，回到打开它的地方（今天或设置）；换过以后底下出现「撤销」，回到进来时的样子，没换过不显示。原来的「好了」和点卡片外面关掉都去掉了。旁白里板上有「换样子」操作，不靠长按。存放处里的设置入口（齿轮）做好后，也要能从那里进来。
+- ~~换皮肤~~ 已写：`App/Canvas/SkinPicker.swift`。按住今天的画面不动 0.5 秒（手指挪开超过 10 点就取消）打开，抬起的那份落回去，松手什么都不花；今天的画面缩小退开，换成一排卡片，左右滑，点一张换上，最后一张是「每天随机」。每张卡片画的是今天真实的份数和缺口。12-18 改成和设置页一样是一页：像换表盘一样，左右滑停在中间的那张就换上，不用再点（松手停稳才换，`onScrollPhaseChange` 到 idle），点旁边那张会挪到中间换上，页面不关，可以多滑几种比一比；左上角返回（和设置页同一个位置、同一个样子），或者从卡片那一排以外往右拖返回，回到打开它的地方（今天或设置）。进出和改钱数那一页一样由 `CanvasView.stage` 管：换样子从右边进来，往右拖时跟着手指走，从设置打开的设置从左边跟出来，从今天打开的今天从后面一点点放大回来，松手按拖了多远、甩得多快决定去留；换过以后底下出现「撤销」，回到进来时的样子，没换过不显示。原来的「好了」和点卡片外面关掉都去掉了。旁白里板上有「换样子」操作，不靠长按。存放处里的设置入口（齿轮）做好后，也要能从那里进来。
 - ~~设置流程最后加「挑皮肤」~~ 已写：一排小圆按钮，画布上的今天就是预览，点「开始」时才记进账本（`Budget.choose`）。
 - 手里只有 `any Skin` 时画单独一份用 `TokenView`。一份有八个样子（`variant`），堆在一起才不会个个一样。
 - ~~App 图标~~ 已加：`AppIcon.appiconset` 里浅色、深色、着色三张 1024 图，画的是橘子皮肤以前的样子，八瓣少一瓣，还没有换成照片。用 `python3 Design/AppIcon/make_icon.py <输出文件夹>` 重画（要 Pillow），改瓣数或少哪几瓣改脚本里 `draw` 的参数。`project.yml` 已改成 `AppIcon`。启动背景色目前是橘子皮肤的背景。
@@ -267,7 +267,7 @@ swift run -c release SkinStudio --out <文件夹> sheep-token   # 先拍到别�
 - ~~没轮到的日子盖着~~ 已写：整个的橘子、没剖开的石榴、合上的皮夹、碟子扣着同样釉的瓷盖、木板罩着同样木头的盒盖（把手露在外面）、小羊在夜里（板子照着深蓝的光）。轮到时打开：橘子、石榴的上半个和两种盖子先拿起来一点，再往右上方拿走；皮夹的盖绕上沿翻开；小羊那里天亮，浅色模式下先泛一点暖。都是同一段动画的正反两个方向，随时能掉头。盖子的照片只读正在用的皮肤的。
 - 要看：小屏上存放处和月历挤不挤、旁白读月历的效果。
 
-完成标准：UI 测试用 `-now` 覆盖换日、隔几天、跳过结算、改设置只影响未动过的日子。已写 `SettleTests`（换日、隔三天合并、点掉、播过不再播）和 `StoreTests`（滑进滑出、点进点出、月历、改份数只影响明天起、改工资份数不变、从设置换皮肤），都已通过。12-18 换样子页改了操作，`SkinTests` 加了撤销、滑到中间就换上和往右拖返回，`StoreTests.testTheSkinCanBeChangedFromSettings` 改成点完再返回，还没跑过。12-18 加了 `StoreTests.testTheCurrencyCanBeChangedFromSettings` 和 `SetupTests.testTheCurrencyFollowsTheRegionAndCanBeChanged`，还没跑过。12-18 又加了 `StoreTests.testTappingADayShowsWhatWasSavedAndWhenMoneyWasSpent`、`TodayTests.testShowsWhatOnePortionCostsAndWhatThisTimeCost` 和 `RulesTests.PurchaseTests`，也还没跑过。
+完成标准：UI 测试用 `-now` 覆盖换日、隔几天、跳过结算、改设置只影响未动过的日子。已写 `SettleTests`（换日、隔三天合并、点掉、播过不再播）和 `StoreTests`（滑进滑出、点进点出、月历、改份数只影响明天起、改工资份数不变、从设置换皮肤），都已通过。12-18 换样子页改了操作，`SkinTests` 加了撤销、滑到中间就换上和往右拖返回，`StoreTests.testTheSkinCanBeChangedFromSettings` 改成点完再返回，又加了 `testSwipingRightFromThePickerGoesBackToSettings`，还没跑过。12-18 加了 `StoreTests.testTheCurrencyCanBeChangedFromSettings` 和 `SetupTests.testTheCurrencyFollowsTheRegionAndCanBeChanged`，还没跑过。12-18 又加了 `StoreTests.testTappingADayShowsWhatWasSavedAndWhenMoneyWasSpent`、`TodayTests.testShowsWhatOnePortionCostsAndWhatThisTimeCost` 和 `RulesTests.PurchaseTests`，也还没跑过。
 
 ### 第 6 步：各种入口
 

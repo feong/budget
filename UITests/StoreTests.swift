@@ -217,6 +217,19 @@ final class StoreTests: XCTestCase {
         XCTAssertTrue(app.buttons["settings-skin"].comesUp())
         XCTAssertTrue(app.buttons["settings-skin"].label.contains("数羊"), app.buttons["settings-skin"].label)
     }
+
+    func testSwipingRightFromThePickerGoesBackToSettings() {
+        launch()
+        app.buttons["store"].tap()
+        XCTAssertTrue(app.buttons["settings"].comesUp())
+        app.buttons["settings"].tap()
+        app.buttons["settings-skin"].tap()
+        XCTAssertTrue(app.buttons["picker-back"].comesUp())
+        // 和改钱数那一页一样：从卡片那一排以外往右拖，设置从左边跟出来，松手回到设置。
+        let start = app.staticTexts["换个样子"].coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 260, dy: 0)))
+        XCTAssertTrue(app.buttons["settings-skin"].comesUp())
+    }
 }
 
 extension XCUIElement {

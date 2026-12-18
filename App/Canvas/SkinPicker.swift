@@ -7,7 +7,8 @@ import SwiftUI
 /// 每张卡片画的都是今天真实的份数和缺口，换了以后份数和金额不变。
 ///
 /// 和设置、改钱数那几页一样是一页：换上以后页面不关，可以接着滑几种比一比。
-/// 左上角返回、往右拖返回，回到打开它的地方（今天或设置）。换过以后底下出现「撤销」，回到进来时的样子。
+/// 左上角返回、往右拖返回，回到打开它的地方（今天或设置）。进出、跟手由画布的 `stage` 管，和改钱数那一页一样，
+/// 拖动时打开它的那一页跟着从后面出来。换过以后底下出现「撤销」，回到进来时的样子。
 struct SkinPicker: View {
     /// 全部可选的样子，按这个顺序排。设置里的小圆按钮也用它。
     static let choices: [SkinChoice] = SkinID.allCases.map { .fixed($0) } + [.daily]
@@ -20,20 +21,22 @@ struct SkinPicker: View {
     var width: CGFloat
     var choose: (SkinChoice) -> Void
     var close: () -> Void
+    /// 往右拖返回交给画布：它同时挪这一页和后面打开它的那一页。带上卡片那一排在整屏里的位置，从那里开始的拖动不算。
+    var swipe: (DragGesture.Value, CGRect) -> Void
+    var ended: (DragGesture.Value) -> Void
+    var broken: () -> Void
 
     @Environment(\.colorScheme) private var scheme
     @State private var position: Int?
     /// 进来时用的样子，撤销回到它。每次打开都是新的一页，所以记的总是这一次进来时的。
     @State private var original: SkinChoice
-    /// 往右拖返回时页面走了几成：0 在这里，1 已经拖出屏幕右边。
-    @State private var leave = Track()
-    /// 这次拖动不算返回：先往别的方向走了，或者是从卡片那一排开始的（那里左右滑是挑卡片）。
-    @State private var leaveIgnored = false
-    /// 卡片那一排在整屏里的位置。
+    /// 卡片那一排在整屏里的位置。那里左右滑是挑卡片，不是返回。
     @State private var strip: CGRect = .zero
 
     init(current: SkinChoice, today: Day, count: Int, spent: Set<Int>, width: CGFloat,
-         choose: @escaping (SkinChoice) -> Void, close: @escaping () -> Void) {
+         choose: @escaping (SkinChoice) -> Void, close: @escaping () -> Void,
+         swipe: @escaping (DragGesture.Value, CGRect) -> Void, ended: @escaping (DragGesture.Value) -> Void,
+         broken: @escaping () -> Void) {
         self.current = current
         self.today = today
         self.count = count
@@ -41,6 +44,9 @@ struct SkinPicker: View {
         self.width = width
         self.choose = choose
         self.close = close
+        self.swipe = swipe
+        self.ended = ended
+        self.broken = broken
         _original = State(initialValue: current)
     }
 
@@ -122,11 +128,8 @@ struct SkinPicker: View {
             .accessibilityIdentifier("picker-back")
         }
         // 和设置页一样：手指的距离按整屏量，页面跟着手指往右走，松手看拖了多远、甩得多快决定走不走。
-        .modifier(Dragging(space: .global) { swipe($0) } ended: { endSwipe($0) } broken: {
-            leaveIgnored = false
-            if leave.held { leave.go(to: 0) }
-        })
-        .modifier(Leaving(track: leave, width: width))
+        .contentShape(Rectangle())
+        .modifier(Dragging(space: .global, changed: { swipe($0, strip) }, ended: ended, broken: broken))
         // 每过一张轻轻一下，像转表冠。
         .sensoryFeedback(.selection, trigger: position) { old, _ in old != nil }
     }
@@ -149,28 +152,6 @@ struct SkinPicker: View {
     /// 回到进来时的样子，页面不关。
     private func undo() {
         pick(original)
-    }
-
-    /// 往右拖返回，像系统里的返回手势：先横着往右走才算。卡片那一排里左右滑是挑卡片，从那里开始的不算。
-    private func swipe(_ value: DragGesture.Value) {
-        guard !leaveIgnored else { return }
-        if !leave.held {
-            guard !strip.contains(value.startLocation), value.translation.width > abs(value.translation.height) else {
-                return leaveIgnored = true
-            }
-        }
-        leave.drag(value.translation.width, of: width, at: value.time)
-    }
-
-    private func endSwipe(_ value: DragGesture.Value) {
-        leaveIgnored = false
-        guard leave.held else { return }
-        if leave.release(from: 0, at: value.time) == 1 {
-            leave.go(to: 1)
-            close()
-        } else {
-            leave.go(to: 0)
-        }
     }
 
     private func card(_ choice: SkinChoice) -> some View {
@@ -207,23 +188,6 @@ struct SkinPicker: View {
         .accessibilityLabel(choice.name)
         .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("skin-\(choice.tag)")
-    }
-}
-
-/// 往右拖返回时，整页跟着 `track` 往右走。和别的页一样：拖动时每帧变的只有这里，卡片不用重算。
-private struct Leaving: ViewModifier {
-    var track: Track
-    var width: CGFloat
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func body(content: Content) -> some View {
-        // 减弱动态效果时，手指拖出来的照常跟手，自己走的只变淡。
-        let still = reduceMotion && !track.riding
-        content
-            .compositingGroup()
-            .transformEffect(CGAffineTransform(translationX: still ? 0 : track.at * width, y: 0))
-            .opacity(1 - track.at * 0.6)
     }
 }
 

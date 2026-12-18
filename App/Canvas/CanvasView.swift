@@ -30,8 +30,13 @@ struct CanvasView: View {
     @State private var draft: Plan?
     /// 设置最后一步正在试的皮肤。点"开始"时才记进账本。
     @State private var draftSkin: SkinChoice?
-    /// 长按今天的画面后，正在挑皮肤。
+    /// 长按今天的画面后，或者在设置里点了「样子」，正在挑皮肤。滑回去的路上还是真，走完才收掉。
     @State private var picking = false
+    /// 镜头在打开换样子的那一页（今天或设置，0）和换样子（1）之间的位置。和点进改钱数一样：换样子从右边进来，
+    /// 往右拖跟着手指走，打开它的那一页同时从后面跟出来。
+    @State private var stage = Track()
+    /// 这次在换样子页上的拖动不算返回。
+    @State private var stageIgnored = false
     /// 镜头停在哪：今天、存放处、设置、改每天的钱、改分成几份、选货币。
     @State private var screen = Screen.today
     /// 新一天第一次打开时正在播的那一段，见 `beginNewDay`。
@@ -134,11 +139,10 @@ struct CanvasView: View {
                         .onChange(of: budget.ledger.openDay(today: budget.today)) { _, open in
                             revealed = revealed.filter { $0 <= (open ?? budget.today) }
                         }
-                        // 挑皮肤时，今天的画面缩小退开，让位给一排卡片。
-                        .scaleEffect(picking ? 0.82 : 1)
-                        .opacity(picking ? 0 : 1)
+                        // 挑皮肤时，今天的画面缩小退开，让位给一排卡片；往右拖返回时跟着手指一点点回来。
+                        .modifier(Behind(track: stage))
                         .modifier(Page(rise: rise, side: self.side) { rise, _ in (CGSize(width: 0, height: -rise * travel), 1 - rise) })
-                        .present(!away)
+                        .present(!away && !picking)
                     // 存放处一直留着，平时就等在今天底下。手指一动才去摆的话，第一下会卡住。
                     if storeReady {
                         StoreScreen(skin: skin, rise: rise) { go(.today) } settings: { go(.settings) } placed: { storeSlot = $0 }
@@ -150,8 +154,9 @@ struct CanvasView: View {
                             .zIndex(1)
                     }
                     // 设置页也一直等在存放处右边，点齿轮或往右拖返回时两页一起走。点进改钱数、改份数、选货币时往左走开，
-                    // 往右拖返回时从左边跟出来。只有换样子时才让开。
-                    if settingsReady && !(picking && screen == .settings) {
+                    // 往右拖返回时从左边跟出来。换样子也一样，那时 `stage` 管它。
+                    if settingsReady {
+                        let fromSettings = screen == .settings
                         SettingsView(skin: skin) { go(.editMoney) } editCount: { go(.editCount) } pickCurrency: { go(.currency) }
                             pickSkin: { pickSkin() } close: { go(.store) }
                             .equatable()
@@ -166,9 +171,13 @@ struct CanvasView: View {
                             })
                             .modifier(Page(rise: rise, side: self.side) { _, side in (CGSize(width: (1 - side) * size.width, height: 0), side) })
                             .modifier(Shift(track: deep) { deep in (CGSize(width: -deep * size.width, height: 0), 1 - deep) })
-                            .present(screen == .settings, hushed: true)
-                            // 换样子回来时从左边回来；进出存放处靠 `side`，进出改钱数、改份数、选货币靠 `deep`。
-                            .transition(sideways(.leading))
+                            // 从设置打开的换样子：设置往左走开，往右拖返回时从左边跟出来。从今天打开的，设置不动。
+                            .modifier(Shift(track: stage) { stage in
+                                guard fromSettings else { return (away: .zero, fade: 1) }
+                                return (away: CGSize(width: -stage * size.width, height: 0), fade: 1 - stage)
+                            })
+                            .present(screen == .settings && !picking, hushed: true)
+                            // 进出存放处靠 `side`，进出改钱数、改份数、选货币靠 `deep`，进出换样子靠 `stage`。
                             .zIndex(1)
                     }
                 }
@@ -176,23 +185,37 @@ struct CanvasView: View {
                     SetupView(skin: skin, boardBottom: size.height * 0.385 + side / 2, draft: $draft, skinDraft: $draftSkin)
                         .transition(.opacity.animation(.easeOut(duration: 0.18)))
                         .zIndex(1)
-                } else if picking {
-                    SkinPicker(current: budget.ledger.skin, today: budget.today,
-                               count: budget.ledger.portions(on: budget.today),
-                               spent: budget.ledger.spentIndexes(on: budget.today), width: size.width) { choice in
-                        // 点一张马上换上，页面不关，可以接着比。返回才回到打开它的地方。
-                        withAnimation(Motion.camera) { budget.choose(choice) }
-                    } close: {
-                        withAnimation(Motion.camera) { picking = false }
-                    }
-                    .transition(.opacity.combined(with: .scale(scale: 1.12)))
-                    .zIndex(2)
                 } else if !budget.unreadable {
+                    if picking {
+                        SkinPicker(current: budget.ledger.skin, today: budget.today,
+                                   count: budget.ledger.portions(on: budget.today),
+                                   spent: budget.ledger.spentIndexes(on: budget.today), width: size.width) { choice in
+                            // 停在中间、或者点了一张，马上换上，页面不关，可以接着比。返回才回到打开它的地方。
+                            withAnimation(Motion.camera) { budget.choose(choice) }
+                        } close: {
+                            unpick()
+                        } swipe: { value, strip in
+                            pickBack(value, from: strip, width: size.width)
+                        } ended: { value in
+                            endPickBack(value)
+                        } broken: {
+                            stageIgnored = false
+                            if stage.held { stage.go(to: 1) }
+                        }
+                        // 和改钱数那一页一样从右边进来，往右拖跟着手指滑回去。
+                        .modifier(Shift(track: stage) { stage in (CGSize(width: (1 - stage) * size.width, height: 0), stage) })
+                        .present(stage.end == 1)
+                        // 滑回去走完了，这一页收掉。
+                        .onChange(of: stage.moving) { _, moving in if !moving && stage.end == 0 { picking = false } }
+                        .transition(.identity)
+                        .zIndex(2)
+                    }
                     reading.position(x: size.width / 2, y: size.height * 0.385 + side / 2 + size.height * 0.115)
                         .modifier(Page(rise: rise, side: self.side) { rise, _ in (CGSize(width: 0, height: -rise * travel), 1 - rise) })
+                        .modifier(Behind(track: stage))
                         // 等设置里的按钮退场了再出来。
                         .transition(.opacity.animation(Motion.camera.delay(0.16)))
-                        .present(!away)
+                        .present(!away && !picking)
                     // 看着以后的日子时，左上角出现“‹ 今天”，点一下回到今天。放在顶上像返回，带着字，
                     // 和数字旁边只有图标的回退按钮（放回刚花的一份）分开：一个管看哪天，一个管钱。
                     todayButton
@@ -200,7 +223,8 @@ struct CanvasView: View {
                         .padding(.top, max(8, (size.height * 0.385 - side / 2) / 2 - 18))
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         .modifier(Page(rise: rise, side: self.side) { rise, _ in (CGSize(width: 0, height: -rise * travel), 1 - rise) })
-                        .present(!away)
+                        .modifier(Behind(track: stage))
+                        .present(!away && !picking)
                     // 看着今天时右上角出现“提前存下”，和“‹ 今天”在同一排、正好相反：一个只在看着今天时有，一个只在看着以后时有，
                     // 不会同时出现。带字，和数字旁边只有图标的回退按钮分开。
                     closeButton
@@ -208,10 +232,13 @@ struct CanvasView: View {
                         .padding(.top, max(8, (size.height * 0.385 - side / 2) / 2 - 18))
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                         .modifier(Page(rise: rise, side: self.side) { rise, _ in (CGSize(width: 0, height: -rise * travel), 1 - rise) })
-                        .present(!away)
+                        .modifier(Behind(track: stage))
+                        .present(!away && !picking)
                     // 只有一个罐子：今天底下露出的那截，和存放处里的是同一个，跟着手指从一个位置平滑移到另一个位置。
                     // 去设置时跟着存放处一起往左走。
                     jar(in: size)
+                        // 换样子时和今天一起退开。从设置打开时它跟着存放处在画面外，淡不淡都看不见。
+                        .modifier(Behind(track: stage, shrink: 0))
                         .transition(.asymmetric(insertion: .offset(y: 160), removal: .opacity))
                         .zIndex(1.5)
                     // 设置里点进去的一页从右边进来，往右拖跟着手指滑回设置，和设置滑回存放处一样。
@@ -459,10 +486,32 @@ struct CanvasView: View {
 
     private func pickSkin() {
         goHome?.cancel()
-        withAnimation(Motion.camera) {
-            focus = 0
-            picking = true
+        withAnimation(Motion.camera) { focus = 0 }
+        picking = true
+        stage.go(to: 1)
+    }
+
+    /// 离开换样子，回到打开它的那一页：点返回、往右拖松手都走这里，从镜头现在的位置出发。走完了 `picking` 才变假。
+    private func unpick() {
+        stageIgnored = false
+        stage.go(to: 0)
+    }
+
+    /// 在换样子页往右拖返回，和设置页、改钱数那一页一样：先横着往右走才算，页面跟着手指走，打开它的那一页从后面跟出来。
+    /// 卡片那一排里左右滑是挑卡片，从那里开始的不算。
+    private func pickBack(_ value: DragGesture.Value, from strip: CGRect, width: CGFloat) {
+        guard picking, stage.end == 1, !stageIgnored else { return }
+        let dx = value.translation.width
+        if !stage.held {
+            guard !strip.contains(value.startLocation), dx > abs(value.translation.height) else { return stageIgnored = true }
         }
+        stage.drag(-dx, of: width, at: value.time)
+    }
+
+    private func endPickBack(_ value: DragGesture.Value) {
+        stageIgnored = false
+        guard stage.held else { return }
+        if stage.release(from: 1, at: value.time) == 0 { unpick() } else { stage.go(to: 1) }
     }
 
     /// 镜头离开了今天。
@@ -617,11 +666,6 @@ struct CanvasView: View {
         diveIgnored = false
         guard deep.held else { return }
         if deep.release(from: 1, at: value.time) == 0 { surface() } else { deep.go(to: 1) }
-    }
-
-    /// 换样子回来时设置页从左边回来。减弱动态效果时只淡入淡出。
-    private func sideways(_ edge: Edge) -> AnyTransition {
-        reduceMotion ? .opacity : .move(edge: edge).combined(with: .opacity)
     }
 
     // MARK: 新的一天
@@ -1149,7 +1193,23 @@ private struct Haul: ViewModifier {
     }
 }
 
-/// 一页画面跟着一条镜头的线整页地挪，和 `Page` 一样，只是看的是别的线（设置和点进去的那一页之间的 `deep`）。
+/// 换样子时退在后面的今天：镜头往换样子走到 `track`，它就缩小、变淡几成。往右拖返回时跟着手指一点点回来。
+/// 和 `Shift` 一样只读 `track`，拖动时画面里的东西不用重算。减弱动态效果时只变淡。
+private struct Behind: ViewModifier {
+    var track: Track
+    var shrink: CGFloat = 0.18
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let at = track.at, still = reduceMotion && !track.riding
+        content
+            .scaleEffect(still ? 1 : 1 - shrink * at)
+            .opacity(1 - at)
+    }
+}
+
+/// 一页画面跟着一条镜头的线整页地挪，和 `Page` 一样，只是看的是别的线（设置和点进去的那一页之间的 `deep`、进出换样子的 `stage`）。
 /// 减弱动态效果时，手指拖出来的移动照常跟手，点按钮进出只变淡到 `fade`。
 private struct Shift: ViewModifier {
     var track: Track
