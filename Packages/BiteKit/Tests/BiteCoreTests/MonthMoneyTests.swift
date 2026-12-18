@@ -54,6 +54,9 @@ import Testing
         ledger.spend(10, today: today, at: now)
         let tomorrow = ledger.month(of: today, today: today).first { $0.day == today + 1 }
         #expect(tomorrow?.spent == nil)
+        #expect(tomorrow?.ahead == 21)
+        #expect(ledger.month(of: today, today: today).first { $0.day == today + 2 }?.ahead == nil)
+        #expect(ledger.month(of: today, today: today).first { $0.day == today }?.ahead == nil)
         #expect(tomorrow?.saved == nil)
         #expect(tomorrow?.allowance == Decimal(6000) / 31)
     }

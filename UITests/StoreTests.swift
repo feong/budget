@@ -39,8 +39,8 @@ final class StoreTests: XCTestCase {
         XCTAssertTrue(total.label.hasSuffix("56 份"), total.label)
         XCTAssertTrue(app.staticTexts["saved-period"].label.hasPrefix("这一期 56 份"), app.staticTexts["saved-period"].label)
 
-        let day = app.descendants(matching: .any)["day-2026-12-15"]
-        XCTAssertEqual(day.value as? String, "存下 7 份")
+        let chart = app.descendants(matching: .any)["month-chart"]
+        XCTAssertTrue((chart.value as? String)?.hasPrefix("一共花了") == true, "\(chart.value ?? "")")
         XCTAssertEqual(app.staticTexts["month"].label, "2026年12月")
         XCTAssertFalse(app.buttons["month-previous"].isEnabled, "12 月以前没有账")
         XCTAssertFalse(app.buttons["month-next"].isEnabled)
@@ -69,7 +69,7 @@ final class StoreTests: XCTestCase {
         expect("9 份，¥189")
     }
 
-    /// 月历上点一天：大字是那天存下多少（还没过完的今天是还剩多少），下面小字是几点花了多少，连着点的几份合成一次，只写金额。
+    /// 曲线上点一天：大字是那天存下多少（还没过完的今天是还剩多少），下面小字是几点花了多少，连着点的几份合成一次，只写金额。
     func testTappingADayShowsWhatWasSavedAndWhenMoneyWasSpent() {
         launch()
         wedge(0).tap()
@@ -78,18 +78,20 @@ final class StoreTests: XCTestCase {
         app.buttons["store"].tap()
         XCTAssertTrue(total.comesUp())
 
-        // 示例数据里 15 日中午连着花了 2 份，存下 7 份 ¥147，加上零头。
-        app.descendants(matching: .any)["day-2026-12-15"].tap()
+        // 示例数据里 15 日中午连着花了 2 份，存下 7 份 ¥147，加上零头。曲线上 12 月 31 天从左到右，15 日在 14/30 处。
+        let chart = app.descendants(matching: .any)["month-chart"]
+        XCTAssertTrue(chart.waitForExistence(timeout: 3))
+        chart.coordinate(withNormalizedOffset: CGVector(dx: 14.0 / 30, dy: 0.75)).tap()
         let list = app.descendants(matching: .any)["day-purchases"]
         XCTAssertTrue(list.waitForExistence(timeout: 3))
         XCTAssertTrue(list.staticTexts["存下 ¥151.55"].exists)
         XCTAssertTrue(list.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH '12:00' AND label CONTAINS '¥42'")).firstMatch.exists)
         snapshot("day-purchases")
-        app.tap() // 点外面收起来
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.04)).tap() // 点外面收起来
         XCTAssertFalse(list.waitForExistence(timeout: 1.5))
 
         // 今天刚才连着点的两份也是一次。
-        app.descendants(matching: .any)["day-2026-12-16"].tap()
+        chart.coordinate(withNormalizedOffset: CGVector(dx: 15.0 / 30, dy: 0.75)).tap()
         XCTAssertTrue(list.waitForExistence(timeout: 3))
         XCTAssertTrue(list.staticTexts["还剩 ¥147"].exists, "今天还没过完")
         // 每一次是一行，读出来是时刻和金额。
@@ -106,17 +108,14 @@ final class StoreTests: XCTestCase {
 
         let chart = app.descendants(matching: .any)["month-chart"]
         XCTAssertTrue(chart.waitForExistence(timeout: 3))
-        XCTAssertTrue((chart.value as? String)?.hasPrefix("本月花了") == true, "\(chart.value ?? "")")
+        XCTAssertTrue((chart.value as? String)?.hasPrefix("一共花了") == true, "\(chart.value ?? "")")
+        XCTAssertFalse(app.descendants(matching: .any)["day-2026-12-15"].exists, "月历去掉了")
 
-        // 12 月 31 天从左到右，15 日在 14/30 处。示例数据里那天花了 2 份 ¥42，存下 ¥151.55（含零头）。
-        chart.coordinate(withNormalizedOffset: CGVector(dx: 14.0 / 30, dy: 0.75)).tap()
-        let value = chart.value as? String ?? ""
-        XCTAssertTrue(value.contains("12月15日") && value.contains("花了 ¥42，存下 ¥151.55"), value)
-
-        // 今天还没过完：花了多少、还剩多少。
-        chart.coordinate(withNormalizedOffset: CGVector(dx: 15.0 / 30, dy: 0.75)).tap()
-        let today = chart.value as? String ?? ""
-        XCTAssertTrue(today.contains("12月16日") && today.contains("花了 ¥42，还剩 ¥147"), today)
+        // 还没到的 20 日只有能花多少（6000 块分 31 天），点了不弹明细。
+        chart.coordinate(withNormalizedOffset: CGVector(dx: 19.0 / 30, dy: 0.75)).tap()
+        let later = chart.value as? String ?? ""
+        XCTAssertTrue(later.contains("12月20日") && later.contains("能花 ¥193.55"), later)
+        XCTAssertFalse(app.descendants(matching: .any)["day-purchases"].waitForExistence(timeout: 1))
         snapshot("month-chart")
     }
 

@@ -11,6 +11,8 @@ public struct DayMoney: Hashable, Sendable {
     public var saved: Decimal?
     /// 还没过完的今天还剩多少能花，和月历上点开今天写的一样，不含零头。过完了、存下了或者还没到是 nil。
     public var left: Decimal?
+    /// 以后的日子已经提前用掉多少。今天和以前、或者那天还没被提前动过是 nil。
+    public var ahead: Decimal?
 }
 
 extension Ledger {
@@ -25,7 +27,8 @@ extension Ledger {
             let spent = day <= today ? Decimal(spentIndexes(on: day).count) * portion : nil
             let saved = savedPortions(on: day, today: today).map { Decimal($0) * portion + plan.change(on: day) }
             let left = day <= today && saved == nil ? leftAmount(on: day) : nil
-            return DayMoney(day: day, allowance: plan.dailyAmount(on: day), spent: spent, saved: saved, left: left)
+            let ahead = usedAhead(on: day, today: today).map { Decimal($0) * portion }
+            return DayMoney(day: day, allowance: plan.dailyAmount(on: day), spent: spent, saved: saved, left: left, ahead: ahead)
         }
     }
 }
