@@ -4,7 +4,8 @@ import SwiftUI
 
 /// 存放处：今天的画面往上拖，或者点底下露出的罐口进来；往下拖回去。拖的时候整页跟着手指走，手势在 `CanvasView`。
 /// 平时也一直留着，等在今天底下。
-/// 上面是一共存下多少，中间是存放处本身（这一期存下的每一份都画出来），下面是每天还剩多少（过去的就是存下的）、以后哪几天已经提前用掉的小月历。
+/// 上面是一共存下多少，中间是存放处本身（这一期存下的每一份都画出来），下面是本月每天花了多少的一小条曲线（`MonthChart`），
+/// 最下面是每天还剩多少（过去的就是存下的）、以后哪几天已经提前用掉的小月历。
 /// 存下的没有取出的入口。设置的齿轮只放在这里。
 struct StoreScreen: View, Equatable {
     var skin: any Skin
@@ -19,6 +20,8 @@ struct StoreScreen: View, Equatable {
     @Environment(\.colorScheme) private var scheme
     /// 月历往前翻了几个月；往后翻（看提前用掉的日子）时是负数。
     @State private var monthsBack = 0
+    /// 在曲线上划到哪天松手，月历就把那天圈出来一会儿。
+    @State private var chartDay: Day?
 
     /// 画布每次重算都会给一套新的回调，样子没变就不用跟着重算。账本变了它自己会知道。
     nonisolated static func == (a: StoreScreen, b: StoreScreen) -> Bool { a.skin.id == b.skin.id && a.rise === b.rise }
@@ -86,7 +89,17 @@ struct StoreScreen: View, Equatable {
                     .accessibilityIdentifier("saved-period")
 
                 Spacer(minLength: 12)
-                MonthCalendar(ledger: ledger, today: today, ink: ink, mark: skin.palette.accent, monthsBack: $monthsBack)
+                let month = ledger.month(of: today, today: today)
+                if month.count > 1 {
+                    MonthChart(days: month, today: today, currency: currency, ink: ink, mark: skin.palette.accent, rise: rise,
+                               height: proxy.size.height < 700 ? 40 : 56) { day in
+                        monthsBack = MonthCalendar.months(from: day, to: today)
+                        chartDay = day
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 10)
+                }
+                MonthCalendar(ledger: ledger, today: today, ink: ink, mark: skin.palette.accent, monthsBack: $monthsBack, circled: chartDay)
                     .modifier(Homing(rise: rise, monthsBack: $monthsBack))
                     .padding(.horizontal, 16)
                     .padding(.bottom, 12)
@@ -98,6 +111,11 @@ struct StoreScreen: View, Equatable {
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         // 往下拖回今天的手势在画布上；左上角的按钮也能回去。底色用画布的：两页上下错开整块屏幕，不会叠在一起。
         .contentShape(Rectangle())
+        .task(id: chartDay) {
+            guard chartDay != nil else { return }
+            try? await Task.sleep(for: .seconds(2.5))
+            if !Task.isCancelled { chartDay = nil }
+        }
     }
 }
 
@@ -132,6 +150,8 @@ struct MonthCalendar: View {
     var ink: Color
     var mark: Color
     @Binding var monthsBack: Int
+    /// 在曲线上松手停的那天，圈出来一会儿。
+    var circled: Day? = nil
     /// 点开了哪一天，看那天几点花了多少。
     @State private var shownDay: Day?
 
@@ -220,6 +240,15 @@ struct MonthCalendar: View {
         .background {
             if isToday { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(mark.opacity(0.16)) }
         }
+        .overlay {
+            // 曲线上划到这天松手：描一圈主色的框，过一会儿淡掉。
+            if circled == day {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(mark, lineWidth: 1.5)
+                    .transition(.opacity)
+            }
+        }
+        .animation(Motion.touch, value: circled == day)
         // 有圆圈的日子（过去、今天、提前用过的以后）点一下，看那天几点花了多少。
         .contentShape(Rectangle())
         .onTapGesture { if ring != nil { shownDay = day } }

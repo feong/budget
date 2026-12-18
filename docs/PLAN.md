@@ -88,6 +88,7 @@ Config/Shared.xcconfig        Bundle 前缀、App Group；Local.xcconfig 覆盖�
 Packages/BiteKit/
   Sources/BiteCore/           纯规则，不依赖 UI
     Day / Plan / Ledger       日期、分法、账本
+    MonthMoney                本月每天能花多少、花了多少、存下多少，存放处的曲线图用
     LedgerStore               App Group 里的 JSON，NSFileCoordinator 协调读写
     SkinChoice                固定皮肤或每天随机（只由日期决定，相邻两天不重复）
   Sources/BiteSkins/
@@ -115,6 +116,7 @@ App/
   Canvas/Pasture.swift        看着今天时让 Graze 往前走：头在动时一秒算 30 帧，都停着时睡到下一只该动的时候
   Canvas/SkinPicker.swift     换皮肤的一排卡片
   Store/StoreScreen.swift     存放处：总额、实物、小月历（MonthCalendar）
+  Store/MonthChart.swift      存放处月历上面本月每天花了多少的一小条曲线
   Store/SettingsView.swift    设置：改每天的钱、改分成几份（都复用 SetupView）、换货币、换样子
   Store/Tilt.swift            读手机怎么斜、怎么晃（CoreMotion），一帧一帧交给 Jostle，晃的那一下另外给；只在看着存放处时读
   Setup/SetupView.swift       第一次设置；传 `editing` 时只走要改的那几步
@@ -257,6 +259,10 @@ swift run -c release SkinStudio --out <文件夹> sheep-token   # 先拍到别�
 ### 第 5 步：存放处、结算、修改设置
 
 - ~~存放处~~ 已写：`App/Store/StoreScreen.swift`。在今天的画面底下往上滑，或点露出的罐口进来；往下滑或点左上角回到今天。大数字是一共存下多少（含零头），中间的存放处画这一期存下的每一份，下面是小月历，可以往前翻到第一个分法开始的月份。每个日期外面套一个圆圈表示那天还剩多少，没花是整圈，花了就缺一块，点一下看那天存下多少、几点花了多少；以后的日子只有提前用掉过才画圈；圆圈底下画那天用的皮肤的一小份（账本按日子记下换皮肤的历史，`Ledger.skin(on:)`）；今天的日期用皮肤主色，整格铺一层淡底；提前用到下个月时能往后翻到那个月。
+- 月历上面一小条曲线（12-18 Feong 要的，`App/Store/MonthChart.swift`，数据是 `Ledger.month(of:today:)`）：本月从 1 号到月底，每天花了多少连成一条线，背后一条虚线是每天能花多少（日额）；两条之间铺一层淡淡的皮肤主色，就是存下的（今天还没过完的是还剩的）。花的线只画到今天，以后的日子只有虚线，颜色更淡，看得出这个月还剩几天。第一个分法开始以前的日子不画，只有一天时整条不显示。上面一行小字平时写「本月花了多少」。
+  - 动效：从今天往上拉进存放处时，曲线跟着 `rise` 从左往右露出来（升上来三成以后开始，停稳时刚好画完），松手停在哪画到哪，往回拖就收回去。只有一个小修饰器（`Reveal`）读 `rise`，曲线本身不跟着重算。停稳在存放处时今天那个点轻轻跳一下。减弱动态效果时点按钮进来直接整条显示，不跳。
+  - 手指按住曲线左右划：竖线和点跟着手指，上面一行换成那天的数（过去：花了多少、存下多少；今天：花了多少、还剩多少，和月历点开今天一致；以后：能花多少），每换一天轻轻震一下。松手时月历翻到那个月，那天描一圈主色的框，2.5 秒后淡掉，上面一行也换回去。按在曲线上竖着拖照常回今天，一竖着走就不算划曲线。旁白：整条是一个元素，上下滑一天一天读，另有「在月历上看这天」。
+  - 小屏（高度不到 700 点）曲线 40 点高，平时 56 点。存放处顶上的总数不动。
 - 上下拖跟手：在今天的板子以外往上拖，存放处跟着手指升上来；在存放处往下拖回今天。位置只有一条 `Track`（`CanvasView.rise`，0 是今天，1 是存放处）：拖动时直接跟手，手指走开 12 点才算拖，这 12 点不补给画面，所以起手不跳；松手、手势被打断、点按钮都走 `move(to:)`，从当时的位置、带着手指的速度自己走完；没走完又按上来，就从那里接着拖。松手时按拖了多远和甩得多快决定去留。速度从最近 0.07 秒走过的路自己算，系统给的那个在手指停住后也不归零，罐子会冲出去。
 - 松手后的曲线是 `Motion.settle`：接着手指的速度走，一开始加速度是零，不会冲过头。普通弹簧一出发就是最大的加速度，看上去会猛地一窜。由 `Glide` 一帧一帧改值，不交给 SwiftUI 的动画插值：交给动画时，松手那一帧罐子和月历会直接跳到终点附近。
 - 罐子只画一个（`CanvasView.jar`），今天底下露出的那截跟着手指平滑移到存放处里的位置，存放处只留空位并报出位置（`StoreScreen.placed`）。罐子的位置和大小是 `rise` 的一次函数。今天和存放处上下错开整块屏幕的高度（连上下安全区，`travel`），回到今天后存放处的顶栏不会露在屏幕最底下。
@@ -267,7 +273,7 @@ swift run -c release SkinStudio --out <文件夹> sheep-token   # 先拍到别�
 - ~~没轮到的日子盖着~~ 已写：整个的橘子、没剖开的石榴、合上的皮夹、碟子扣着同样釉的瓷盖、木板罩着同样木头的盒盖（把手露在外面）、小羊在夜里（板子照着深蓝的光）。轮到时打开：橘子、石榴的上半个和两种盖子先拿起来一点，再往右上方拿走；皮夹的盖绕上沿翻开；小羊那里天亮，浅色模式下先泛一点暖。都是同一段动画的正反两个方向，随时能掉头。盖子的照片只读正在用的皮肤的。
 - 要看：小屏上存放处和月历挤不挤、旁白读月历的效果。
 
-完成标准：UI 测试用 `-now` 覆盖换日、隔几天、跳过结算、改设置只影响未动过的日子。已写 `SettleTests`（换日、隔三天合并、点掉、播过不再播）和 `StoreTests`（滑进滑出、点进点出、月历、改份数只影响明天起、改工资份数不变、从设置换皮肤），都已通过。12-18 换样子页改了操作，`SkinTests` 加了撤销、滑到中间就换上和往右拖返回，`StoreTests.testTheSkinCanBeChangedFromSettings` 改成点完再返回，又加了 `testSwipingRightFromThePickerGoesBackToSettings`，还没跑过。12-18 加了 `StoreTests.testTheCurrencyCanBeChangedFromSettings` 和 `SetupTests.testTheCurrencyFollowsTheRegionAndCanBeChanged`，还没跑过。12-18 又加了 `StoreTests.testTappingADayShowsWhatWasSavedAndWhenMoneyWasSpent`、`TodayTests.testShowsWhatOnePortionCostsAndWhatThisTimeCost` 和 `RulesTests.PurchaseTests`，也还没跑过。
+完成标准：UI 测试用 `-now` 覆盖换日、隔几天、跳过结算、改设置只影响未动过的日子。已写 `SettleTests`（换日、隔三天合并、点掉、播过不再播）和 `StoreTests`（滑进滑出、点进点出、月历、改份数只影响明天起、改工资份数不变、从设置换皮肤），都已通过。12-18 换样子页改了操作，`SkinTests` 加了撤销、滑到中间就换上和往右拖返回，`StoreTests.testTheSkinCanBeChangedFromSettings` 改成点完再返回，又加了 `testSwipingRightFromThePickerGoesBackToSettings`，还没跑过。12-18 加了 `StoreTests.testTheCurrencyCanBeChangedFromSettings` 和 `SetupTests.testTheCurrencyFollowsTheRegionAndCanBeChanged`，还没跑过。12-18 加了曲线图的 `StoreTests.testTheChartShowsEachDayOfThisMonth` 和 `MonthMoneyTests`，还没跑过。12-18 又加了 `StoreTests.testTappingADayShowsWhatWasSavedAndWhenMoneyWasSpent`、`TodayTests.testShowsWhatOnePortionCostsAndWhatThisTimeCost` 和 `RulesTests.PurchaseTests`，也还没跑过。
 
 ### 第 6 步：各种入口
 

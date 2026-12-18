@@ -96,6 +96,30 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(list.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '¥42'")).count, 1, "两份合成一次")
     }
 
+    func testTheChartShowsEachDayOfThisMonth() {
+        launch()
+        wedge(0).tap()
+        wedge(1).tap()
+        expect("7 份，¥147")
+        app.buttons["store"].tap()
+        XCTAssertTrue(total.comesUp())
+
+        let chart = app.descendants(matching: .any)["month-chart"]
+        XCTAssertTrue(chart.waitForExistence(timeout: 3))
+        XCTAssertTrue((chart.value as? String)?.hasPrefix("本月花了") == true, "\(chart.value ?? "")")
+
+        // 12 月 31 天从左到右，15 日在 14/30 处。示例数据里那天花了 2 份 ¥42，存下 ¥151.55（含零头）。
+        chart.coordinate(withNormalizedOffset: CGVector(dx: 14.0 / 30, dy: 0.75)).tap()
+        let value = chart.value as? String ?? ""
+        XCTAssertTrue(value.contains("12月15日") && value.contains("花了 ¥42，存下 ¥151.55"), value)
+
+        // 今天还没过完：花了多少、还剩多少。
+        chart.coordinate(withNormalizedOffset: CGVector(dx: 15.0 / 30, dy: 0.75)).tap()
+        let today = chart.value as? String ?? ""
+        XCTAssertTrue(today.contains("12月16日") && today.contains("花了 ¥42，还剩 ¥147"), today)
+        snapshot("month-chart")
+    }
+
     private func openSettings() {
         app.buttons["store"].tap()
         XCTAssertTrue(app.buttons["settings"].comesUp())
