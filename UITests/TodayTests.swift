@@ -228,6 +228,40 @@ final class TodayTests: XCTestCase {
 
     private var todayButton: XCUIElement { app.buttons["today"] }
 
+    private var closeEarly: XCUIElement { app.buttons["close-early"] }
+
+    /// 右上角的“提前存下”：今天剩下的马上存下，今天不能再花，接着轮到明天。回退按钮按先后取回来。
+    func testSavingTheRestEarlyLocksTodayAndUndoTakesItBack() {
+        launch()
+        XCTAssertTrue(closeEarly.waitForExistence(timeout: 3), "看着今天、还有剩，就能提前存下")
+        wedge(2).tap()
+        expect("8 份，¥168")
+        closeEarly.tap()
+        expect("0 份，¥0", "剩下的都存下了")
+        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: closeEarly)
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 2), .completed, "存过了按钮收起来")
+        snapshot("close-early")
+        wedge(5).tap()
+        expect("0 份，¥0", "今天已经存下了，点哪瓣都不花")
+        XCTAssertEqual(undo.label, "取回今天提前存下的")
+        // 接着轮到明天。
+        app.buttons["next-day"].tap()
+        expect("9 份，¥189", "到了明天")
+        wedge(4).tap()
+        expect("8 份，¥168")
+        expect("0 份，¥0", "停一会儿回到今天")
+        undo.tap()
+        expect("9 份，¥189", "先退明天的那份")
+        expect("0 份，¥0", "又回到今天")
+        XCTAssertEqual(undo.label, "取回今天提前存下的")
+        undo.tap()
+        expect("8 份，¥168", "存下的取回来了")
+        XCTAssertTrue(closeEarly.waitForExistence(timeout: 2), "又能提前存下")
+        XCTAssertEqual(undo.label, "回退一份")
+        wedge(5).tap()
+        expect("7 份，¥147", "今天又能花了")
+    }
+
     func testTomorrowOpensOnceTodayIsGone() {
         launch()
         XCTAssertFalse(todayButton.exists, "看着今天时没有回到今天的按钮")

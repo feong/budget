@@ -225,7 +225,7 @@ let now = Date(timeIntervalSince1970: 1_797_000_000)
         let order = [Slot(today, 3), Slot(today, 0), Slot(today, 2), Slot(today, 1), Slot(today + 1, 2), Slot(today + 1, 0)]
         #expect(order.count { ledger.spend($0, today: today, at: now) } == order.count)
         let returned = order.map { _ in ledger.undo(today: today) }
-        #expect(returned == order.reversed())
+        #expect(returned == order.reversed().map(Ledger.Step.spend))
         let more = ledger.undo(today: today)
         #expect(more == nil)
         #expect(ledger.spent.isEmpty)
@@ -428,5 +428,103 @@ private extension Ledger {
         // 11 月 30 天，一份 ¥50；12 月 31 天，一份 ¥48。
         #expect(purchase.map { ledger.amount(of: $0.slots) } == 4 * 50 + 2 * 48)
         #expect(ledger.purchases(on: today + 1).map(\.slots) == [[Slot(today + 1, 0), Slot(today + 1, 1)]])
+    }
+}
+
+/// 不等零点，提前把今天剩下的存下。
+@Suite struct CloseEarlyTests {
+    let today = Day(2026, 12, 16)
+
+    @Test func closingSavesTheRestAndLocksToday() {
+        var ledger = makeLedger(today: today)
+        ledger.spend(2, today: today, at: now)
+        let each = ledger.plan(on: today)!.portion(on: today)
+        #expect(ledger.canCloseEarly(today: today))
+        #expect(ledger.closeEarly(today: today, at: now) == 7)
+        #expect(ledger.isClosedEarly(today))
+        // 剩下的还在账上，只是不能再花：算存下，今天能花的是 0。
+        #expect(ledger.left(on: today) == 7)
+        #expect(ledger.usable(on: today) == 0)
+        #expect(ledger.leftAmount(on: today) == 0)
+        #expect(ledger.savedPortions(on: today, today: today) == 7)
+        #expect(ledger.savedEnd(today: today) == today + 1)
+        #expect(ledger.saved(before: ledger.savedEnd(today: today)).portions == 7)
+        #expect(ledger.saved(before: today).portions == 0)
+        // 今天不能再花，也不能再存一次；放回也不行，要用回退。
+        #expect(ledger.spend(Slot(today, 5), today: today, at: now) == false)
+        #expect(ledger.closeEarly(today: today, at: now) == 0)
+        #expect(ledger.putBack(Slot(today, 0), today: today) == false)
+        // 接着轮到明天。
+        #expect(ledger.openDay(today: today) == today + 1)
+        #expect(ledger.spend(1, today: today, at: now) == [Slot(today + 1, 0)])
+        #expect(ledger.borrowed(today: today) == 1)
+        // 到了第二天，那天照样是存下的 7 份，和零点结算的一样。
+        #expect(ledger.savedPortions(on: today, today: today + 1) == 7)
+        #expect(ledger.saved(before: today + 1).amount == each * 7 + ledger.plan(on: today)!.change(on: today))
+    }
+
+    @Test func nothingLeftMeansNothingToClose() {
+        var ledger = makeLedger(today: today)
+        ledger.spend(9, today: today, at: now)
+        #expect(!ledger.canCloseEarly(today: today))
+        #expect(ledger.closeEarly(today: today, at: now) == 0)
+        #expect(!ledger.isClosedEarly(today))
+        // 还没有分法时也不行。
+        var empty = Ledger()
+        #expect(empty.closeEarly(today: today, at: now) == 0)
+    }
+
+    /// 回退按钮按先后退：先退存下以后用的明天，再把今天存进去的取回来，再退今天花的。
+    @Test func undoTakesTheSavingBackInOrder() {
+        var ledger = makeLedger(today: today)
+        ledger.spend(Slot(today, 3), today: today, at: now)
+        ledger.closeEarly(today: today, at: now)
+        ledger.spend(1, today: today, at: now)
+        #expect(ledger.lastStep(today: today) == .spend(Slot(today + 1, 0)))
+        #expect(ledger.undo(today: today) == .spend(Slot(today + 1, 0)))
+        #expect(ledger.lastStep(today: today) == .close(today))
+        #expect(ledger.undo(today: today) == .close(today))
+        #expect(!ledger.isClosedEarly(today))
+        #expect(ledger.closedEarly == nil)
+        #expect(ledger.openDay(today: today) == today)
+        #expect(ledger.usable(on: today) == 8)
+        #expect(ledger.undo(today: today) == .spend(Slot(today, 3)))
+        #expect(ledger.undo(today: today) == nil)
+    }
+
+    /// 提前用了明天的还没退回时，不能直接把今天取回来：今天又能花了，明天的就成了跳着花的。
+    @Test func reopeningWaitsForLaterDays() {
+        var ledger = makeLedger(today: today)
+        ledger.closeEarly(today: today, at: now)
+        ledger.spend(1, today: today, at: now)
+        #expect(ledger.reopen(today: today) == false)
+        #expect(ledger.isClosedEarly(today))
+        // 过去的日子锁定：到了第二天就取不回来了。
+        #expect(ledger.undo(today: today + 1) == .spend(Slot(today + 1, 0)))
+        #expect(ledger.undo(today: today + 1) == nil)
+        #expect(ledger.isClosedEarly(today))
+    }
+
+    /// 零点结算的动画不再播提前存下的那几天。
+    @Test func earlyDaysAreKnownToTheMidnightSettle() {
+        var ledger = makeLedger(today: today - 2)
+        ledger.spend(4, today: today - 2, at: now)
+        ledger.closeEarly(today: today - 1, at: now)
+        let plan = ledger.plan(on: today)!
+        let early = ledger.closedEarlySaving(since: today - 2, before: today)
+        #expect(early.portions == 9)
+        #expect(early.amount == plan.portion(on: today - 1) * 9 + plan.change(on: today - 1))
+        #expect(ledger.saved(since: today - 2, before: today).portions - early.portions == 5)
+        #expect(ledger.closedEarlySaving(since: today, before: today + 1).portions == 0)
+    }
+
+    /// 提前存下也算动过今天，改分法从明天起。
+    @Test func aNewPlanStartsAfterAClosedDay() {
+        var ledger = makeLedger(today: today)
+        ledger.closeEarly(today: today, at: now)
+        #expect(ledger.nextPlanStart(today: today) == today + 1)
+        ledger.adopt(makePlan(count: 3), today: today)
+        #expect(ledger.portions(on: today) == 9)
+        #expect(ledger.savedPortions(on: today, today: today) == 9)
     }
 }

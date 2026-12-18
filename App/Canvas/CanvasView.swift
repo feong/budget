@@ -41,6 +41,8 @@ struct CanvasView: View {
     @State private var lidOpen = false
     /// 最近一次落进存放处的几份。播完了也留着：换成不落的画法时，罐口那几份会闪一下。
     @State private var landing: Arrival?
+    /// 点了“提前存下”后，存放处开盖、接住、盖上的那一段，见 `closeEarly`。
+    @State private var closingRun: Task<Void, Never>?
     /// 轮到了、镜头也去过的以后的日子。轮到了也先盖着，镜头移过去才打开；打开过的一直开着，又轮不到它时才盖回去。
     @State private var revealed: Set<Day> = []
     @State private var revealing: Task<Void, Never>?
@@ -74,10 +76,11 @@ struct CanvasView: View {
     /// 今天、后面两天和昨天的份数。照片按它们提前读好：昨天的在新一天收剩下的时候露面。
     private var counts: [Int] { [0, 1, 2, -1].map { budget.ledger.portions(on: budget.today + $0) } }
     private var focusDay: Day { budget.today + focus }
-    /// 存放处里存着几份：这一期里之前每天剩下的。
+    /// 存放处里存着几份：这一期里之前每天剩下的，今天提前存下了也算上。
     private var stored: Int {
-        let period = budget.ledger.plan(on: budget.today)?.period(containing: budget.today)
-        return budget.ledger.saved(since: period?.start, before: budget.today).portions
+        let ledger = budget.ledger, today = budget.today
+        let period = ledger.plan(on: today)?.period(containing: today)
+        return ledger.saved(since: period?.start, before: ledger.savedEnd(today: today)).portions
     }
 
     /// 正看着存放处时，罐子里装的是什么：这时候罐子里的东西、羊圈里的羊跟着手机动。在别处、退到后台、打开了“减弱动态效果”时是 nil。
@@ -195,6 +198,14 @@ struct CanvasView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         .modifier(Page(rise: rise, side: self.side) { rise, _ in (CGSize(width: 0, height: -rise * travel), 1 - rise) })
                         .present(!away)
+                    // 看着今天时右上角出现“提前存下”，和“‹ 今天”在同一排、正好相反：一个只在看着今天时有，一个只在看着以后时有，
+                    // 不会同时出现。带字，和数字旁边只有图标的回退按钮分开。
+                    closeButton
+                        .padding(.trailing, 20)
+                        .padding(.top, max(8, (size.height * 0.385 - side / 2) / 2 - 18))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                        .modifier(Page(rise: rise, side: self.side) { rise, _ in (CGSize(width: 0, height: -rise * travel), 1 - rise) })
+                        .present(!away)
                     // 只有一个罐子：今天底下露出的那截，和存放处里的是同一个，跟着手指从一个位置平滑移到另一个位置。
                     // 去设置时跟着存放处一起往左走。
                     jar(in: size)
@@ -309,11 +320,11 @@ struct CanvasView: View {
         let settingUp = budget.needsSetup, today = budget.today
         // 平时过去的日子不显示。新一天收昨天剩下的时候，昨天也摆出来。
         // 按日子认每一块：午夜时正看着的那块原地不动，变成昨天；右边露出的明天变成今天。
-        let first = (ceremony?.dropped ?? 0) > 0 ? -1 : 0, stow = stow(side: side, in: size)
+        let first = (ceremony?.dropped ?? 0) > 0 ? -1 : 0
         return ForEach((max(first, focus - 1)...(focus + 2 + homing)).map { today + $0 }, id: \.self) { day in
             let ahead = day - today
             DayBoard(skin: skin, day: day, side: side, active: ahead == focus && first == 0, spendable: spendable(day), draft: draft,
-                     closed: sealed(day), stow: ahead < 0 ? stow : nil, graze: ahead == 0 ? pasture.graze : nil,
+                     closed: sealed(day), stow: stow(day, side: side, in: size), graze: ahead == 0 ? pasture.graze : nil,
                      longPressed: ahead == 0 ? { pickSkin() } : nil) {
                 afterSpending(on: ahead)
             } blocked: {
@@ -620,10 +631,12 @@ struct CanvasView: View {
         guard pending.portions > 0 || ledger.spentIndexes(on: today).isEmpty else { return budget.settle() }
         let start = plan?.period(containing: today).start
         goHome?.cancel()
+        // 提前存下的那几天存的时候已经看着落进去了，这次不再抛、不再算进“存下几份”，罐子里本来就有。
+        let early = ledger.closedEarlySaving(since: pending.since, before: today)
         let next = Ceremony(dropped: pending.portions, days: today - pending.since,
                             after: ledger.saved(since: start, before: today).portions,
-                            amount: ledger.saved(since: pending.since, before: today).amount.money(plan?.currency ?? "CNY"),
-                            left: min(ledger.left(on: today - 1), pending.portions))
+                            amount: (ledger.saved(since: pending.since, before: today).amount - early.amount).money(plan?.currency ?? "CNY"),
+                            left: ledger.isClosedEarly(today - 1) ? 0 : min(ledger.left(on: today - 1), pending.portions))
         // 不带动画：有存下的，镜头从昨天开始，罐子里要落进去的几份先藏起来。上一次落进去的不会再飞回罐口。
         var quiet = Transaction()
         quiet.disablesAnimations = true
@@ -694,14 +707,91 @@ struct CanvasView: View {
         budget.settle()
     }
 
-    /// 昨天剩下的往哪里抛：存放处的入口（罐子只露出一截时），换成昨天那块板子自己的坐标。那时它在正中间。
-    private func stow(side: CGFloat, in size: CGSize) -> Stow? {
-        guard let ceremony, ceremony.dropped > 0 else { return nil }
+    /// 一天剩下的几份往存放处抛。昨天的在新一天开始时抛；今天的在点了“提前存下”时抛，取回来时原路飞回板子上。
+    /// 提前存下过的日子一直是抛走了的样子，新一天开始时不会再出现一遍。别的日子不抛。
+    private func stow(_ day: Day, side: CGFloat, in size: CGSize) -> Stow? {
+        let today = budget.today, early = budget.ledger.isClosedEarly(day)
+        if day < today {
+            guard let ceremony, ceremony.dropped > 0 else { return nil }
+            return stow(gone: ceremony.tossed || early, side: side, in: size)
+        }
+        return day == today && !budget.needsSetup ? stow(gone: early, side: side, in: size) : nil
+    }
+
+    /// 往哪里抛：存放处的入口（罐子只露出一截时），换成那块板子自己的坐标。抛的时候它在正中间。
+    private func stow(gone: Bool, side: CGFloat, in size: CGSize) -> Stow {
         let entry = StoreView.entry(for: skin)
         let mouth = jarPoint(entry.point, in: size), scale = side / Board.side
         let corner = CGPoint(x: (size.width - side) / 2, y: size.height * 0.385 - side / 2)
         return Stow(target: CGPoint(x: (mouth.x - corner.x) / scale, y: (mouth.y - corner.y) / scale),
-                    size: entry.size * Haul.peek / scale, gone: ceremony.tossed, still: reduceMotion)
+                    size: entry.size * Haul.peek / scale, gone: gone, still: reduceMotion)
+    }
+
+    // MARK: 提前存下
+
+    /// 点“提前存下”：今天不再花了，剩下的几份马上算存下，一份接一份抛进底下露出的存放处，和零点结算一样，
+    /// 盖子掀开、接住、盖上。账马上就改；抛和落是板子、罐子自己的动画。回退按钮能原路取回来。
+    private func closeEarly() {
+        guard !paging, focus == 0, ceremony == nil, screen == .today, !picking, budget.canCloseEarly else { return }
+        goHome?.cancel()
+        let count = budget.ledger.left(on: budget.today)
+        // 罐子里要落进去的几份先藏起来，不带动画；账一改，板子上剩下的就开始往罐口抛。
+        var quiet = Transaction()
+        quiet.disablesAnimations = true
+        withTransaction(quiet) { landing = Arrival(count: count, down: false, falls: !reduceMotion) }
+        // 没存成（写文件失败）：藏起来的那几份放回来，罐子照旧。
+        guard budget.closeEarly() > 0 else { return withTransaction(quiet) { landing?.down = true } }
+        closingRun?.cancel()
+        closingRun = Task { await playClosing(count) }
+    }
+
+    /// 存放处接住提前存下的几份：时间和零点结算的一样，只是不用等盖子掀开就抛，也不用换镜头。
+    private func playClosing(_ count: Int) async {
+        func wait(_ seconds: Double) async -> Bool {
+            if seconds > 0 { try? await Task.sleep(for: .seconds(seconds)) }
+            return !Task.isCancelled
+        }
+        if reduceMotion {
+            withAnimation(.easeOut(duration: 0.3)) { landing?.down = true }
+            return
+        }
+        withAnimation(Motion.close) { lidOpen = true }
+        let fall = Stow.flight * 0.85, thrown = Stow.duration(count), fallen = fall + Arrival.duration(count)
+        guard await wait(fall) else { return }
+        landing?.down = true
+        guard await wait(max(thrown + 0.05, fallen - 0.25) - fall) else { return }
+        withAnimation(Motion.close) { lidOpen = false }
+    }
+
+    /// 右上角的“提前存下”：只在看着今天、今天还有剩、还没存过时出现。用点按手势而不用 Button，理由同回退按钮。
+    private var closeButton: some View {
+        let shown = focus == 0 && ceremony == nil && !picking && budget.canCloseEarly
+        let ink = skin.palette.ink(scheme)
+        return ZStack {
+            if shown {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.down.to.line")
+                        .font(.system(size: 14, weight: .semibold))
+                    Text("close.early")
+                        .font(.system(size: 16, weight: .semibold, design: .rounded))
+                }
+                .foregroundStyle(ink.opacity(0.7))
+                .padding(.leading, 12)
+                .padding(.trailing, 14)
+                .frame(height: 36)
+                .background { Capsule().fill(ink.opacity(0.07)) }
+                .contentShape(Capsule())
+                .onTapGesture(perform: closeEarly)
+                .accessibilityElement(children: .ignore)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { closeEarly() }
+                .accessibilityLabel("close.early.label")
+                .accessibilityHint("close.early.hint")
+                .accessibilityIdentifier("close-early")
+                .transition(.opacity.combined(with: .move(edge: .trailing)))
+            }
+        }
+        .animation(Motion.camera, value: shown)
     }
 
     /// 存放处画布上的一点，镜头停在今天、罐子只在底下露出一截时，在屏幕上的哪里。
@@ -763,8 +853,17 @@ struct CanvasView: View {
     }
 
     /// 回退一份：最近花掉的那份回到原处。它在以后的某天时，镜头先过去，看着它回来，停一会儿再回今天。
+    /// 最近一步是提前存下的话，退的是它：存进去的几份从罐口原路飞回今天的板子上，今天又能花了。
     private func undo() {
-        guard !paging, let last = budget.lastSpent else { return }
+        guard !paging, let step = budget.lastStep else { return }
+        guard case .spend(let last) = step else {
+            closingRun?.cancel()
+            if lidOpen { withAnimation(Motion.close) { lidOpen = false } }
+            if focus != 0 { withAnimation(Motion.camera) { focus = 0 } }
+            withAnimation(Motion.portion) { budget.undo() }
+            undone += 1
+            return
+        }
         let ahead = last.day - budget.today, far = ahead != focus
         if far { withAnimation(Motion.camera) { focus = ahead } }
         // 账马上就改，连着点几下也不会算错；只是要换一天时画面晚一点，等镜头快到了那份再回来。
@@ -779,7 +878,8 @@ struct CanvasView: View {
         let ledger = budget.ledger
         // 新一天收昨天剩下的时候（镜头还在昨天），读的是这几天存下的。
         let saving = focus < 0 ? ceremony : nil
-        let left = saving?.dropped ?? ledger.left(on: focusDay)
+        // 提前存下了的今天还剩 0 份能花，0 元。
+        let left = saving?.dropped ?? ledger.usable(on: focusDay)
         let money = ledger.leftAmount(on: focusDay)
         let ink = skin.palette.ink(scheme), purchase = self.purchase
         // 大字写还剩多少钱，下面一行写还剩几份、一份多少钱。旁白已经在板子上读过份数和金额，这里只读板子上没有的：一份多少钱、这一次花了多少，还有回退按钮。
@@ -824,7 +924,8 @@ struct CanvasView: View {
     /// 只写金额，不写几份。
     private var purchase: String? {
         _ = purchaseCheck
-        guard focus == 0, ceremony == nil, let current = budget.currentPurchase else { return nil }
+        // 提前存下了，这一次也就到此为止，那一行让给“已存下”。
+        guard focus == 0, ceremony == nil, !budget.ledger.isClosedEarly(budget.today), let current = budget.currentPurchase else { return nil }
         return current.amount.money(budget.ledger.currency ?? "CNY")
     }
 
@@ -885,7 +986,8 @@ struct CanvasView: View {
 
     /// 数字旁边的回退按钮：点一下，最近花掉的那份放回去，再点再退一份。没有可回退的就不出现，地方照样留着。
     private func undoButton(_ ink: Color) -> some View {
-        let shown = budget.lastSpent != nil && ceremony == nil
+        let step = budget.lastStep, shown = step != nil && ceremony == nil
+        let reopen: Bool = if case .close? = step { true } else { false }
         return ZStack {
             if shown {
                 // 和罐口一样用点按手势而不用 Button：从这里开始往上拖时，按钮跟着画面一起走，一直在手指底下，
@@ -900,7 +1002,7 @@ struct CanvasView: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction { undo() }
-                    .accessibilityLabel("undo")
+                    .accessibilityLabel(reopen ? "undo.reopen" : "undo")
                     .accessibilityIdentifier("undo")
                     .transition(.opacity.combined(with: .scale(scale: 0.6)))
             }
@@ -927,6 +1029,8 @@ struct CanvasView: View {
             } else {
                 Text("borrowed.later \(used)")
             }
+        } else if ledger.isClosedEarly(budget.today) {
+            Text("closed.early \(ledger.left(on: budget.today))")
         } else if ledger.left(on: budget.today) == 0, ledger.portions(on: budget.today) > 0 {
             Text("hint.next")
         }

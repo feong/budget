@@ -69,7 +69,8 @@ struct DayBoard: View, Equatable {
         .modifier(Taps(held: held.count, gone: gone.count, returned: returned, active: active))
         .accessibilityElement()
         .accessibilityLabel("board.label")
-        .accessibilityValue(reading(left: count - gone.count))
+        // 提前存下了的一天，剩下的已经抛进存放处，读 0 份。
+        .accessibilityValue(reading(left: stow?.gone == true ? 0 : count - gone.count))
         .accessibilityAdjustableAction(adjust)
         .accessibilityActions {
             // 不靠长按也能换皮肤。
@@ -132,6 +133,8 @@ struct DayBoard: View, Equatable {
     }
 
     private func begin(_ target: Touch?) {
+        // 剩下的已经抛进存放处了（提前存下的今天）：板子上点哪都不算，左右拖照样翻页。
+        guard stow?.gone != true else { return gesture = .ignored }
         switch target {
         case .spend(let index) where spendable:
             gesture = .collecting

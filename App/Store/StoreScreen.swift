@@ -26,9 +26,11 @@ struct StoreScreen: View, Equatable {
     var body: some View {
         let ledger = budget.ledger, today = budget.today
         let currency = ledger.plan(on: today)?.currency ?? "CNY"
-        let total = ledger.saved(before: today)
+        // 今天提前存下了，今天的也算进去。
+        let end = ledger.savedEnd(today: today)
+        let total = ledger.saved(before: end)
         let period = ledger.plan(on: today)?.period(containing: today)
-        let thisPeriod = ledger.saved(since: period?.start, before: today)
+        let thisPeriod = ledger.saved(since: period?.start, before: end)
         let ink = skin.palette.ink(scheme)
         GeometryReader { proxy in
             let width = proxy.size.width, slot = Self.slotSize(in: proxy.size)

@@ -60,6 +60,24 @@ final class SettleTests: XCTestCase {
         XCTAssertFalse(settlement.waitForExistence(timeout: 1.5), "跳过也算播过")
     }
 
+    /// 提前存下的那天，存的时候已经看着落进去了：第二天打开时不再播一遍，今天照常打开。
+    func testADaySavedEarlyIsNotPlayedAgain() {
+        launch(seed: true)
+        XCTAssertTrue(board.waitForExistence(timeout: 10))
+        XCTAssertFalse(settlement.waitForExistence(timeout: 1.5), "示例数据已经结算到今天")
+        wedge(0).tap()
+        let close = app.buttons["close-early"]
+        XCTAssertTrue(close.waitForExistence(timeout: 3))
+        close.tap()
+        let saved = expectation(for: NSPredicate(format: "value == %@", "0 份，¥0"), evaluatedWith: board)
+        XCTAssertEqual(XCTWaiter().wait(for: [saved], timeout: 4), .completed)
+
+        launch(now: "2026-12-17T09:00:00+08:00", seed: false)
+        XCTAssertTrue(board.waitForExistence(timeout: 10))
+        XCTAssertFalse(settlement.waitForExistence(timeout: 1.5), "昨天提前存下了，不再播")
+        XCTAssertEqual(board.value as? String, "9 份，¥189")
+    }
+
     func testTheNextDayDropsWhatWasLeft() {
         launch(seed: true)
         XCTAssertTrue(board.waitForExistence(timeout: 10))

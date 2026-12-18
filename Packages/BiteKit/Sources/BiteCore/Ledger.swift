@@ -32,6 +32,9 @@ public struct Ledger: Equatable, Codable, Sendable {
     public var skin: SkinChoice = .fixed(.orange)
     /// 零点结算动画已经播到哪一天（不含）。只影响画面，不影响账。
     public var settledBefore: Day?
+    /// 不等零点、提前把剩下的存进存放处的日子，和存进去的时刻。那天剩下的从这时起就算存下，不能再花。
+    /// 旧账本里没有这一项，所以是可选的。
+    public private(set) var closedEarly: [Day: Date]?
 
     public init() {}
 
@@ -60,8 +63,9 @@ public struct Ledger: Equatable, Codable, Sendable {
         whole - (spent[day]?.keys.count { $0 < whole } ?? 0)
     }
 
+    /// 这一天还能花多少钱。提前存下了就是 0，存下的算在 `saved(since:before:)` 里。
     public func leftAmount(on day: Day) -> Decimal {
-        Decimal(left(on: day)) * (plan(on: day)?.portion(on: day) ?? 0)
+        Decimal(usable(on: day)) * (plan(on: day)?.portion(on: day) ?? 0)
     }
 
     // MARK: 花和放回
@@ -69,9 +73,14 @@ public struct Ledger: Equatable, Codable, Sendable {
     /// 最多往后借多远，只是防止没有份额时一直找下去。
     static let horizon = 366
 
-    /// 现在能动的是哪一天：今天，或者今天花完后最近一个还有剩的日子。
+    /// 现在能动的是哪一天：今天，或者今天花完（或提前存下）后最近一个还有剩的日子。
     public func openDay(today: Day) -> Day? {
-        (0..<Self.horizon).lazy.map { today + $0 }.first { left(on: $0) > 0 }
+        (0..<Self.horizon).lazy.map { today + $0 }.first { left(on: $0) > 0 && !isClosedEarly($0) }
+    }
+
+    /// 这一天还能花几份：提前存下了就是 0，否则和 `left(on:)` 一样。
+    public func usable(on day: Day) -> Int {
+        isClosedEarly(day) ? 0 : left(on: day)
     }
 
     /// 花掉指定的一份。前面的日子还有剩时不能动后面的，过去的日子已锁定。
@@ -88,7 +97,10 @@ public struct Ledger: Equatable, Codable, Sendable {
     /// 记下的时刻一份比一份晚至少一毫秒，一次滑过几份也分得出先后，回退时才能倒着一份一份来。
     private func moment(_ now: Date, today: Day) -> Date {
         func whole(_ date: Date) -> Double { (date.timeIntervalSince1970 * 1000).rounded() }
-        let latest = spent.lazy.filter { $0.key >= today }.flatMap(\.value.values).max().map(whole) ?? -.infinity
+        // 提前存下的时刻也排进去，回退时才分得清先存的还是先花的。
+        let spends = spent.filter { $0.key >= today }.flatMap(\.value.values)
+        let closes = (closedEarly ?? [:]).filter { $0.key >= today }.map(\.value)
+        let latest = (spends + closes).max().map(whole) ?? -.infinity
         return Date(timeIntervalSince1970: max(whole(now), latest + 1) / 1000)
     }
 
@@ -106,10 +118,10 @@ public struct Ledger: Equatable, Codable, Sendable {
         return taken
     }
 
-    /// 放回一份。只能放回今天和之后的。
+    /// 放回一份。只能放回今天和之后的；提前存下的那天也不能放回，要先用回退把存进去的取回来。
     @discardableResult
     public mutating func putBack(_ slot: Slot, today: Day) -> Bool {
-        guard slot.day >= today, spent[slot.day]?.removeValue(forKey: slot.index) != nil else { return false }
+        guard slot.day >= today, !isClosedEarly(slot.day), spent[slot.day]?.removeValue(forKey: slot.index) != nil else { return false }
         if spent[slot.day]?.isEmpty == true { spent[slot.day] = nil }
         return true
     }
@@ -147,11 +159,77 @@ public struct Ledger: Equatable, Codable, Sendable {
         return (left(on: day), whole)
     }
 
-    /// 回退一份：把最近花掉的那份放回去，返回放回了哪一份。没有可放回的返回 nil。
+    /// 回退按钮退的一步：放回花掉的一份，或者把今天提前存进去的取回来。
+    public enum Step: Hashable, Sendable {
+        case spend(Slot)
+        case close(Day)
+    }
+
+    /// 回退按钮下一下会退的那一步：最近花掉的一份，或者今天提前存下，看哪个更晚。都没有就是 nil。
+    public func lastStep(today: Day) -> Step? {
+        let slot = lastSpent(today: today)
+        guard let closed = closedEarly?[today] else { return slot.map(Step.spend) }
+        if let slot, let at = spent[slot.day]?[slot.index], at > closed { return .spend(slot) }
+        return .close(today)
+    }
+
+    /// 回退一步：把最近花掉的那份放回去，或者把今天提前存进去的取回来。返回退了哪一步，没有可退的返回 nil。
     @discardableResult
-    public mutating func undo(today: Day) -> Slot? {
-        guard let slot = lastSpent(today: today), putBack(slot, today: today) else { return nil }
-        return slot
+    public mutating func undo(today: Day) -> Step? {
+        switch lastStep(today: today) {
+        case .spend(let slot)?:
+            return putBack(slot, today: today) ? .spend(slot) : nil
+        case .close(let day)?:
+            return reopen(today: day) ? .close(day) : nil
+        case nil:
+            return nil
+        }
+    }
+
+    // MARK: 提前存下
+
+    /// 这一天剩下的已经提前存进存放处了。
+    public func isClosedEarly(_ day: Day) -> Bool {
+        closedEarly?[day] != nil
+    }
+
+    /// 现在能不能把今天剩下的提前存下：今天还轮得到、还有剩、还没存过。
+    public func canCloseEarly(today: Day) -> Bool {
+        openDay(today: today) == today && plan(on: today) != nil
+    }
+
+    /// 今天不再花了：剩下的几份马上算存下，今天就不能再花，接着轮到明天。返回存下几份，存不了返回 0。
+    /// 回退按钮能把它取回来，和放回一份一样，按先后来。只能动今天的，过去的锁定，以后的还没轮到。
+    @discardableResult
+    public mutating func closeEarly(today: Day, at now: Date) -> Int {
+        guard canCloseEarly(today: today) else { return 0 }
+        let at = moment(now, today: today)
+        closedEarly = (closedEarly ?? [:]).merging([today: at]) { $1 }
+        return left(on: today)
+    }
+
+    /// 把今天提前存进去的取回来，今天又能花了。以后的日子已经提前用了的，要先回退那些。
+    @discardableResult
+    public mutating func reopen(today: Day) -> Bool {
+        guard isClosedEarly(today), spent.keys.allSatisfy({ $0 <= today || spentIndexes(on: $0).isEmpty }) else { return false }
+        closedEarly?[today] = nil
+        if closedEarly?.isEmpty == true { closedEarly = nil }
+        return true
+    }
+
+    /// `start` 到 `end`（不含）之间提前存下的几天一共存下多少，含那几天的零头。零点结算的动画不再播这几天，提前存的时候已经播过了。
+    public func closedEarlySaving(since start: Day, before end: Day) -> (portions: Int, amount: Decimal) {
+        (closedEarly ?? [:]).keys.filter { $0 >= start && $0 < end }.reduce(into: (portions: 0, amount: Decimal(0))) { total, day in
+            guard let plan = self.plan(on: day) else { return }
+            let kept = self.left(on: day)
+            total.portions += kept
+            total.amount += Decimal(kept) * plan.portion(on: day) + plan.change(on: day)
+        }
+    }
+
+    /// 存下的算到哪天（不含）：平时是今天，今天提前存下了就连今天也算上。
+    public func savedEnd(today: Day) -> Day {
+        isClosedEarly(today) ? today + 1 : today
     }
 
     // MARK: 一次花了多少
@@ -203,9 +281,9 @@ public struct Ledger: Equatable, Codable, Sendable {
 
     // MARK: 存下的
 
-    /// 过去某一天存下几份。今天和以后返回 nil，因为还没结算。
+    /// 过去某一天存下几份。今天和以后返回 nil，因为还没结算；今天提前存下了就算。
     public func savedPortions(on day: Day, today: Day) -> Int? {
-        day < today && plan(on: day) != nil ? left(on: day) : nil
+        day < savedEnd(today: today) && plan(on: day) != nil ? left(on: day) : nil
     }
 
     /// 从 `start`（缺省为第一天）到昨天一共存下多少，含每天的零头。
@@ -231,9 +309,10 @@ public struct Ledger: Equatable, Codable, Sendable {
 
     // MARK: 改分法
 
-    /// 新分法从哪天起生效：今天及以后都没动过就是今天，否则是最后一个动过的日子的第二天。
+    /// 新分法从哪天起生效：今天及以后都没动过就是今天，否则是最后一个动过的日子的第二天。提前存下也算动过。
     public func nextPlanStart(today: Day) -> Day {
-        guard let last = spent.keys.filter({ $0 >= today }).max() else { return today }
+        let touched = spent.keys.filter { $0 >= today } + (closedEarly ?? [:]).keys.filter { $0 >= today }
+        guard let last = touched.max() else { return today }
         return last + 1
     }
 

@@ -70,10 +70,21 @@ final class Budget {
     }
 
     /// 零点结算还没播的几天：从哪天起，一共存下几份。隔了几天也合成一次。没有要播的返回 nil。
+    /// 提前存下的那几天不算，存的时候已经看着它们落进去了。
     var unsettled: (since: Day, portions: Int)? {
         guard !needsSetup, let since = ledger.settledBefore, since < today else { return nil }
-        return (since, ledger.saved(since: since, before: today).portions)
+        let early = ledger.closedEarlySaving(since: since, before: today).portions
+        return (since, ledger.saved(since: since, before: today).portions - early)
     }
+
+    /// 今天不再花了：剩下的马上存进存放处。返回存下几份。
+    @discardableResult
+    func closeEarly() -> Int {
+        change { [today, now = clock.now] in $0.closeEarly(today: today, at: now) } ?? 0
+    }
+
+    /// 现在能不能把今天剩下的提前存下。
+    var canCloseEarly: Bool { !needsSetup && ledger.canCloseEarly(today: today) }
 
     /// 结算播完了，或者被点掉了。只记播到哪天，不影响账。
     func settle() {
@@ -97,7 +108,10 @@ final class Budget {
     /// 离 `date` 还有几秒，按这里的钟（调试时可能调过）。
     func seconds(until date: Date) -> TimeInterval { date.timeIntervalSince(clock.now) }
 
-    /// 回退一份：把最近花掉的那份放回去。
+    /// 回退按钮下一下退的那一步：放回最近花掉的一份，或者取回今天提前存进去的。没有可退的就是 nil。
+    var lastStep: Ledger.Step? { ledger.lastStep(today: today) }
+
+    /// 回退一步：把最近花掉的那份放回去，或者把今天提前存进去的取回来。
     func undo() {
         change { [today] in $0.undo(today: today) }
     }

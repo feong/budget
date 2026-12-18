@@ -41,8 +41,23 @@ import Testing
             for slot in order { ledger.spend(slot, today: today, at: now) }
         }
         for slot in order.reversed() {
-            #expect(try store.update { $0.undo(today: today) }.result == slot)
+            #expect(try store.update { $0.undo(today: today) }.result == .spend(slot))
         }
+    }
+
+    /// 提前存下的那天存下再读出来还是存下的；没有这一项的旧账本照样读。
+    @Test func closingEarlySurvivesSaving() throws {
+        let saved = try store.update { ledger in
+            ledger.adopt(makePlan(), today: today)
+            ledger.spend(2, today: today, at: now)
+            ledger.closeEarly(today: today, at: now.addingTimeInterval(5))
+        }.ledger
+        let read = try store.read()
+        #expect(read == saved)
+        #expect(read.isClosedEarly(today))
+        #expect(read.lastStep(today: today) == .close(today))
+        let text = try String(contentsOf: store.url, encoding: .utf8)
+        #expect(text.contains("closedEarly"))
     }
 
     /// 时刻是自己拼、自己拆的，写出来和系统的格式一样，读回来一毫秒不差。
