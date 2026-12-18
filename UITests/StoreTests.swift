@@ -173,7 +173,7 @@ final class StoreTests: XCTestCase {
         expect("9 份，¥1,935")
     }
 
-    /// 设置里换货币：只换符号，数目不变，今天的板子也跟着换。
+    /// 设置里换货币：从右边推进来一页，点一种就换上回到设置。只换符号，数目不变，今天的板子也跟着换。
     func testTheCurrencyCanBeChangedFromSettings() {
         launch()
         openSettings()
@@ -187,6 +187,15 @@ final class StoreTests: XCTestCase {
         XCTAssertTrue(row.comesUp())
         XCTAssertTrue(row.label.contains("美元"), row.label)
         XCTAssertTrue(app.buttons["settings-count"].label.contains("一份 $21"), app.buttons["settings-count"].label)
+
+        // 和其他点进去的页一样，往右拖就回到设置，什么都不改。
+        row.tap()
+        XCTAssertTrue(app.buttons["currency-close"].comesUp())
+        XCTAssertTrue(app.buttons["currency-USD"].isSelected)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
+        XCTAssertTrue(row.comesUp())
+        XCTAssertTrue(row.label.contains("美元"), row.label)
         app.buttons["settings-close"].tap()
         app.buttons["store-close"].tap()
         expect("9 份，$189")

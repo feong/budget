@@ -8,12 +8,12 @@ struct SettingsView: View, Equatable {
     var skin: any Skin
     var editMoney: () -> Void
     var editCount: () -> Void
+    var pickCurrency: () -> Void
     var pickSkin: () -> Void
     var close: () -> Void
 
     @Environment(Budget.self) private var budget
     @Environment(\.colorScheme) private var scheme
-    @State private var pickingCurrency = false
 
     /// 画布每次重算都会给一套新的回调，样子没变就不用跟着重算。账本变了它自己会知道。
     nonisolated static func == (a: SettingsView, b: SettingsView) -> Bool { a.skin.id == b.skin.id }
@@ -50,7 +50,7 @@ struct SettingsView: View, Equatable {
                     }
                 }
                 if let currency = ledger.currency {
-                    row(title: "settings.currency", id: "settings-currency", action: { pickingCurrency = true }) {
+                    row(title: "settings.currency", id: "settings-currency", action: pickCurrency) {
                         Text(verbatim: "\(CurrencyPicker.name(currency)) · \(CurrencyPicker.symbol(currency))")
                     }
                 }
@@ -71,11 +71,6 @@ struct SettingsView: View, Equatable {
         .foregroundStyle(ink)
         .fontDesign(.rounded)
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-        .sheet(isPresented: $pickingCurrency) {
-            CurrencyPicker(selected: ledger.currency ?? CurrencyPicker.regional, note: "currency.note") { code in
-                withAnimation(Motion.touch) { budget.useCurrency(code) }
-            }
-        }
     }
 
     private func row(title: LocalizedStringKey, id: String, action: @escaping () -> Void, @ViewBuilder value: () -> Text) -> some View {

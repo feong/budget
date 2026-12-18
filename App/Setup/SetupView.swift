@@ -83,6 +83,21 @@ struct SetupView: View {
     }
 
     var body: some View {
+        ZStack {
+            // 第一次设置时选货币是推进来的一页，和设置里点进去的一样：这一步往左走开，选货币从右边进来。
+            if pickingCurrency {
+                CurrencyPicker(skin: skin, selected: currency) { code in
+                    currency = code
+                    pickCurrency(false)
+                } close: { pickCurrency(false) }
+                    .transition(push(from: .trailing))
+            } else {
+                stepsView.transition(push(from: .leading))
+            }
+        }
+    }
+
+    private var stepsView: some View {
         ZStack(alignment: .topLeading) {
             Group {
                 switch current {
@@ -114,6 +129,16 @@ struct SetupView: View {
 
     private static func digits(_ amount: Decimal) -> String {
         String(NSDecimalNumber(decimal: amount).int64Value)
+    }
+
+    /// 选货币那一页进出：从 `edge` 那边进来，回到那边去。
+    private func push(from edge: Edge) -> AnyTransition {
+        reduceMotion ? .opacity : .move(edge: edge).combined(with: .opacity)
+    }
+
+    private func pickCurrency(_ open: Bool) {
+        typing = false
+        withAnimation(Motion.camera) { pickingCurrency = open }
     }
 
     private var slide: AnyTransition {
@@ -173,20 +198,15 @@ struct SetupView: View {
             }
         }
         .padding(.top, 56)
+        // 从选货币回来时这一页重新出现，也会再弹出键盘。
         .onAppear { typing = true }
-        .sheet(isPresented: $pickingCurrency, onDismiss: { if amount.isEmpty { typing = true } }) {
-            CurrencyPicker(selected: currency) { currency = $0 }
-        }
     }
 
     private var currencyButton: some View {
-        Button {
-            typing = false
-            pickingCurrency = true
-        } label: {
+        Button { pickCurrency(true) } label: {
             HStack(spacing: 4) {
                 Text("setup.currency \(CurrencyPicker.name(currency))")
-                Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold))
+                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
             }
             .font(.subheadline.weight(.medium))
             .opacity(0.6)

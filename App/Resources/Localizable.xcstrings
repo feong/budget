@@ -922,19 +922,19 @@
         }
       }
     },
-    "currency.cancel": {
+    "currency.clear": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cancel"
+            "value": "Clear"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "取消"
+            "value": "清除"
           }
         }
       }
