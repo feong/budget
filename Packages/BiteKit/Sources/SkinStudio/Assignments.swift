@@ -17,7 +17,7 @@ import SwiftUI
     private let care: Double
     /// 每点多少像素。最大的手机上一块板大约要 3.4。
     private let scale = 3.2
-    /// 上一个拍好的空橘子，同一种份数的每一瓣都拿它当底。
+    /// 上一个拍好的空橘子（空石榴），同一种份数的每一瓣（每一格）都拿它当底。
     private var empty: (file: String, film: Negative)?
     private var desks: [Float: Float] = [:]
 
@@ -230,35 +230,53 @@ import SwiftUI
 
     private var pomegranate: [Assignment] {
         let skin = Skins.skin(.pomegranate)
-        let husks = Board.counts.map { count in
+        var list: [Assignment] = []
+        for count in Board.counts {
             var shot = Shot()
             shot.count = Int32(count)
-            shot.a = Float(skin.piece(0, of: count).subject.width / 2)
-            return holder("pomegranate", skin.back(count: count, scheme: .light), shot, place(skin.spots(count: count)))
+            let back = skin.back(count: count, scheme: .light), centers = place(skin.spots(count: count))
+            // 空石榴：每一格都挖空了。拍一格籽的时候拿它当底来比，所以先拍它，留着。
+            let bare = { [self] in
+                if let empty, empty.file == back.cell.file { return empty.film }
+                let film = try take("pomegranate", back.frame, Part.holder | Part.desk, shot, centers)
+                empty = (back.cell.file, film)
+                return film
+            }
+            list.append(Assignment(file: back.cell.file, cells: [{ [self] in
+                let film = try bare()
+                return Print.shadow(film, open: try desk(shot.elevation), strength: 0.8).under(.solid(film))
+            }]))
+            // 一格一张，只拍这一格的籽，摆在它自己的位置上：每一格受光的方向都不一样。
+            list.append(Assignment(file: skin.piece(0, of: count).cell.file, cells: (0..<count).map { index in
+                let frame = skin.piece(index, of: count).frame
+                return { [self] in
+                    let seeds = Arils.pack(index, among: centers.map { SIMD2($0.x, $0.y) })
+                    var one = shot
+                    one.variant = Int32(index + 1)
+                    one.a = Arils.spacing / 2
+                    one.b = Float(seeds.count / 2)
+                    // 这些籽占的方框和最高的籽顶。
+                    let bodies = stride(from: 0, to: seeds.count, by: 2).map { seeds[$0] }
+                    one.c = bodies.map { $0.x - $0.w }.min()!
+                    one.d = bodies.map { $0.y - $0.w }.min()!
+                    one.e = bodies.map { $0.x + $0.w }.max()!
+                    one.f = bodies.map { $0.y + $0.w }.max()!
+                    one.g = bodies.map { $0.z + $0.w }.max()!
+                    let with = try take("pomegranate", frame, Part.piece | Part.holder | Part.desk, one, centers + seeds, samples: 160)
+                    let x = Int(((frame.minX - back.frame.minX) * scale).rounded()), y = Int(((frame.minY - back.frame.minY) * scale).rounded())
+                    return Print.piece(with, over: try bare().crop(x: x, y: y, width: with.width, height: with.height))
+                }
+            }))
         }
-        // 大小两种，各自嵌在正中的一个小窝里拍。
-        let husk = skin.back(count: 5, scheme: .light).subject, center = CGPoint(x: husk.midX, y: husk.midY)
-        let seeds = [5, 10].map { count in
-            Assignment(file: skin.piece(0, of: count).cell.file, cells: (0..<count).map { index in
-                let photo = skin.piece(index, of: count)
-                var shot = Shot()
-                shot.count = 1
-                shot.variant = Int32(index)
-                shot.a = Float(photo.subject.width / 2)
-                return piece("pomegranate", centered(photo, at: center), shot, place([center]), samples: 320)
-            })
-        }
-        // 没剖开的上半个，和它比半个石榴多投下的影子。几粒都一样，拍一张。
-        var whole: [Assignment] = []
+        // 没剖开的上半个，和它比半个石榴多投下的影子。几格都一样，拍一张。
         let five = 5
         if let cover = skin.cover(count: five, scheme: .light)?.photo {
             var shot = Shot()
             shot.count = Int32(five)
-            shot.a = Float(skin.piece(0, of: five).subject.width / 2)
-            whole.append(Assignment(file: cover.cell.file, cells: [piece("pomegranate", cover, shot, place(skin.spots(count: five)),
-                                                                         flags: Part.holder | Part.desk, adding: Part.cover)]))
+            list.append(Assignment(file: cover.cell.file, cells: [piece("pomegranate", cover, shot, place(skin.spots(count: five)),
+                                                                     flags: Part.holder | Part.desk, adding: Part.cover)]))
         }
-        return husks + seeds + whole + [tokens(skin, "pomegranate", reach: 23, samples: 400) { index in
+        return list + [tokens(skin, "pomegranate", reach: 23, samples: 400) { index in
             var shot = Shot()
             shot.count = 1
             shot.variant = Int32(index + 20)
