@@ -1480,19 +1480,36 @@
         }
       }
     },
+    "store.day.over.amount %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ over, from the days ahead"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "多花了 %@，用了以后几天的"
+          }
+        }
+      }
+    },
     "store.chart": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Spending each day"
+            "value": "Saved this month"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "每天的开销"
+            "value": "这个月存下多少"
           }
         }
       }
@@ -1520,13 +1537,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Spent %@ in all"
+            "value": "Saved %@ this month"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "一共花了 %@"
+            "value": "这个月存下 %@"
           }
         }
       }
@@ -1537,13 +1554,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Spent %1$@, saved %2$@"
+            "value": "%1$@ so far, %2$@ that day"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "花了 %1$@，存下 %2$@"
+            "value": "累计 %1$@，这天 %2$@"
           }
         }
       }
@@ -1554,13 +1571,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Spent %1$@, %2$@ left"
+            "value": "%1$@ by tonight, %2$@ left today"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "花了 %1$@，还剩 %2$@"
+            "value": "今晚累计 %1$@，今天还剩 %2$@"
           }
         }
       }

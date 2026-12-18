@@ -249,14 +249,18 @@ struct DayPurchases: View {
         .accessibilityIdentifier("day-purchases")
     }
 
-    /// 顶上的大字：过去的日子和提前存下的今天是存下多少；还没过完的今天是还剩多少；以后的日子是提前用了多少。
+    /// 顶上的大字：过去的日子和提前存下的今天是存下多少（日额减去那天点下去花的，花得比日额多就写多花了多少）；还没过完的今天是还剩多少；以后的日子是提前用了多少。
     private func headline(currency: String) -> Text {
         if ledger.savedPortions(on: day, today: today) != nil {
-            Text("store.day.saved.amount \(ledger.saved(since: day, before: day + 1).amount.money(currency))")
+            // 和曲线一样，按那天点下去花的算：日额减去那天花的。一次用掉了以后几天的，这天就是多花了。
+            let spent = ledger.purchases(madeOn: day).reduce(Decimal(0)) { $0 + ledger.amount(of: $1.slots) }
+            let net = (ledger.plan(on: day)?.dailyAmount(on: day) ?? 0) - spent
+            return net < 0 ? Text("store.day.over.amount \((-net).money(currency))")
+                : Text("store.day.saved.amount \(net.money(currency))")
         } else if day > today {
-            Text("store.day.ahead.amount \(ledger.amount(of: ledger.spentIndexes(on: day).map { Slot(day, $0) }).money(currency))")
+            return Text("store.day.ahead.amount \(ledger.amount(of: ledger.spentIndexes(on: day).map { Slot(day, $0) }).money(currency))")
         } else {
-            Text("store.day.left.amount \(ledger.leftAmount(on: day).money(currency))")
+            return Text("store.day.left.amount \(ledger.leftAmount(on: day).money(currency))")
         }
     }
 }

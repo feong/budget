@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import BiteCore
 
-/// 存放处的曲线图：一个月每天能花多少、那天花了多少、存下多少。
+/// 存放处的曲线图：这个月从 1 号起一共存下多少，一次花的钱整笔算在点下去的那天。
 @Suite struct MonthMoneyTests {
     /// 12 月 6000 块分 31 天，一天约 193.55，9 份每份 21 块，零头约 4.55。
     let today = Day(2026, 12, 16)
@@ -34,6 +34,20 @@ import Testing
         #expect(days.first?.day == Day(2026, 12, 1))
         #expect(days.last?.day == Day(2026, 12, 31))
         #expect(days.allSatisfy { $0.day > today || $0.spent == 0 })
+        // 一分没花：每天存下整个日额，加起来和一分不花的虚线一样。
+        #expect(days.allSatisfy { $0.day > today ? $0.total == nil : same($0.total, $0.ceiling) })
+        #expect(same(days.last?.ceiling, 6000))
+    }
+
+    /// 过完的日子加起来，和存放处「这一期」写的一样。
+    @Test func finishedDaysMatchThisPeriod() {
+        var ledger = fromFirst()
+        for day in 0..<15 {
+            let date = Day(2026, 12, 1) + day
+            ledger.spend(day % 4, today: date, at: noon(date))
+        }
+        let yesterday = month(ledger).first { $0.day == today - 1 }
+        #expect(same(yesterday?.total, ledger.saved(since: Day(2026, 12, 1), before: today).amount))
     }
 
     @Test func pastDaysAddUp() {
@@ -41,7 +55,8 @@ import Testing
         ledger.spend(3, today: Day(2026, 12, 1), at: noon(Day(2026, 12, 1)))
         let first = month(ledger)[0]
         #expect(first.spent == 63)
-        #expect(same(first.saved.map { $0 + 63 }, first.allowance))
+        #expect(same(first.net.map { $0 + 63 }, first.allowance))
+        #expect(first.total == first.net)
         #expect(first.allowance == Decimal(6000) / 31)
     }
 
@@ -50,12 +65,13 @@ import Testing
         ledger.spend(2, today: today, at: noon(today))
         let day = month(ledger).first { $0.day == today }
         #expect(day?.spent == 42)
-        #expect(day?.saved == nil)
         #expect(day?.left == 147)
+        // 今天不再花的话今晚存下多少：日额减去花了的。
+        #expect(same(day?.net.map { $0 + 42 }, day?.allowance))
 
         ledger.closeEarly(today: today, at: noon(today).addingTimeInterval(120))
         let closed = month(ledger).first { $0.day == today }
-        #expect(same(closed?.saved.map { $0 + 42 }, closed?.allowance))
+        #expect(closed?.net == day?.net)
         #expect(closed?.left == nil)
     }
 
@@ -67,6 +83,9 @@ import Testing
         let now = days.first { $0.day == today }, tomorrow = days.first { $0.day == today + 1 }
         #expect(now?.spent == 252)
         #expect(now?.left == 0)
+        // 今天一次花得比日额多，这一天存下的是负的，累计也跟着少。
+        #expect(same(now?.net, now.map { $0.allowance - 252 }))
+        #expect(now.flatMap(\.net).map { $0 < 0 } == true)
         #expect(tomorrow?.spent == nil)
         #expect(tomorrow?.ahead == 63)
         #expect(days.first { $0.day == today + 2 }?.ahead == nil)
@@ -77,10 +96,12 @@ import Testing
         #expect(purchases.first?.slots.count == 12)
         #expect(ledger.purchases(madeOn: today + 1, in: utc).isEmpty)
 
-        // 到了明天：明天自己一分没花，存下的只有剩下的 6 份和零头。
-        let next = month(ledger, today: today + 2).first { $0.day == today + 1 }
+        // 过了明天：明天自己一分没花，这一天存下整个日额，累计补回来，和「这一期」又对得上。
+        let later = month(ledger, today: today + 2)
+        let next = later.first { $0.day == today + 1 }
         #expect(next?.spent == 0)
-        #expect(same(next?.saved, next.map { $0.allowance - 63 }))
+        #expect(same(next?.net, next?.allowance))
+        #expect(same(next?.total, ledger.saved(since: Day(2026, 12, 1), before: today + 2).amount))
     }
 
     @Test func daysBeforeTheFirstPlanAreLeftOut() {

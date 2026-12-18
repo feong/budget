@@ -1,6 +1,6 @@
 import Foundation
 
-/// 存放处曲线图上的一天：能花多少、那天花了多少、存下多少。
+/// 存放处曲线图上的一天：能花多少、那天花了多少、这个月到那天一共存下多少。
 public struct DayMoney: Hashable, Sendable {
     public var day: Day
     /// 那天能花的钱（日额）。
@@ -8,9 +8,14 @@ public struct DayMoney: Hashable, Sendable {
     /// 那天点下去花掉了多少钱。一次连着用掉以后几天的份，也整笔算在点下去的这天（12-18 Feong），所以可能比日额多。
     /// 还没到的日子是 nil，曲线只画到今天。
     public var spent: Decimal?
-    /// 那天存下多少，含零头。还没过完的今天（没提前存下）和以后的日子是 nil。
-    /// 那天的份被前面的日子提前用掉了，就存得少，哪怕那天自己一分没花。
-    public var saved: Decimal?
+    /// 那天自己存下多少：日额减去那天点下去花的，含零头。一次用掉以后几天的那天是负的，被提前用掉的那天自己没花就是整个日额。
+    /// 还没过完的今天按现在为止算（今天不再花的话，今晚存下多少）。以后的日子是 nil。
+    public var net: Decimal?
+    /// 这个月从 1 号（或者第一个分法开始那天）到这天一共存下多少，就是 `net` 一天天加起来。以后的日子是 nil。
+    /// 过完的日子加起来，和存放处「这一期」写的数一样；只有一次用掉了以后几天的份时，这里先少了，那几天到了再补回来。
+    public var total: Decimal?
+    /// 这个月从 1 号到这天一分都不花能存下多少：日额一天天加起来。曲线背后的虚线。
+    public var ceiling: Decimal
     /// 还没过完的今天还剩多少能花，不含零头。过完了、存下了或者还没到是 nil。
     public var left: Decimal?
     /// 以后的日子已经被提前用掉多少。今天和以前、或者那天还没被提前动过是 nil。
@@ -24,16 +29,18 @@ extension Ledger {
         let parts = day.parts, first = Day(parts.year, parts.month, 1)
         let next = Day(parts.year, parts.month, Day.daysInMonth(year: parts.year, month: parts.month)) + 1
         let made = spentByDay(from: first, before: min(next, today + 1), in: timeZone)
+        var total: Decimal = 0, ceiling: Decimal = 0
         return (first.number..<next.number).compactMap { number in
             let day = Day(number: number)
             guard let plan = plan(on: day) else { return nil }
-            let portion = plan.portion(on: day)
-            let saved = savedPortions(on: day, today: today).map { Decimal($0) * portion + plan.change(on: day) }
-            return DayMoney(day: day, allowance: plan.dailyAmount(on: day),
-                            spent: day <= today ? made[day] ?? 0 : nil,
-                            saved: saved,
-                            left: day <= today && saved == nil ? leftAmount(on: day) : nil,
-                            ahead: usedAhead(on: day, today: today).map { Decimal($0) * portion })
+            let allowance = plan.dailyAmount(on: day)
+            ceiling += allowance
+            let spent = day <= today ? made[day] ?? 0 : nil
+            let net = spent.map { allowance - $0 }
+            if let net { total += net }
+            return DayMoney(day: day, allowance: allowance, spent: spent, net: net, total: net.map { _ in total }, ceiling: ceiling,
+                            left: day <= today && savedPortions(on: day, today: today) == nil ? leftAmount(on: day) : nil,
+                            ahead: usedAhead(on: day, today: today).map { Decimal($0) * plan.portion(on: day) })
         }
     }
 

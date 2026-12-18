@@ -40,7 +40,7 @@ final class StoreTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["saved-period"].label.hasPrefix("这一期 56 份"), app.staticTexts["saved-period"].label)
 
         let chart = app.descendants(matching: .any)["month-chart"]
-        XCTAssertTrue((chart.value as? String)?.hasPrefix("一共花了") == true, "\(chart.value ?? "")")
+        XCTAssertTrue((chart.value as? String)?.hasPrefix("这个月存下") == true, "\(chart.value ?? "")")
         XCTAssertEqual(app.staticTexts["month"].label, "2026年12月")
         XCTAssertFalse(app.buttons["month-previous"].isEnabled, "12 月以前没有账")
         XCTAssertFalse(app.buttons["month-next"].isEnabled)
@@ -108,8 +108,11 @@ final class StoreTests: XCTestCase {
 
         let chart = app.descendants(matching: .any)["month-chart"]
         XCTAssertTrue(chart.waitForExistence(timeout: 3))
-        XCTAssertTrue((chart.value as? String)?.hasPrefix("一共花了") == true, "\(chart.value ?? "")")
+        XCTAssertTrue((chart.value as? String)?.hasPrefix("这个月存下") == true, "\(chart.value ?? "")")
         XCTAssertFalse(app.descendants(matching: .any)["day-2026-12-15"].exists, "月历去掉了")
+        // 过完的日子累计存下的，和「这一期」写的钱一样。
+        let period = app.staticTexts["saved-period"].label
+        XCTAssertEqual(chart.value as? String, "这个月存下 " + (period.components(separatedBy: "，").last ?? ""), period)
 
         // 还没到的 20 日只有能花多少（6000 块分 31 天），点了不弹明细。
         chart.coordinate(withNormalizedOffset: CGVector(dx: 19.0 / 30, dy: 0.75)).tap()
