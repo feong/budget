@@ -1,6 +1,7 @@
 import BiteCore
 import BiteSkins
 import SwiftUI
+import UIKit
 
 /// 整个 App 的画布：中间是今天，右边露出明天，下面露出存放处。往上就是存放处，设置从那里进。
 struct CanvasView: View {
@@ -54,6 +55,14 @@ struct CanvasView: View {
     @State private var storeSlot: CGRect?
     /// 这次在设置页的拖动先往别的方向走了，不算返回，一直到松手都不管它。
     @State private var swipeIgnored = false
+    /// 镜头在设置（0）和设置里点进去的那一页（1，改每天的钱或份数）之间的位置。和进设置一样像镜头往右移。
+    @State private var deep = Track()
+    /// 设置里点进去的是哪一页。滑回设置的路上 `screen` 已经是设置了，这一页还得画着，走完才收掉。
+    @State private var editPart: SetupView.Editing.Part?
+    /// 每点进去一次加一，换一页新的，上次没存的不会留下来。
+    @State private var editID = 0
+    /// 这次在点进去那一页的拖动先往别的方向走了，不算返回。
+    @State private var diveIgnored = false
     /// 存放处里的东西跟着手机动：玻璃罐里的滚，羊圈里的羊走。
     @State private var tilt = Tilt()
     /// 今天草地上的羊闲着时自己吃草、抬头。
@@ -133,8 +142,9 @@ struct CanvasView: View {
                             .present(screen == .store, hushed: true)
                             .zIndex(1)
                     }
-                    // 设置页也一直等在存放处右边，点齿轮或往右拖返回时两页一起走。只有从这里去改分法、换样子时才让开。
-                    if settingsReady && screen != .editMoney && screen != .editCount && !(picking && screen == .settings) {
+                    // 设置页也一直等在存放处右边，点齿轮或往右拖返回时两页一起走。点进改钱数、改份数时往左走开，
+                    // 往右拖返回时从左边跟出来。只有换样子时才让开。
+                    if settingsReady && !(picking && screen == .settings) {
                         SettingsView(skin: skin) { go(.editMoney) } editCount: { go(.editCount) } pickSkin: { pickSkin() } close: { go(.store) }
                             .equatable()
                             // 点得到的范围和返回手势要放在位移和 present 里面：放在外面时，
@@ -147,8 +157,9 @@ struct CanvasView: View {
                                 if self.side.held { turn(to: .settings) }
                             })
                             .modifier(Page(rise: rise, side: self.side) { _, side in (CGSize(width: (1 - side) * size.width, height: 0), side) })
+                            .modifier(Shift(track: deep) { deep in (CGSize(width: -deep * size.width, height: 0), 1 - deep) })
                             .present(screen == .settings, hushed: true)
-                            // 去改分法时往左让开，回来时从左边回来；进出存放处不靠它，靠 `side`。
+                            // 换样子回来时从左边回来；进出存放处靠 `side`，进出改钱数、改份数靠 `deep`。
                             .transition(sideways(.leading))
                             .zIndex(1)
                     }
@@ -189,14 +200,25 @@ struct CanvasView: View {
                     jar(in: size)
                         .transition(.asymmetric(insertion: .offset(y: 160), removal: .opacity))
                         .zIndex(1.5)
-                    if screen == .editMoney || screen == .editCount {
+                    // 设置里点进去的一页从右边进来，往右拖跟着手指滑回设置，和设置滑回存放处一样。
+                    if let part = editPart {
                         let start = budget.ledger.nextPlanStart(today: budget.today)
                         if let plan = budget.ledger.plan(on: start) {
                             SetupView(skin: skin, boardBottom: 0, draft: .constant(nil), skinDraft: .constant(nil),
-                                      editing: .init(plan: plan, part: screen == .editMoney ? .money : .count,
-                                                     count: plan.portions(on: start))) { go(.settings) }
-                                .transition(sideways(.trailing))
-                                .zIndex(1)
+                                      editing: .init(plan: plan, part: part, count: plan.portions(on: start))) { go(.settings) }
+                                .id(editID)
+                                // 和设置页一样：点得到的范围和手势放在位移里面，手指的距离按整屏量。
+                                .contentShape(Rectangle())
+                                .modifier(Dragging(space: .global) { diveBack($0, width: size.width) } ended: { endDive($0) } broken: {
+                                    diveIgnored = false
+                                    if deep.held { deep.go(to: 1) }
+                                })
+                                .modifier(Shift(track: deep) { deep in (CGSize(width: (1 - deep) * size.width, height: 0), deep) })
+                                .present(screen == .editMoney || screen == .editCount)
+                                // 滑回设置走完了，这一页收掉。
+                                .onChange(of: deep.moving) { _, moving in if !moving && deep.end == 0 { editPart = nil } }
+                                .transition(.identity)
+                                .zIndex(1.6)
                         }
                     }
                 }
@@ -488,6 +510,8 @@ struct CanvasView: View {
         if (screen == .store && next == .settings) || (screen == .settings && next == .store) {
             return turn(to: next)
         }
+        if screen == .settings && (next == .editMoney || next == .editCount) { return dive(to: next) }
+        if (screen == .editMoney || screen == .editCount) && next == .settings { return surface() }
         goHome?.cancel()
         withAnimation(Motion.camera) {
             if next == .store { focus = 0 }
@@ -522,7 +546,44 @@ struct CanvasView: View {
         if side.held { turn(to: side.release(from: 1, at: value.time) == 0 ? .store : .settings) }
     }
 
-    /// 设置和改分法两页之间像镜头左右移：改分法页从右边进出，设置页从左边进出。减弱动态效果时只淡入淡出。
+    // MARK: 设置和点进去的那一页之间
+
+    /// 从设置点进改钱数或改份数：设置往左走开，那一页从右边进来。每次都是新的一页。
+    private func dive(to next: Screen) {
+        goHome?.cancel()
+        editID += 1
+        editPart = next == .editMoney ? .money : .count
+        screen = next
+        deep.go(to: 1)
+    }
+
+    /// 回到设置：点返回、存好、往右拖松手都走这里，从镜头现在的位置出发。键盘先收起来，不跟着页面一起滑走。
+    private func surface() {
+        goHome?.cancel()
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        screen = .settings
+        deep.go(to: 0)
+    }
+
+    /// 在点进去的那一页往右拖返回，和设置页的一样：先横着往右走才算，页面跟着手指走，设置从左边跟出来；
+    /// 松手看拖了多远、甩得多快决定回设置还是留下。不管走到第几步，都是回设置。
+    private func diveBack(_ value: DragGesture.Value, width: CGFloat) {
+        guard screen == .editMoney || screen == .editCount, !diveIgnored else { return }
+        let dx = value.translation.width
+        if !deep.held {
+            guard dx > abs(value.translation.height) else { return diveIgnored = true }
+            goHome?.cancel()
+        }
+        deep.drag(-dx, of: width, at: value.time)
+    }
+
+    private func endDive(_ value: DragGesture.Value) {
+        diveIgnored = false
+        guard deep.held else { return }
+        if deep.release(from: 1, at: value.time) == 0 { surface() } else { deep.go(to: 1) }
+    }
+
+    /// 换样子回来时设置页从左边回来。减弱动态效果时只淡入淡出。
     private func sideways(_ edge: Edge) -> AnyTransition {
         reduceMotion ? .opacity : .move(edge: edge).combined(with: .opacity)
     }
@@ -910,5 +971,23 @@ private struct Haul: ViewModifier {
             .transformEffect(CGAffineTransform(translationX: (slot.midX - size.width / 2) * at - aside,
                                                y: (slot.midY - Self.drop - size.height) * at))
             .opacity(reduceMotion ? 1 - side.at : 1)
+    }
+}
+
+/// 一页画面跟着一条镜头的线整页地挪，和 `Page` 一样，只是看的是别的线（设置和点进去的那一页之间的 `deep`）。
+/// 减弱动态效果时，手指拖出来的移动照常跟手，点按钮进出只变淡到 `fade`。
+private struct Shift: ViewModifier {
+    var track: Track
+    var place: (_ at: CGFloat) -> (away: CGSize, fade: CGFloat)
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let (away, fade) = place(track.at)
+        let still = reduceMotion && !track.riding
+        content
+            .compositingGroup()
+            .transformEffect(CGAffineTransform(translationX: still ? 0 : away.width, y: still ? 0 : away.height))
+            .opacity(reduceMotion ? fade : 1)
     }
 }
