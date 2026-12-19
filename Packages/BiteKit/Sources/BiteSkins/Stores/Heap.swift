@@ -268,19 +268,20 @@ struct Heap: View, Equatable {
     static let pen = CGRect(x: 32, y: 80, width: 216, height: 182)
     static let safe = CGRect(x: 41, y: 104, width: 198, height: 166)
 
-    /// 码法算过一次就记住。
-    private static var known: [SkinID: [Place]] = [:]
+    /// 码法算过一次就记住，每种皮肤、每个份数各记一份：存放处架子上以前月份的小罐子份数各不一样，
+    /// 跟这个月的罐子、`Jostle` 量的满罐子轮流来算，只记一个就要来回重算。一种皮肤最多记 `capacity` 加一种。
+    private static var known: [SkinID: [Int: [Place]]] = [:]
 
     /// 存了 `count` 份时每一份在哪。装满了就只有 `capacity` 份。
     static func places(_ count: Int, of skin: any Skin) -> [Place] {
         let count = min(max(count, 0), capacity(skin.store))
-        if let ready = known[skin.id], ready.count == count { return ready }
+        if let ready = known[skin.id]?[count] { return ready }
         let places = switch skin.store {
         case .jar: tumbled(count, size: size(of: skin))
         case .pen: grazing(count)
         case .safe: stacked(count)
         }
-        known[skin.id] = places
+        known[skin.id, default: [:]][count] = places
         return places
     }
 

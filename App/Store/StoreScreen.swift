@@ -4,8 +4,11 @@ import SwiftUI
 
 /// 存放处：今天的画面往上拖，或者点底下露出的罐口进来；往下拖回去。拖的时候整页跟着手指走，手势在 `CanvasView`。
 /// 平时也一直留着，等在今天底下。
-/// 上面是一共存下多少，中间是存放处本身（这一期存下的每一份都画出来），下面是一个月每天花了多少的曲线（`MonthChart`），
-/// 可以左右翻月份，点一天看那天存下多少、几点花了多少。原来这里的小月历 12-18 去掉了（Feong：和曲线重复）。
+/// 上面是一共存下多少，中间是存放处本身（这个月存下的每一份都画出来），下面是这个月一天天累计存下多少的曲线（`MonthChart`），
+/// 可以左右翻月份，按住曲线看那天存下多少、几点花了多少。原来这里的小月历 12-18 去掉了（Feong：和曲线重复）。
+/// 同一个数只写一次（12-19）：一共存下多少写在最上面；罐子底下写这个月存下多少，只在有以前的月份、和上面的数不一样时才写；
+/// 原来罐子底下的「这一期」和曲线上面的「这个月存下」都去掉了。以前的月份一个月一个小罐子，排在罐子底下的架子上（`Shelf`），
+/// 点一个曲线翻到那个月。空出来的地方给曲线。
 /// 存下的没有取出的入口。设置的齿轮只放在这里。
 struct StoreScreen: View, Equatable {
     var skin: any Skin
@@ -30,11 +33,17 @@ struct StoreScreen: View, Equatable {
         // 今天提前存下了，今天的也算进去。
         let end = ledger.savedEnd(today: today)
         let total = ledger.saved(before: end)
-        let period = ledger.plan(on: today)?.period(containing: today)
-        let thisPeriod = ledger.saved(since: period?.start, before: end)
+        // 罐子里装的是这个月（每个月从 1 号算）。以前的月份有存下的，罐子底下才写这个月存下多少，不然和最上面的数一样。
+        let start = ledger.plan(on: today)?.period(containing: today).start ?? MonthHeader.firstDay(of: today, monthsBack: 0)
+        let thisMonth = ledger.saved(since: start, before: end)
+        // 以前的月份一个月一个小罐子，摆在大罐子底下的架子上。
+        let months = Shelf.months(of: ledger, before: start)
+        let first = MonthHeader.firstDay(of: today, monthsBack: MonthHeader.shown(monthsBack, ledger: ledger, today: today))
         let ink = skin.palette.ink(scheme)
         GeometryReader { proxy in
-            let width = proxy.size.width, slot = Self.slotSize(in: proxy.size)
+            // 有架子时小屏幕上罐子小一点，曲线才放得下。
+            let crowded = !months.isEmpty && proxy.size.height < Self.roomy
+            let width = proxy.size.width, slot = Self.slotSize(in: proxy.size, crowded: crowded)
             VStack(spacing: 0) {
                 VStack(spacing: 0) {
                     HStack {
@@ -80,23 +89,32 @@ struct StoreScreen: View, Equatable {
                     .frame(width: slot.width, height: slot.height)
                     .padding(.top, 16)
                     .accessibilityHidden(true)
-                Text("store.period \(thisPeriod.portions) \(thisPeriod.amount.money(currency))")
-                    .font(.system(size: 15, weight: .medium, design: .rounded))
-                    .opacity(0.55)
-                    .padding(.top, 8)
-                    .accessibilityIdentifier("saved-period")
+                if !months.isEmpty {
+                    Text("store.month.saved \(Text(start.utcDate, format: Date.FormatStyle(timeZone: .gmt).month())) \(thisMonth.amount.money(currency))")
+                        .font(.system(size: 15, weight: .medium, design: .rounded))
+                        .opacity(0.55)
+                        .padding(.top, 8)
+                        .accessibilityIdentifier("saved-month")
+                }
 
-                Spacer(minLength: 12)
+                Spacer(minLength: 8)
+                if !months.isEmpty {
+                    Shelf(months: months, skin: skin, currency: currency, shown: first, width: width, compact: crowded, ink: ink) { chosen in
+                        monthsBack = chosen.map { MonthHeader.months(from: $0, to: today) } ?? 0
+                    }
+                    .padding(.bottom, 6)
+                }
                 VStack(spacing: 4) {
                     MonthHeader(ledger: ledger, today: today, monthsBack: $monthsBack)
                         .padding(.horizontal, 16)
-                    let first = MonthHeader.firstDay(of: today, monthsBack: MonthHeader.shown(monthsBack, ledger: ledger, today: today))
-                    MonthChart(ledger: ledger, days: ledger.month(of: first, today: today), today: today, currency: currency,
-                               ink: ink, mark: skin.palette.accent, rise: rise, height: proxy.size.height < 700 ? 88 : 132)
-                        // 换了月份就是另一条线，按月份认，手指按着的那天、弹出的明细都不带过去。
+                    MonthChart(ledger: ledger, days: ledger.month(of: first, today: today), today: today, first: first, currency: currency,
+                               ink: ink, mark: skin.palette.accent, rise: rise)
+                        // 换了月份就是另一条线，按月份认，停着的那天不带过去。
                         .id(first)
                         .padding(.horizontal, 24)
                 }
+                // 空出来的地方先给曲线，长到最高还有剩，才留在罐子和曲线中间。
+                .layoutPriority(1)
                 .modifier(Homing(rise: rise, monthsBack: $monthsBack))
                 .padding(.bottom, 20)
             }
@@ -127,8 +145,13 @@ extension StoreScreen {
         return CGRect(x: (size.width - slot.width) / 2, y: 150, width: slot.width, height: slot.height)
     }
 
-    private static func slotSize(in size: CGSize) -> CGSize {
-        let full = StoreView.size, scale = min(1, size.height * 0.3 / full.height, size.width * 0.7 / full.width)
+    /// 比这矮的屏幕（iPhone SE 这样的）有架子时挤：罐子、架子上的小罐子都小一点。
+    static let roomy: CGFloat = 700
+
+    /// 罐子的空位多大：平时占屏幕高度的三成，挤的时候两成四。
+    private static func slotSize(in size: CGSize, crowded: Bool = false) -> CGSize {
+        let full = StoreView.size, share = crowded ? 0.24 : 0.3
+        let scale = min(1, size.height * share / full.height, size.width * 0.7 / full.width)
         return CGSize(width: full.width * scale, height: full.height * scale)
     }
 }
@@ -191,76 +214,5 @@ struct MonthHeader: View {
         let months = parts.year * 12 + parts.month - 1 - monthsBack
         let year = months >= 0 ? months / 12 : (months - 11) / 12
         return Day(year, months - year * 12 + 1, 1)
-    }
-}
-
-/// 曲线上点开的一天（原来是月历上点开的）。重点是那天存下多少钱（含零头，提前存下的也算）；还没过完的今天写还剩多少，以后提前用过的日子写提前用了多少。
-/// 下面小字是那天几点花了多少钱：连着点的几份合成一次（和今天画面上“这一次花了多少”同一个规则），只写金额，不写几份。
-/// 过去和今天按点下去的那天算（`Ledger.purchases(madeOn:)`），一次用掉以后几天的份也整笔写在点下去的那天；
-/// 以后提前用过的日子写那天的份是哪几次用掉的（`Ledger.purchases(on:)`），点下去的时刻在前面的日子，连日期一起写。
-struct DayPurchases: View {
-    var ledger: Ledger
-    var day: Day
-    var today: Day
-
-    var body: some View {
-        // 过去和今天：那天点下去的每一次，一次用掉以后几天的也是整笔（12-18 Feong）。以后的日子：那天的份是哪几次提前用掉的。
-        let purchases = day > today ? ledger.purchases(on: day) : ledger.purchases(madeOn: day)
-        let currency = ledger.plan(on: day)?.currency ?? "CNY"
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                // 日期后面写那天用的皮肤。
-                (Text(day.utcDate, format: Date.FormatStyle(timeZone: .gmt).month().day().weekday())
-                    + Text(verbatim: " · ") + Text(SkinChoice.fixed(ledger.skin(on: day)).name))
-                    .font(.system(size: 13, weight: .medium, design: .rounded))
-                    .foregroundStyle(.secondary)
-                headline(currency: currency)
-                    .font(.system(size: 26, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-            }
-            if !purchases.isEmpty {
-                // 一天点很多次时也放得下：超过一屏就在里面滚。
-                ScrollView {
-                    VStack(spacing: 6) {
-                        ForEach(purchases, id: \.self) { purchase in
-                            let time = Date.FormatStyle.dateTime.hour().minute()
-                            HStack {
-                                Text(purchase.start, format: Day(purchase.start) == day ? time : time.month().day())
-                                Spacer(minLength: 24)
-                                Text(verbatim: ledger.amount(of: purchase.slots).money(currency))
-                            }
-                            .font(.system(size: 15, weight: .medium, design: .rounded))
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                            .accessibilityElement(children: .combine)
-                        }
-                    }
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: 240)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(16)
-        .frame(minWidth: 200, alignment: .leading)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("day-purchases")
-    }
-
-    /// 顶上的大字：过去的日子和提前存下的今天是存下多少（日额减去那天点下去花的，花得比日额多就写多花了多少）；还没过完的今天是还剩多少；以后的日子是提前用了多少。
-    private func headline(currency: String) -> Text {
-        if ledger.savedPortions(on: day, today: today) != nil {
-            // 和曲线一样，按那天点下去花的算：日额减去那天花的。一次用掉了以后几天的，这天就是多花了。
-            let spent = ledger.purchases(madeOn: day).reduce(Decimal(0)) { $0 + ledger.amount(of: $1.slots) }
-            let net = (ledger.plan(on: day)?.dailyAmount(on: day) ?? 0) - spent
-            return net < 0 ? Text("store.day.over.amount \((-net).money(currency))")
-                : Text("store.day.saved.amount \(net.money(currency))")
-        } else if day > today {
-            return Text("store.day.ahead.amount \(ledger.amount(of: ledger.spentIndexes(on: day).map { Slot(day, $0) }).money(currency))")
-        } else {
-            return Text("store.day.left.amount \(ledger.leftAmount(on: day).money(currency))")
-        }
     }
 }

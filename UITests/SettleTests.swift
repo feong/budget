@@ -97,4 +97,34 @@ final class SettleTests: XCTestCase {
         expectGone(settlement, within: Self.hold + 4)
         XCTAssertEqual(board.value as? String, "9 份，¥189")
     }
+
+    /// 每个月一个罐子：1 号打开，12 月 31 日剩下的落进 12 月的罐子，盖好走开，1 月的空罐子进来。点一下也能跳过。
+    /// 存放处里 12 月的罐子摆在架子上，大罐子是空的。
+    func testTheFirstOfTheMonthPutsLastMonthsJarOnTheShelf() {
+        launch(now: "2027-01-01T09:00:00+08:00", seed: true, unsettled: 1)
+        XCTAssertTrue(settlement.waitForExistence(timeout: 10))
+        XCTAssertEqual(settlement.label, "昨天存下 7 份")
+        let value = settlement.value as? String ?? ""
+        XCTAssertTrue(value.contains("12月一共存下 ¥"), value)
+        settlement.tap()
+        expectGone(settlement, within: 2)
+        XCTAssertTrue(board.waitForExistence(timeout: 2))
+
+        app.buttons["store"].tap()
+        let december = app.buttons["shelf-2026-12-01"]
+        XCTAssertTrue(december.waitForExistence(timeout: 5))
+        XCTAssertTrue(value.hasSuffix(december.label.components(separatedBy: "，存下 ").last ?? "-"), "\(value) \(december.label)")
+        XCTAssertEqual(app.staticTexts["saved-month"].label, "1月存下 ¥0", "新罐子是空的，31 日的没有落进来")
+    }
+
+    /// 1 号没打开、2 号才打开：先换罐子，1 号剩下的落进 1 月的新罐子。
+    func testSkippingTheFirstStillStartsANewJar() {
+        launch(now: "2027-01-02T09:00:00+08:00", seed: true, unsettled: 2)
+        XCTAssertTrue(settlement.waitForExistence(timeout: 10))
+        XCTAssertEqual(settlement.label, "这 2 天存下 10 份")
+        expectGone(settlement, within: Self.hold + 5)
+        app.buttons["store"].tap()
+        XCTAssertTrue(app.buttons["shelf-2026-12-01"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["saved-month"].label, "1月存下 ¥151.55", "1 号存下的 7 份在新罐子里")
+    }
 }

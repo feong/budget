@@ -10,8 +10,8 @@ final class StoreTests: XCTestCase {
         continueAfterFailure = false
     }
 
-    private func launch() {
-        app.launchArguments = ["-ledger", "uitest-store", "-seed", "1", "-now", "2026-12-16T12:00:00+08:00",
+    private func launch(now: String = "2026-12-16T12:00:00+08:00") {
+        app.launchArguments = ["-ledger", "uitest-store", "-seed", "1", "-now", now,
                                "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
         XCTAssertTrue(board.waitForExistence(timeout: 10))
@@ -37,10 +37,11 @@ final class StoreTests: XCTestCase {
         bottom.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
         XCTAssertTrue(total.comesUp())
         XCTAssertTrue(total.label.hasSuffix("56 份"), total.label)
-        XCTAssertTrue(app.staticTexts["saved-period"].label.hasPrefix("这一期 56 份"), app.staticTexts["saved-period"].label)
-
-        let chart = app.descendants(matching: .any)["month-chart"]
-        XCTAssertTrue((chart.value as? String)?.hasPrefix("这个月存下") == true, "\(chart.value ?? "")")
+        // 只有这个月：罐子里的就是上面一共存下的，不再写一遍；曲线上面也不写「这个月存下」，只淡淡写怎么看。
+        XCTAssertFalse(app.staticTexts["saved-month"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["shelf-2026-11-01"].exists, "以前没有月份，没有架子")
+        XCTAssertTrue(app.staticTexts["按住曲线看每一天"].exists)
+        XCTAssertFalse(app.staticTexts["month-saved"].exists)
         XCTAssertEqual(app.staticTexts["month"].label, "2026年12月")
         XCTAssertFalse(app.buttons["month-previous"].isEnabled, "12 月以前没有账")
         XCTAssertFalse(app.buttons["month-next"].isEnabled)
@@ -69,7 +70,8 @@ final class StoreTests: XCTestCase {
         expect("9 份，¥189")
     }
 
-    /// 曲线上点一天：大字是那天存下多少（还没过完的今天是还剩多少），下面小字是几点花了多少，连着点的几份合成一次，只写金额。
+    /// 曲线上点一天，曲线上面那块写那天的明细：大字是那天存下多少（还没过完的今天是还剩多少），下面小字是几点花了多少，
+    /// 连着点的几份合成一次，只写金额。松手还停着，再点一下那天就收起来，点别的日子直接换过去。
     func testTappingADayShowsWhatWasSavedAndWhenMoneyWasSpent() {
         launch()
         wedge(0).tap()
@@ -86,14 +88,19 @@ final class StoreTests: XCTestCase {
         XCTAssertTrue(list.waitForExistence(timeout: 3))
         XCTAssertTrue(list.staticTexts["存下 ¥151.55"].exists)
         XCTAssertTrue(list.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH '12:00' AND label CONTAINS '¥42'")).firstMatch.exists)
+        XCTAssertTrue(app.buttons["month-previous"].isHittable, "明细不挡着上面的月份")
         snapshot("day-purchases")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.04)).tap() // 点外面收起来
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertTrue(list.exists, "松手还停着")
+        chart.coordinate(withNormalizedOffset: CGVector(dx: 14.0 / 30, dy: 0.75)).tap() // 再点一下那天，收起来
         XCTAssertFalse(list.waitForExistence(timeout: 1.5))
+        XCTAssertTrue(app.staticTexts["按住曲线看每一天"].exists)
 
-        // 今天刚才连着点的两份也是一次。
-        chart.coordinate(withNormalizedOffset: CGVector(dx: 15.0 / 30, dy: 0.75)).tap()
+        // 今天刚才连着点的两份也是一次。点别的日子直接换过去，不用先收起来。
+        chart.coordinate(withNormalizedOffset: CGVector(dx: 14.0 / 30, dy: 0.75)).tap()
         XCTAssertTrue(list.waitForExistence(timeout: 3))
-        XCTAssertTrue(list.staticTexts["还剩 ¥147"].exists, "今天还没过完")
+        chart.coordinate(withNormalizedOffset: CGVector(dx: 15.0 / 30, dy: 0.75)).tap()
+        XCTAssertTrue(list.staticTexts["还剩 ¥147"].waitForExistence(timeout: 3), "今天还没过完")
         // 每一次是一行，读出来是时刻和金额。
         XCTAssertEqual(list.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '¥42'")).count, 1, "两份合成一次")
     }
@@ -108,18 +115,47 @@ final class StoreTests: XCTestCase {
 
         let chart = app.descendants(matching: .any)["month-chart"]
         XCTAssertTrue(chart.waitForExistence(timeout: 3))
-        XCTAssertTrue((chart.value as? String)?.hasPrefix("这个月存下") == true, "\(chart.value ?? "")")
         XCTAssertFalse(app.descendants(matching: .any)["day-2026-12-15"].exists, "月历去掉了")
-        // 过完的日子累计存下的，和「这一期」写的钱一样。
-        let period = app.staticTexts["saved-period"].label
-        XCTAssertEqual(chart.value as? String, "这个月存下 " + (period.components(separatedBy: "，").last ?? ""), period)
+        // 账从 12 月 1 日开始：过完的日子累计存下的，和最上面一共存下的一样。
+        let saved = total.label.components(separatedBy: "，").first?.replacingOccurrences(of: "一共存下 ", with: "") ?? ""
+        chart.coordinate(withNormalizedOffset: CGVector(dx: 14.0 / 30, dy: 0.75)).tap()
+        let list = app.descendants(matching: .any)["day-purchases"]
+        XCTAssertTrue(list.waitForExistence(timeout: 3))
+        XCTAssertTrue(list.staticTexts["累计 " + saved].exists, saved)
 
-        // 还没到的 20 日只有能花多少（6000 块分 31 天），点了不弹明细。
+        // 还没到的 20 日只有能花多少（6000 块分 31 天）。
         chart.coordinate(withNormalizedOffset: CGVector(dx: 19.0 / 30, dy: 0.75)).tap()
         let later = chart.value as? String ?? ""
         XCTAssertTrue(later.contains("12月20日") && later.contains("能花 ¥193.55"), later)
-        XCTAssertFalse(app.descendants(matching: .any)["day-purchases"].waitForExistence(timeout: 1))
+        XCTAssertTrue(list.staticTexts["能花 ¥193.55"].waitForExistence(timeout: 3))
         snapshot("month-chart")
+    }
+
+    /// 每个月一个罐子：以前的月份排在大罐子底下的架子上，写着几月、存下多少；罐子底下写这个月存下多少。
+    /// 点架子上的一个，曲线翻到那个月，曲线上面写那个月存下多少；再点一下翻回这个月。
+    /// 示例数据换成从 12 月 21 日开始，今天是 1 月 5 日。
+    func testEarlierMonthsSitOnTheShelf() {
+        launch(now: "2027-01-05T12:00:00+08:00")
+        app.buttons["store"].tap()
+        XCTAssertTrue(total.comesUp())
+        let december = app.buttons["shelf-2026-12-01"]
+        XCTAssertTrue(december.exists)
+        let shelf = december.label.components(separatedBy: "，存下 ").last ?? ""
+        XCTAssertTrue(december.label.hasPrefix("12月，存下 ¥"), december.label)
+        XCTAssertTrue(app.staticTexts["saved-month"].label.hasPrefix("1月存下 ¥"), app.staticTexts["saved-month"].label)
+        snapshot("shelf")
+
+        december.tap()
+        let month = app.staticTexts["month"]
+        let paged = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "2026年12月"), object: month)
+        XCTAssertEqual(XCTWaiter().wait(for: [paged], timeout: 3), .completed, month.label)
+        XCTAssertEqual(app.staticTexts["month-saved"].label, "12月存下 " + shelf, "曲线上面写的是那个月，和小罐子上的一样")
+        XCTAssertTrue(december.isSelected)
+
+        december.tap()
+        let back = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "2027年1月"), object: month)
+        XCTAssertEqual(XCTWaiter().wait(for: [back], timeout: 3), .completed, month.label)
+        XCTAssertFalse(app.staticTexts["month-saved"].exists)
     }
 
     private func openSettings() {

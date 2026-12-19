@@ -667,23 +667,6 @@
         }
       }
     },
-    "store.period %lld %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This pay period: %lld, %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这一期 %lld 份，%@"
-          }
-        }
-      }
-    },
     "store.month.previous": {
       "extractionState": "manual",
       "localizations": {
@@ -714,57 +697,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "下个月"
-          }
-        }
-      }
-    },
-    "store.day.ahead %lld %lld": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$lld of %2$lld used ahead"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已提前用掉 %1$lld 份，共 %2$lld 份"
-          }
-        }
-      }
-    },
-    "store.day.left %lld %lld": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$lld of %2$lld left"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "还剩 %1$lld 份，共 %2$lld 份"
-          }
-        }
-      }
-    },
-    "store.day.saved %lld": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld saved"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "存下 %lld 份"
           }
         }
       }
@@ -1486,13 +1418,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ over, from the days ahead"
+            "value": "%@ over"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "多花了 %@，用了以后几天的"
+            "value": "多花了 %@"
           }
         }
       }
@@ -1503,81 +1435,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Saved this month"
+            "value": "Savings, day by day"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这个月存下多少"
-          }
-        }
-      }
-    },
-    "store.chart.show": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show this day's details"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "看这天的明细"
-          }
-        }
-      }
-    },
-    "store.chart.month %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Saved %@ this month"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这个月存下 %@"
-          }
-        }
-      }
-    },
-    "store.chart.day %@ %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ so far, %2$@ that day"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "累计 %1$@，这天 %2$@"
-          }
-        }
-      }
-    },
-    "store.chart.today %@ %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ by tonight, %2$@ left today"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今晚累计 %1$@，今天还剩 %2$@"
+            "value": "每天累计存下多少"
           }
         }
       }
@@ -1599,23 +1463,6 @@
         }
       }
     },
-    "store.chart.ahead %@ %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ used ahead, %2$@ left"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已提前用了 %1$@，还能花 %2$@"
-          }
-        }
-      }
-    },
     "hint.first": {
       "extractionState": "manual",
       "localizations": {
@@ -1629,6 +1476,142 @@
           "stringUnit": {
             "state": "translated",
             "value": "花了钱就点掉一份"
+          }
+        }
+      }
+    },
+    "store.detail.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Touch the line to see each day"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按住曲线看每一天"
+          }
+        }
+      }
+    },
+    "store.detail.none": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing spent"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没花钱"
+          }
+        }
+      }
+    },
+    "store.detail.total %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ so far"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "累计 %@"
+          }
+        }
+      }
+    },
+    "store.detail.tonight %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ by tonight"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今晚累计 %@"
+          }
+        }
+      }
+    },
+    "store.detail.canSpend %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ left to spend"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还能花 %@"
+          }
+        }
+      }
+    },
+    "store.month.saved %@ %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved %2$@ in %1$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@存下 %2$@"
+          }
+        }
+      }
+    },
+    "shelf.month %@ %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@: saved %2$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@，存下 %2$@"
+          }
+        }
+      }
+    },
+    "settle.month %@ %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved %2$@ in %1$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@一共存下 %2$@"
           }
         }
       }

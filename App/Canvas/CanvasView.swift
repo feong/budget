@@ -46,6 +46,10 @@ struct CanvasView: View {
     @State private var ceremonyRun: Task<Void, Never>?
     /// 存放处的盖子（羊圈的门、柜门）开着：新一天收昨天剩下的时候。
     @State private var lidOpen = false
+    /// 换月时上个月的罐子走开、这个月的罐子进来走到哪了：0 是还没换，1 是换好了。只在新一天那一段里有用。
+    @State private var swap: CGFloat = 0
+    /// 换月那一段播完以后，份数下面那行再写几秒上个月一共存下多少，换罐子那一下太快，来不及看。
+    @State private var lastMonth: Rollover?
     /// 最近一次落进存放处的几份。播完了也留着：换成不落的画法时，罐口那几份会闪一下。
     @State private var landing: Arrival?
     /// 点了“提前存下”后，存放处开盖、接住、盖上的那一段，见 `closeEarly`。
@@ -680,6 +684,9 @@ struct CanvasView: View {
     /// 新一天第一次打开时的那一段：镜头从昨天开始，昨天剩下的几份一份接一份抛进存放处，盖子盖上，镜头回到今天，
     /// 今天的这一份打开（橘子切开、皮夹打开……）。隔了几天才打开的，昨天以前存下的从屏幕左边飞进来，合起来只播一次。
     /// 3 秒以内播完，点一下就跳过。什么都没存下的，今天的直接打开。
+    /// 跨过了 1 号（12-19）：每个月一个罐子。上个月的罐子装好最后几份、盖好，往左边走开，这个月的空罐子从右边进来，
+    /// 份数下面那行写上个月一共存下多少；上个月的罐子以后摆在存放处的架子上（`Shelf`）。
+    /// 昨天已经是这个月的（隔了几天、1 号没打开），先换罐子，这个月的几份再落进新罐子；上个月的几份跟着旧罐子走了，不再抛。
     private struct Ceremony {
         /// 这次收进去几份，合并了几天，收完以后存放处里（这一期）有几份，这几天存下的钱。
         var dropped: Int
@@ -690,13 +697,35 @@ struct CanvasView: View {
         var left: Int
         /// 已经往存放处抛了。
         var tossed = false
+        /// 落进罐子里的几份。平时就是 `dropped`；先换罐子时只有这个月的几份。
+        var arriving: Int
+        /// 跨过了 1 号，要换罐子。
+        var rollover: Rollover?
 
         var caption: Text {
             days == 1 ? Text("settle.yesterday \(dropped)") : Text("settle.days \(days) \(dropped)")
         }
 
         /// 从左边飞进来的：昨天以前存下的，最多画这么多。
-        var strays: Int { min(max(dropped - left, 0), 12) }
+        var strays: Int { min(max(arriving - left, 0), 12) }
+    }
+
+    /// 换月要换的罐子：上个月的。
+    private struct Rollover {
+        /// 上个月的 1 号。
+        var month: Day
+        /// 上个月一共存下多少钱，和收完以后罐子里有几份。
+        var amount: String
+        var old: Int
+        /// 昨天还是上个月的：这次的几份落进上个月的罐子，落完、盖好再换。不然先换罐子。
+        var intoOld: Bool
+        /// 已经开始换了：份数下面那行写上个月一共存下多少。
+        var swapped = false
+
+        /// 「12月一共存下 ¥1,244.23」
+        var caption: Text {
+            Text("settle.month \(Text(month.utcDate, format: Date.FormatStyle(timeZone: .gmt).month())) \(amount)")
+        }
     }
 
     /// 新一天第一次看到今天的画面时开始。在存放处、设置里，或者正挑皮肤时先不播，回到今天再播。
@@ -709,17 +738,30 @@ struct CanvasView: View {
         goHome?.cancel()
         // 提前存下的那几天存的时候已经看着落进去了，这次不再抛、不再算进“存下几份”，罐子里本来就有。
         let early = ledger.closedEarlySaving(since: pending.since, before: today)
+        let currency = plan?.currency ?? "CNY"
+        // 跨过了 1 号：上个月的罐子要换下来。
+        var rollover: Rollover?, arriving = pending.portions
+        if let start, pending.since < start, let last = ledger.plan(on: start - 1) {
+            let month = last.period(containing: start - 1).start, old = ledger.saved(since: month, before: start)
+            rollover = Rollover(month: month, amount: old.amount.money(currency), old: old.portions, intoOld: today - 1 < start)
+            // 昨天已经是这个月的：只有这个月的几份落进新罐子。
+            if today - 1 >= start {
+                arriving = ledger.saved(since: start, before: today).portions - ledger.closedEarlySaving(since: start, before: today).portions
+            }
+        }
         let next = Ceremony(dropped: pending.portions, days: today - pending.since,
                             after: ledger.saved(since: start, before: today).portions,
-                            amount: (ledger.saved(since: pending.since, before: today).amount - early.amount).money(plan?.currency ?? "CNY"),
-                            left: ledger.isClosedEarly(today - 1) ? 0 : min(ledger.left(on: today - 1), pending.portions))
+                            amount: (ledger.saved(since: pending.since, before: today).amount - early.amount).money(currency),
+                            left: ledger.isClosedEarly(today - 1) ? 0 : min(ledger.left(on: today - 1), pending.portions),
+                            arriving: arriving, rollover: rollover)
         // 不带动画：有存下的，镜头从昨天开始，罐子里要落进去的几份先藏起来。上一次落进去的不会再飞回罐口。
         var quiet = Transaction()
         quiet.disablesAnimations = true
         withTransaction(quiet) {
             ceremony = next
+            swap = 0
             focus = next.dropped > 0 ? -1 : 0
-            if next.dropped > 0 { landing = Arrival(count: next.dropped, down: false, falls: !reduceMotion) }
+            if next.arriving > 0 { landing = Arrival(count: next.arriving, down: false, falls: !reduceMotion) }
         }
         ceremonyRun?.cancel()
         ceremonyRun = Task { await playNewDay() }
@@ -730,32 +772,49 @@ struct CanvasView: View {
         guard await wait(DebugLaunch.hold) else { return }
         #endif
         guard let start = ceremony else { return }
+        let rollover = start.rollover
         guard start.dropped > 0 else {
-            // 什么都没存下：停一下，让人看见今天还盖着，再打开。
-            guard await wait(0.35) else { return }
+            // 什么都没存下：停一下，让人看见今天还盖着，再打开。换了月的，先换罐子，让人看清上个月一共存下多少。
+            if rollover != nil {
+                guard await wait(0.2) else { return }
+                swapJars()
+                guard await wait(1.2) else { return }
+            } else {
+                guard await wait(0.35) else { return }
+            }
             return finishNewDay()
         }
         if reduceMotion {
-            // 减弱动态效果：不抛、不落、不开盖子。昨天的几份原地淡掉，罐子里的淡入，镜头直接换到今天。
+            // 减弱动态效果：不抛、不落、不开盖子。昨天的几份原地淡掉，罐子里的淡入，换月时旧罐子淡掉、新罐子淡入，镜头直接换到今天。
             withAnimation(.easeOut(duration: 0.3)) {
                 ceremony?.tossed = true
                 landing?.down = true
+                if rollover != nil {
+                    ceremony?.rollover?.swapped = true
+                    swap = 1
+                }
             }
-            guard await wait(0.9) else { return }
+            guard await wait(rollover == nil ? 0.9 : 1.6) else { return }
             return finishNewDay()
         }
         // 盖子掀开一点就开始抛。第一份快到罐口时，罐子里接着往下落，一份份接上。
         // 最后一份进了罐口，镜头回今天；罐子里落得差不多了盖上盖子；镜头快到了，今天的打开。
-        let toss = 0.25, fall = toss + Stow.flight * 0.85
-        let thrown = toss + Stow.duration(max(start.left, start.strays)), fallen = fall + Arrival.duration(start.dropped)
-        let shut = max(thrown + 0.05, fallen - 0.25), pan = thrown + 0.1, open = max(pan + 0.35, shut)
-        let steps: [(at: Double, run: () -> Void)] = [
-            (0, { withAnimation(Motion.close) { lidOpen = true } }),
+        // 换月：昨天还是上个月的，落完、盖好再换罐子，换完再回今天；昨天已经是这个月的，先换罐子（`lead`），再往新罐子里抛。
+        let lead = rollover.map { $0.intoOld ? 0 : Motion.swapTime } ?? 0
+        let toss = lead + 0.25, fall = toss + Stow.flight * 0.85
+        let thrown = toss + Stow.duration(max(start.left, start.strays)), fallen = fall + Arrival.duration(start.arriving)
+        let shut = max(thrown + 0.05, fallen - 0.25)
+        let swapAt = rollover.map { $0.intoOld ? shut + 0.1 : 0 }
+        let pan = swapAt.map { rollover?.intoOld == true ? $0 + 0.5 : thrown + 0.1 } ?? thrown + 0.1
+        let open = max(pan + 0.35, shut)
+        var steps: [(at: Double, run: () -> Void)] = [
+            (lead, { withAnimation(Motion.close) { lidOpen = true } }),
             (toss, { ceremony?.tossed = true }),
             (fall, { landing?.down = true }),
             (shut, { withAnimation(Motion.close) { lidOpen = false } }),
             (pan, { withAnimation(Motion.camera) { focus = 0 } }),
         ]
+        if let swapAt { steps.append((swapAt, swapJars)) }
         var now = 0.0
         for step in steps.sorted(by: { $0.at < $1.at }) {
             guard await wait(step.at - now) else { return }
@@ -772,10 +831,21 @@ struct CanvasView: View {
         return !Task.isCancelled && ceremony != nil
     }
 
-    /// 播完了，或者被点掉：盖子盖上，镜头回到今天，今天的打开，昨天的淡掉，记下播过了。
+    /// 换罐子：上个月的往左边走开，这个月的从右边进来；份数下面那行写上个月一共存下多少。
+    private func swapJars() {
+        withAnimation(.easeOut(duration: 0.3)) { ceremony?.rollover?.swapped = true }
+        withAnimation(Motion.swap) { swap = 1 }
+    }
+
+    /// 播完了，或者被点掉：盖子盖上，镜头回到今天，今天的打开，昨天的淡掉，记下播过了。换月的，罐子换好。
     private func finishNewDay() {
         guard ceremony != nil else { return }
         ceremonyRun?.cancel()
+        if var rollover = ceremony?.rollover {
+            if swap < 1 { withAnimation(reduceMotion ? .easeOut(duration: 0.3) : Motion.swap) { swap = 1 } }
+            rollover.swapped = true
+            lastMonth = rollover
+        }
         if lidOpen { withAnimation(Motion.close) { lidOpen = false } }
         if landing?.down == false { withAnimation(.easeOut(duration: 0.3)) { landing?.down = true } }
         if focus != 0 { withAnimation(reduceMotion ? nil : Motion.camera) { focus = 0 } }
@@ -907,7 +977,7 @@ struct CanvasView: View {
             .onTapGesture(perform: finishNewDay)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(ceremony.caption)
-            .accessibilityValue(Text(verbatim: ceremony.amount))
+            .accessibilityValue(ceremony.rollover.map { Text(verbatim: ceremony.amount + ", ") + $0.caption } ?? Text(verbatim: ceremony.amount))
             .accessibilityHint("settle.skip")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction(.default, finishNewDay)
@@ -994,6 +1064,12 @@ struct CanvasView: View {
         }
         .animation(Motion.portion, value: left)
         .animation(Motion.portion, value: purchase)
+        // 换月以后上个月一共存下多少写几秒就收起来。
+        .task(id: lastMonth?.month) {
+            guard lastMonth != nil else { return }
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled { withAnimation(.easeOut(duration: 0.3)) { lastMonth = nil } }
+        }
         // 最后一份过了一分钟，到点再看一次，那一行就收起来。又花了、退了一份，账一变就重新等。
         .task(id: budget.currentPurchase?.ends) {
             guard let ends = budget.currentPurchase?.ends else { return }
@@ -1105,7 +1181,10 @@ struct CanvasView: View {
     @ViewBuilder private func caption(purchase: String?) -> some View {
         let ledger = budget.ledger
         let used = ledger.borrowed(today: budget.today)
-        if focus < 0, ceremony != nil {
+        if let rollover = ceremony?.rollover, rollover.swapped {
+            // 换月：换罐子的时候写上个月一共存下多少，一直到播完。
+            rollover.caption
+        } else if focus < 0, ceremony != nil {
             // 新一天收昨天剩下的时候，这几天存下几份已经写在上面一行了。
             EmptyView()
         } else if let purchase {
@@ -1113,6 +1192,9 @@ struct CanvasView: View {
             // 标记只挂在这一句上：没有这一次时那一行还占着地方，标记挂在外面的话，测试会以为它在。
             Text("purchase.now \(purchase)")
                 .accessibilityIdentifier("purchase")
+        } else if focus == 0, let lastMonth {
+            // 换月那一段播完了，上个月一共存下多少再留几秒（花了钱就让给这一次花了多少）。
+            lastMonth.caption
         } else if focus == 1 {
             Text("day.tomorrow")
         } else if focus > 1 {
@@ -1128,7 +1210,7 @@ struct CanvasView: View {
         } else if ledger.left(on: budget.today) == 0, ledger.portions(on: budget.today) > 0 {
             Text("hint.next")
         } else if focus == 0, !ledger.hasSpent {
-            // 刚开始用、还一份都没花过：告诉他花了钱就点掉一份。花过一次就再也不出现。
+            // 刚开始用、还一份都没花过：提示花了钱就点掉一份。花过一次就再也不出现。
             Text("hint.first")
         }
     }
@@ -1142,8 +1224,22 @@ struct CanvasView: View {
         // 正赶上新的一期时，这一期里还没有收进来的几份，也照样先看着它们落进去。
         // 跟着手机动时，罐子里的东西、羊圈里的羊照它算出来的样子画。正在收进新的几份时，玻璃罐照码好的画；
         // 羊圈里原来的羊还在它们走到的地方，新来的落到码好的位置上。
-        return StoreView(skin: skin, portions: ceremony.map { max($0.after, $0.dropped) } ?? stored,
-                         open: lidOpen && !reduceMotion, arrival: landing, jostle: tilt.jostle)
+        // 换月时（12-19）：上个月的罐子盖好往左边走开，这个月的从右边进来（减弱动态效果时原地淡掉、淡入）。
+        // 落进来的几份和掀开的盖子只在接东西的那个罐子上。
+        let rollover = ceremony?.rollover, intoOld = rollover?.intoOld == true
+        let travel = size.width / Haul.peek, slides = rollover != nil && !reduceMotion
+        return ZStack {
+            if let rollover {
+                StoreView(skin: skin, portions: rollover.old, open: lidOpen && intoOld && !reduceMotion, arrival: intoOld ? landing : nil)
+                    .offset(x: slides ? -swap * travel : 0)
+                    .opacity(reduceMotion ? 1 - swap : 1)
+                    .transition(.opacity)
+            }
+            StoreView(skin: skin, portions: rollover == nil ? ceremony.map { max($0.after, $0.dropped) } ?? stored : ceremony?.after ?? stored,
+                      open: lidOpen && !intoOld && !reduceMotion, arrival: intoOld ? nil : landing, jostle: tilt.jostle)
+                .offset(x: slides ? (1 - swap) * travel : 0)
+                .opacity(rollover != nil && reduceMotion ? swap : 1)
+        }
             .contentShape(Rectangle())
             .onTapGesture { go(.store) }
             .accessibilityElement(children: .ignore)
