@@ -1,6 +1,7 @@
 import BiteCore
 import Foundation
 import Observation
+import WidgetKit
 
 /// 界面看到的账本。所有改动都经过文件，再把文件里的结果拿回来显示。
 @MainActor @Observable
@@ -20,19 +21,14 @@ final class Budget {
         self.clock = clock
         today = Day(clock.now)
         #if DEBUG
-        self.store = store ?? DebugLaunch.store ?? Self.sharedStore
+        self.store = store ?? DebugLaunch.store ?? .shared
         #else
-        self.store = store ?? Self.sharedStore
+        self.store = store ?? .shared
         #endif
         #if DEBUG
         DebugLaunch.seed(self.store, today: today, now: clock.now)
         #endif
         refresh()
-    }
-
-    private static var sharedStore: LedgerStore? {
-        guard let group = Bundle.main.object(forInfoDictionaryKey: "AppGroup") as? String else { return nil }
-        return try? LedgerStore(appGroup: group)
     }
 
     /// 回到前台、跨过零点，或者小组件改过账本之后调用。
@@ -124,7 +120,28 @@ final class Budget {
             return nil
         }
         ledger = fresh
+        reloadWidgets()
         return result
+    }
+
+    @ObservationIgnored private var widgetsDue: Task<Void, Never>?
+
+    /// 账改了，小组件跟着重画。连着点好几份时，停下来半秒再叫一次。小组件改的账，App 回到前台时 `refresh` 读回来。
+    private func reloadWidgets() {
+        widgetsDue?.cancel()
+        widgetsDue = Task {
+            try? await Task.sleep(for: .seconds(0.5))
+            guard !Task.isCancelled else { return }
+            sendWidgets()
+        }
+    }
+
+    /// 还没叫的那一次现在就叫。退到后台时用：花完马上回桌面，等不到那半秒 App 就停了，小组件还是旧的。
+    func sendWidgets() {
+        guard let due = widgetsDue else { return }
+        due.cancel()
+        widgetsDue = nil
+        WidgetCenter.shared.reloadAllTimelines()
     }
 }
 
@@ -144,7 +161,7 @@ struct Clock: Sendable {
 
 #if DEBUG
 /// 调试启动参数，只在 Debug 构建里有：
-/// `-now 2026-12-16T12:00:00+08:00` 指定时刻，`-ledger 名字` 用独立的临时账本，`-seed 1` 重建示例数据，`-reset 1` 清空。
+/// `-now 2026-12-16T12:00:00+08:00` 指定时刻，`-ledger 名字` 用独立的临时账本（`shared` 是小组件读的那本），`-seed 1` 重建示例数据，`-reset 1` 清空。
 /// 示例数据默认已经结算到今天；加 `-unsettled 3` 就是最近 3 天还没播结算。`-hold 8` 让结算先停 8 秒再开始落。
 /// `-skin cash` 让示例数据用这种皮肤。
 enum DebugLaunch {
@@ -159,9 +176,10 @@ enum DebugLaunch {
     /// 模拟器里没有手机的动静：存放处的玻璃罐照着一段写好的动作来回斜、倒过来、摇一摇（见 `Tilt`）。
     static var tilt: Bool { UserDefaults.standard.bool(forKey: "tilt") }
 
+    /// `-ledger shared` 用 App Group 里真的那本：小组件只读得到它，小组件的测试用。加上 `-seed`、`-reset` 会把它清掉。
     static var store: LedgerStore? {
-        UserDefaults.standard.string(forKey: "ledger").map {
-            LedgerStore(url: URL.documentsDirectory.appending(path: "debug-\($0).json"))
+        UserDefaults.standard.string(forKey: "ledger").flatMap {
+            $0 == "shared" ? .shared : LedgerStore(url: URL.documentsDirectory.appending(path: "debug-\($0).json"))
         }
     }
 
@@ -170,6 +188,8 @@ enum DebugLaunch {
         guard let store, options.string(forKey: "ledger") != nil else { return }
         guard options.bool(forKey: "seed") || options.bool(forKey: "reset") else { return }
         try? FileManager.default.removeItem(at: store.url)
+        // 小组件读的那本（`-ledger shared`）换了，小组件跟着重画。
+        defer { WidgetCenter.shared.reloadAllTimelines() }
         guard options.bool(forKey: "seed") else { return }
         let history = [3, 6, 4, 9, 2, 5, 7, 3, 6, 8, 4, 5, 9, 6, 2]
         _ = try? store.update { ledger in

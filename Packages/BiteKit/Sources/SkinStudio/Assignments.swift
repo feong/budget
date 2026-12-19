@@ -15,8 +15,8 @@ import SwiftUI
     private let stage: Stage
     /// 每个像素射多少条光线的倍数。1 是成品，0.1 用来快速看一眼。
     private let care: Double
-    /// 每点多少像素。最大的手机上一块板大约要 3.4。
-    private let scale = 3.2
+    /// 每点多少像素。最大的手机上一块板大约要 3.4。小组件按它算读几成（`Board.photoScale`）。
+    private let scale = Double(Board.photoDensity)
     /// 上一个拍好的空橘子（空石榴），同一种份数的每一瓣（每一格）都拿它当底。
     private var empty: (file: String, film: Negative)?
     private var desks: [Float: Float] = [:]

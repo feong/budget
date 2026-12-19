@@ -115,6 +115,40 @@ import Testing
         }
     }
 
+    /// 小组件里板子画得小，照片只读那么大：大小是原样的那几成，一个文件里并排的几格照样一格一格分得开，
+    /// 透明的地方照样透明，缩到一样大看和原样一样。
+    @Test(arguments: SkinID.allCases) func photosCanBeReadSmallForWidgets(id: SkinID) throws {
+        let skin = Skins.skin(id), count = 7
+        var cells = [skin.back(count: count, scheme: .light).cell, skin.back(count: count, scheme: .dark).cell]
+        cells += (0..<count).map { skin.piece($0, of: count).cell } + [skin.cover(count: count, scheme: .light)?.photo?.cell].compactMap { $0 }
+        for cell in cells {
+            let full = try #require(Darkroom.photo(cell)), small = try #require(Darkroom.photo(cell, scale: 0.3))
+            #expect(abs(Double(small.width) - Double(full.width) * 0.3) <= 1, "\(cell)")
+            #expect(abs(Double(small.height) - Double(full.height) * 0.3) <= 1, "\(cell)")
+            let a = glance(full), b = glance(small)
+            // 边上半透明的影子，缩的时候差一点像素就差一点，所以不要求一模一样。格子切歪了、透明的地方没了，差得远比这多。
+            #expect(zip(a, b).allSatisfy { abs($0 - $1) < 0.1 }, "\(cell)")
+        }
+    }
+
+    /// 照片缩成 12×12 看个大概：每个点的红、绿、蓝、不透明度（乘过不透明度的）。
+    private func glance(_ image: CGImage, side: Int = 12) -> [Double] {
+        let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+        let bytes = context.data!.assumingMemoryBound(to: UInt8.self)
+        return (0..<side * side * 4).map { Double(bytes[$0]) / 255 }
+    }
+
+    /// 读几成够用：一块原样大小的板子（画布 1 点 3.2 像素）要原样；小组件里的小板子往上凑到 0.05 的整数倍。
+    @Test func widgetsReadOnlyAsMuchAsTheyShow() {
+        #expect(Board.photoScale(size: Board.side, displayScale: Board.photoDensity) == 1)
+        #expect(Board.photoScale(size: Board.side * 2, displayScale: 3) == 1)
+        #expect(Board.photoScale(size: 110, displayScale: 3) == 0.35)
+        #expect(Board.photoScale(size: 136, displayScale: 2) == 0.25)
+    }
+
     /// 还没轮到的日子盖得严：这一天的每一份都在盖子底下；盖子不比板子本身占得更大（皮夹本来就比画布高一点）。
     @Test(arguments: SkinID.allCases, Board.counts) func coversHideEveryPortion(id: SkinID, count: Int) {
         let skin = Skins.skin(id)

@@ -303,7 +303,7 @@ struct CanvasView: View {
             })
         }
         .ignoresSafeArea(.keyboard)
-        .onChange(of: phase) { _, phase in if phase == .active { budget.refresh() } }
+        .onChange(of: phase) { _, phase in if phase == .active { budget.refresh() } else { budget.sendWidgets() } }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
             budget.refresh()
         }

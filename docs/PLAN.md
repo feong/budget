@@ -23,7 +23,8 @@
 | 5b. 存放处、零点结算、修改设置 | 完成，`StoreTests`、`SettleTests` 通过，动画录屏逐帧看过；流畅等真机确认 |
 | 5c. 玻璃罐、羊圈跟着手机动 | 完成，`JostleTests`、`FlockTests` 通过，模拟器里照写好的动作录屏逐帧看过；手感、流畅、耗电等真机确认 |
 | 5d. 草地上的羊闲着时吃草 | 完成，`GrazeTests` 通过，模拟器里录屏逐帧看过；耗电、流畅等真机确认 |
-| 6. 小组件、锁屏、控制中心、操作按钮、Siri | 未开始 |
+| 6a. 桌面小组件（小号、中号） | 完成，模拟器桌面上实际加上、点过（花、放回、花完、用明天的、提前存下以后、还没设置，六种皮肤，浅色、深色、色调、透明的桌面），`WidgetTests` 通过；小组件的动画模拟器里不播，等真机确认 |
+| 6b. 锁屏、控制中心、操作按钮、Siri | 未开始 |
 | 7. 开源准备 | 未开始 |
 
 ## 3. 已经定下的规则
@@ -93,12 +94,13 @@ Packages/BiteKit/
     MonthMoney                本月每天能花多少、花了多少、存下多少，存放处的曲线图用
     LedgerStore               App Group 里的 JSON，NSFileCoordinator 协调读写
     SkinChoice                固定皮肤或每天随机（只由日期决定，相邻两天不重复）
+    Money                     金额怎么写（`money`、`about`），App 和小组件共用
   Sources/BiteSkins/
     Skin.swift                皮肤协议、Palette、Exit、Hub、StoreKind
     Graze.swift               草地上的羊闲着时自己吃草、抬头：每只的头挪到哪了，Board 照着换照片（Skin.head）
     Board.swift               画一天的几份；没轮到的日子盖着（Cover 打开的动画在 Unveil、Daylight）；
                               Stow 是新一天把昨天剩下的抛进存放处；Touch 负责所有点击和滑动判定
-    Photo.swift               一张照片和它占的位置；Darkroom 负责读文件、记住读过的；Skins.load 提前读
+    Photo.swift               一张照片和它占的位置；Darkroom 负责读文件、记住读过的（小组件按 `photoScale` 读小一号的）；Skins.load 提前读
     Skins/                    六种皮肤：每一份放哪、用哪张照片、花掉时往哪走
     Stores/                   玻璃罐、羊圈、保险柜。StoreView 按皮肤选照片；Heap 码放存下的每一份，装满为止（码法每种皮肤、每个份数算一次就记住）；Arrival 是新一天从入口落进去的几份；
                               Jostle 让玻璃罐里的东西跟着手机滚（Tumble 一小步一小步地算，Room 是罐子里面一份的中心能到的地方），
@@ -113,7 +115,7 @@ App/
   Budget.swift                界面看到的账本；调试启动参数也在这里
   Canvas/CanvasView.swift     整张画布：几天并排、数字、露出的罐子；所有翻页手势；新一天第一次打开时的那一段（跨了月还换罐子）
   Canvas/Track.swift          镜头走的一条线（拖、松手、自己走完），和跟着它整页挪的修饰器；会跟着手指挪的页上用的按钮样式 Steady
-  Canvas/Motion.swift         弹簧参数、松手后的曲线、金额怎么写
+  Canvas/Motion.swift         弹簧参数、松手后的曲线
   Canvas/DayBoard.swift       一天的板和手势
   Canvas/Pasture.swift        看着今天时让 Graze 往前走：头在动时一秒算 30 帧，都停着时睡到下一只该动的时候
   Canvas/SkinPicker.swift     换皮肤的一排卡片
@@ -124,7 +126,10 @@ App/
   Store/Tilt.swift            读手机怎么斜、怎么晃（CoreMotion），一帧一帧交给 Jostle，晃的那一下另外给；只在看着存放处时读
   Setup/SetupView.swift       第一次设置；传 `editing` 时只走要改的那几步
   Setup/CurrencyPicker.swift  挑货币的一页，第一次设置和设置共用
-UITests/                      手势和设置流程
+Intents/                      App 和小组件都编译：SpendOne 花一份、PutBack 放回，都走 `LedgerStore.update`（`LedgerStore.change`）；
+                              `LedgerStore.shared` 是 App Group 里那本。还不给 Siri 和快捷指令用（`isDiscoverable = false`）
+Widgets/                      桌面小组件扩展（小号、中号）：TodayWidget 是时间线，Glance 算看哪天、写什么，TodayView 画
+UITests/                      手势和设置流程；WidgetTests 在桌面上点小组件
 Design/StyleStudy/            早期的画风样张。现在的皮肤已经换成照片，不再照它画
 ```
 
@@ -171,6 +176,14 @@ Design/StyleStudy/            早期的画风样张。现在的皮肤已经换�
   - 一只要做的事是一串时刻和位置（`Graze.Act`），中间按 smoothstep 过去：低头 0.55–0.8 秒，扯 1–4 口（每口 0.34 秒，头抬起 12–20%，中间停 0.22–0.7 秒），再停一会儿，抬头 0.55–0.75 秒；平时在吃草的抬头看你 1–2.4 秒，或者嚼 2–4 口。每 2.2–4.5 秒轮一只，最多两只一起动，骰子按只数定好种子。
   - 省电：`Graze.step` 返回下一次要算的时刻。头都停着（低着头没在扯草、还没轮到下一只）时 `Pasture` 不叫屏幕刷新，睡到那一刻；头在动时一秒 30 帧。10 只时大约一半的时间有头在动。
   - 头的照片一只 8 格，读出来 2.2 MB：下一只是谁提前 2–4 秒定好，趁这会儿在后台读好，动完就扔掉（`Darkroom.forget`），一直只留一两只的。
+- 桌面小组件（`Widgets/`）：
+  - 和 App 看的是同一本账（App Group 里的 ledger.json），说法也一样：`Glance.caption` 照 App 里的先后排（这一次花了多少、看的是哪天、已用明天几份、已提前存下、再点就用明天的、花了钱就点掉一份）。小号看「花到哪一天了」（`Glance.front`）：今天花完了还看着空的今天，再点一下用了明天的才换到明天，不然刚点掉最后一份，眼前又是满满的一天。中号左边今天、右边明天（或者提前用到的更远一天），明天没轮到时盖着，和 App 里右边露出的那块一样；今天花完了明天打开，点它用明天的。
+  - 时间线（`Days`）：现在一条，这一次花钱的一分钟过了一条（「这一次花了」收起来），后面三个零点各一条，排到头了再要。App 每次改账后停半秒叫一次 `reloadAllTimelines`（`Budget.reloadWidgets`），没等到就退到后台的马上叫（`sendWidgets`，不然花完马上回桌面，小组件还是旧的）；小组件改了账，App 回到前台时 `refresh` 读回来。
+  - 点板子花一份的按钮是盖在板子上的一层透明的（`TodayView` 里的 `Spend`）。不要把板子包进 `Button(intent:)`：照片定了着色方式（`widgetAccentedRenderingMode`）时，包着它的按钮点不到，点了只会打开 App（iOS 27 模拟器上一样一样试出来的）。
+  - 照片按画出来的大小读（`Board.photoScale`，`Darkroom` 用 `CGImageSourceCreateThumbnailAtIndex`）。不只是为了省内存：小组件把画面存成文件时，一张图不能比小组件大太多（小号 493 像素见方时上限约 1085×986），读原样的照片就存不下，整条时间线作废，桌面上一直是旧的，只在系统日志里有一行 `Widget archival failed due to image being too large`。
+  - 色调、透明的桌面上照片照样是彩色的（`photoAccent` 给 `.fullColor`）：按亮暗着色（`.desaturated`）的话橘子几乎是一片白，看不出花掉了哪份；`.accentedDesaturated` 更是一整块白。字和回退按钮跟着桌面的颜色。
+  - 照片包（`BiteKit_BiteSkins.bundle`，11 MB）不进小组件：Xcode 会把它也拷进扩展，`project.yml` 里扩展的构建脚本拷完就删掉（把它写成脚本的输入，脚本才排在拷贝之后；写成输出会和拷贝撞），`Darkroom` 在扩展里找不到照片包时去外面的 App 里读。把 BiteKit 换成动态库试过：照片包照样拷进扩展，框架还没进 App，退回来了。现在扩展 Debug 约 2.4 MB。
+  - 还没设置时显示一个整的橘子和「打开留一口，设好每月能花多少」；账本打不开时说暂时打不开，15 分钟后再读。添加小组件那一页上，没设置的人看示例（6000 分 6 份，花了 2 份，按手机地区的货币写，`Glance.sample`）。
 
 ## 5. 构建和测试
 
@@ -193,6 +206,8 @@ xcodebuild test -project LeaveABite.xcodeproj -scheme LeaveABite \
 ```
 
 模拟器构建用 `CODE_SIGN_IDENTITY=-`（不要关掉签名），App Group 才可用。
+
+`WidgetTests` 用 App Group 里真的那本账（`-ledger shared -seed 1`），会清掉模拟器上原来记的账；桌面上没有留一口的小号小组件时先加一个，加上的留在桌面上。系统界面的字按简体中文找，模拟器不是简体中文就跳过。装了新版本，桌面上的小组件不会自己重画，要 App 改一次账（比如用 `-ledger shared -seed 1` 打开一次）。测试里没打开 App 时，`xcodebuild test` 不一定把新版本装上，自己 `xcrun simctl install` 一次。
 
 ### 重拍照片
 
@@ -223,7 +238,7 @@ swift run -c release SkinStudio --out <文件夹> sheep-token   # 先拍到别�
 
 | 参数 | 作用 |
 | --- | --- |
-| `-ledger 名字` | 用独立的临时账本，不碰真实数据 |
+| `-ledger 名字` | 用独立的临时账本，不碰真实数据。`shared` 是 App Group 里小组件读的那本，加上 `-seed`、`-reset` 会把它清掉 |
 | `-seed 1` | 重建示例数据，要和 `-ledger` 一起用 |
 | `-reset 1` | 清空，要和 `-ledger` 一起用 |
 | `-now 2026-12-16T12:00:00+08:00` | 指定现在的时刻，用来测换日 |
@@ -281,18 +296,18 @@ swift run -c release SkinStudio --out <文件夹> sheep-token   # 先拍到别�
 
 ### 第 6 步：各种入口
 
-- `Intents/`（App 和扩展都编译）：SpendOne、PutBack、PortionsLeft、ShowToday，统一走 `LedgerStore.update`。
-- `Widgets/` 扩展：App Group 权限，Info.plist 写 `com.apple.widgetkit-extension`。
-  - 小号：点一下花一份，角落放回。中号：加上明天。小组件里只能用 Button 和 Toggle，没有滑动手势。
+- `Intents/`（App 和扩展都编译）：~~SpendOne、PutBack~~ 已写，走 `LedgerStore.update`，还不给 Siri 和快捷指令用；PortionsLeft、ShowToday 到 Siri 那一步再写。
+- ~~`Widgets/` 扩展~~ 已写（12-19），见第 4 节「桌面小组件」：
+  - ~~小号：点一下花一份，角落放回。中号：加上明天。~~ 小号：板子、还剩多少钱、一行字，右上角回退。中号：左边今天的板子；中间钱数（回退按钮在旁边）、几份、一行提示；右边明天的板子。小组件里只能用 Button 和 Toggle，没有滑动手势。
   - 锁屏圆形和矩形可点（系统要求先解锁），单行只显示。
-  - 时间线预先排好后面几个零点，不打开 App 也会换日。
-  - 小组件能用的内存很少。一张橘子皮解码后就有 5 MB，放进小组件之前要先按实际大小缩小（`CGImageSourceCreateThumbnailAtIndex`）。
+  - ~~时间线预先排好后面几个零点，不打开 App 也会换日。~~ 排了三个。
+  - ~~小组件能用的内存很少……先按实际大小缩小~~ 已写（`Board.photoScale`）。
   - 控制中心和操作按钮：「花一份」控件，显示还剩几份。
-- App 每次改账后刷新小组件和控件；小组件改账后，App 回到前台会重新读取。
+- App 每次改账后刷新小组件（已写）和控件；~~小组件改账后，App 回到前台会重新读取~~（已写，`WidgetTests` 查）。
 - Siri：iOS 26 起弹出可点的今日画面；iOS 18–25 直接花一份并说出结果。版本分支只放在这里。
 - 系统界面统一用中性的单位「份」。
 
-完成标准：模拟器主屏实际添加并点击；锁屏、操作按钮、Siri 在真机确认。
+完成标准：模拟器主屏实际添加并点击（12-19 桌面小组件做到了：`WidgetTests` 在桌面上点小号的板子花一份、点角上放回，App 回到前台都读到）；锁屏、操作按钮、Siri 在真机确认。
 
 ### 第 7 步：开源准备
 
@@ -311,6 +326,7 @@ swift run -c release SkinStudio --out <文件夹> sheep-token   # 先拍到别�
 - 玻璃罐跟着手机动：只在模拟器里照写好的动作（`-tilt 1`）录屏逐帧看过（浅色：蓝莓 56 份，橘子、草莓 14 份；Debug 构建，滚动时录到满 60 帧），也画过四种皮肤斜着、倒过来、转回来以后停下的样子。真机上要看：多斜开始滚、摇起来够不够热闹（重力和放大 3 倍都是估的）、满罐 61 份在 120Hz 下一帧够不够（一帧算 8 小步，每一步看 1830 对挨得近不近）、停着时每秒看 20 次手机费不费电。深色、减弱动态效果、横着拿没看过（App 只竖着用）。
 - 羊圈跟着手机动：只在模拟器里录屏逐帧看过（浅色，45 只，Debug 构建）：照写好的动作（`-tilt 1`）往右、往左、倒过来、摇；不加 `-tilt` 时拿稳了的溜达。羊蹦起来、转身的样子另外在测试里画出来放大看过。真机上要看：前后斜多少才走（15° 是估的）、平常拿手机的角度跟不跟得上、摇多狠算吓着（0.3 g 是估的，拿着手机走路会不会一直蹦）、溜达时一帧一帧地算费不费电、45 只在 120Hz 下一帧够不够。深色（月光）没看过。
 - 草地上的羊吃草：只在模拟器里录屏逐帧看过（浅色，9 只，Debug 构建）：低头吃草、扯几口、抬头；本来在吃草的嚼几口，或者抬头看你一会儿再低下去；最多两只一起动，头挪的时候每秒约 30 帧，停着时一帧不出；正在动的那只被花掉，飞走时还是那个姿势，不跳回去；动到一半进存放处、回桌面，回来时头都在平时的位置，过一会儿接着动。头挪得最快的那一两帧，脸的边上能看出前后两格叠着（约 1 pt），看着像动得快带出的虚影。真机上要看：这层虚影看不看得出来（看得出来就每只多拍几格）、头挪时每秒 30 帧在 120Hz 下顺不顺、费不费电（头不动时不算帧，隔 2.2–4.5 秒动一只是估的）、第一次动之前读照片会不会卡一下。深色（月光）只在测试里画出来看过，减弱动态效果时不动，这两样都没录过。
+- 桌面小组件只在 iOS 27.2 模拟器（iPhone 18 Pro）上看过（12-19）：小号、中号，浅色、深色、色调、透明的桌面，六种皮肤，花、连着花、放回、花完、用明天的、提前存下以后、还没设置。小组件的动画在模拟器里一帧都不播：连只有一行数字加 `.numericText` 的最简单的小组件也是一下就换，点了以后重排、时间线自己往下走都一样，所以花掉的那份走没走开、数字滚不滚，要在真机上看。零点换日没有等到零点看过。小屏、大字号没看过。旁白：板子里的照片在桌面的元素树里还看得见（没有字的 Image，位置也不对），旁白会不会停在上面没试过。
 - 录屏时别同时跑 SkinStudio：显卡被占着，录出来有重复的帧，看着像卡。录法：`xcrun simctl io <UDID> recordVideo --codec=h264 --force a.mp4` 开着，用 `-hold` 启动 app 或者跑一个 UI 测试，再用 ffmpeg 按每秒 8–10 帧抽出来拼成一张看。录出来的时间偶尔会往回跳一下，按时间抽会漏掉一段、看着像动作提前了：先用 ffprobe 看每帧的时间是不是一直往前，不是就按第几帧抽（`select='between(n,a,b)'`）。
 - 进出存放处量过每一帧（模拟器，真实触摸，橘子、小羊、钞票各来回划 10 次，橘子另外看了深色）：主线程一帧最多忙 7 毫秒，没有掉帧；改之前最多 80 毫秒，划 10 次掉 13–18 帧。`Info.plist` 已经打开 120Hz，真机上一帧只有 8.3 毫秒，够不够要在真机上看。显卡那边的负担模拟器量不出来。
 

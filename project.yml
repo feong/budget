@@ -48,8 +48,11 @@ targets:
     sources:
       - path: App
         excludes: [Info.plist, "*.entitlements"]
+      # 花一份、放回：小组件上的按钮用，App 里也编译一份，以后 Siri、快捷指令用。
+      - path: Intents
     dependencies:
       - package: BiteKit
+      - target: LeaveABiteWidgets
     settings:
       base:
         PRODUCT_NAME: LeaveABite
@@ -60,6 +63,38 @@ targets:
         ENABLE_PREVIEWS: YES
         # 图标由 Design/AppIcon/make_icon.py 生成：浅色、深色、着色三版。
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  # 桌面小组件。和 App 读写同一个账本（App Group 里的 ledger.json）。
+  LeaveABiteWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widgets
+        excludes: [Info.plist, "*.entitlements"]
+      - path: Intents
+      # 和 App 共用一份文字。
+      - path: App/Resources/Localizable.xcstrings
+    dependencies:
+      - package: BiteKit
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    settings:
+      base:
+        PRODUCT_NAME: LeaveABiteWidgets
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).widgets
+        INFOPLIST_FILE: Widgets/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Widgets/Widgets.entitlements
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"
+        SKIP_INSTALL: YES
+        # 下面删照片的那一步要改扩展里的东西。照片是 Xcode 自己拷进来的，不能写成这一步的输出，只好不关在沙盒里。
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+    postBuildScripts:
+      # 照片在外面的 App 里已经有一份，小组件读那份（BiteSkins 里的 Darkroom.folder），扩展里不再放，省下 11 MB。
+      # 写成输入，这一步才排在 Xcode 把照片拷进来以后，不然两边一起动，删到一半又拷进来。
+      - name: Use the app's photos
+        script: rm -rf "${TARGET_BUILD_DIR}/${WRAPPER_NAME}/BiteKit_BiteSkins.bundle"
+        inputFiles:
+          - $(TARGET_BUILD_DIR)/$(WRAPPER_NAME)/BiteKit_BiteSkins.bundle
+        basedOnDependencyAnalysis: false
   LeaveABiteUITests:
     type: bundle.ui-testing
     platform: iOS

@@ -3,6 +3,7 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import SwiftUI
+import WidgetKit
 
 /// 照片文件里的一格。同一组的几份并排拍在一个文件里，读一次就都有了。
 package struct Cell: Hashable, Sendable {
@@ -82,11 +83,33 @@ struct PhotoView: View {
 /// 照片本身，撑满给它的地方。
 struct Shown: View {
     var cell: Cell
+    @Environment(\.photoScale) private var scale
+    @Environment(\.photoAccent) private var accent
 
     var body: some View {
-        if let image = Darkroom.photo(cell) {
+        if let image = Darkroom.photo(cell, scale: scale) {
             Image(decorative: image, scale: 1).resizable().interpolation(.high)
+                .widgetAccentedRenderingMode(accent)
         }
+    }
+}
+
+public extension EnvironmentValues {
+    /// 照片按原来的几成读，1 是原样。小组件能用的内存很少，板子画得小，就只读那么大的（见 `Board.photoScale`）。
+    @Entry var photoScale: Double = 1
+    /// 小组件着色时照片怎么画。不设的话系统只看不透明的地方，整张照片涂成一片颜色，看不出哪份花掉了。
+    @Entry var photoAccent: WidgetAccentedRenderingMode? = nil
+}
+
+public extension Board {
+    /// 画板子的照片在画布上 1 点拍几个像素（`SkinStudio` 照这个拍）。存放处里单独一份的照片另算。
+    static let photoDensity: CGFloat = 3.2
+
+    /// 板子画成边长 `size` 点、屏幕 1 点 `displayScale` 个像素时，照片读原样的几成就够。
+    /// 往上凑到 0.05 的整数倍：大小差一点的几块板（小号、中号的小组件）共用读好的那一份。
+    static func photoScale(size: CGFloat, displayScale: CGFloat) -> Double {
+        let needed = Double(size * displayScale / side / photoDensity)
+        return min((needed * 20).rounded(.up) / 20, 1)
     }
 }
 
@@ -100,18 +123,28 @@ package enum Darkroom {
     /// 最暗是第几档。每一档比前一档少一成多的光。
     static let deepest = 3
 
-    package static func photo(_ cell: Cell) -> CGImage? {
-        let key = Self.key(cell)
+    /// 照片放在哪。小组件扩展里不另放一份（`project.yml` 里构建完就删掉），读外面 App 里的那份，省下 11 MB。
+    private static let folder: Bundle? = {
+        let main = Bundle.main.bundleURL, name = "BiteKit_BiteSkins.bundle"
+        guard main.pathExtension == "appex", !FileManager.default.fileExists(atPath: main.appending(path: name).path) else { return .module }
+        // 小组件装在 App 里面：LeaveABite.app/PlugIns/LeaveABiteWidgets.appex。
+        return Bundle(url: main.deletingLastPathComponent().deletingLastPathComponent().appending(path: name))
+    }()
+
+    /// `scale` 是读原样的几成（见 `Board.photoScale`），不到 1 时直接按小的解码。
+    package static func photo(_ cell: Cell, scale: Double = 1) -> CGImage? {
+        let scale = min(max(scale, 0.05), 1)
+        let key = Self.key(cell, scale)
         if let ready = shelf.photos.object(forKey: key) { return ready }
         if cell.dim > 0 || cell.part != .whole {
             // 暗几档的从同一样不暗的画出来，东西本身、影子从整张照片分出来。
-            let made = cell.dim > 0 ? dimmed(cell) : parted(cell)
+            let made = cell.dim > 0 ? dimmed(cell, scale) : parted(cell, scale)
             if let made { shelf.photos.setObject(made, forKey: key) }
             return made
         }
-        guard let file = Bundle.module.url(forResource: cell.file, withExtension: "heic"),
+        guard let file = folder?.url(forResource: cell.file, withExtension: "heic"),
               let source = CGImageSourceCreateWithURL(file as CFURL, nil),
-              let whole = CGImageSourceCreateImageAtIndex(source, 0, nil), let space = whole.colorSpace
+              let whole = read(source, cells: cell.count, scale: scale), let space = whole.colorSpace
         else { return nil }
         // 现在就解码，画成屏幕直接能用的格式，上屏时不用再转。一条里的每一格都留下来，后面几份就不用再读文件了。
         let width = whole.width / cell.count
@@ -122,27 +155,46 @@ package enum Darkroom {
             canvas.setBlendMode(.copy)
             canvas.draw(whole, in: CGRect(x: -index * width, y: 0, width: whole.width, height: whole.height))
             guard let one = canvas.makeImage() else { return nil }
-            shelf.photos.setObject(one, forKey: Self.key(Cell(cell.file, index, of: cell.count)))
+            shelf.photos.setObject(one, forKey: Self.key(Cell(cell.file, index, of: cell.count), scale))
         }
         return shelf.photos.object(forKey: key)
     }
 
-    /// 一时用不上的先扔掉（草地上的羊动完了，头的那几格），下次用到再读。
-    package static func forget(_ cells: [Cell]) {
-        for cell in cells { shelf.photos.removeObject(forKey: key(cell)) }
+    /// 读出整张照片。不到原样大小的，让解码器直接给小的：先解出原样再缩，小组件一下子就要多占好几 MB。
+    /// 一个文件里并排几格时，缩完每格还是一样宽的整数个像素，切开时不会差半个像素。
+    private static func read(_ source: CGImageSource, cells: Int, scale: Double) -> CGImage? {
+        guard scale < 1 else { return CGImageSourceCreateImageAtIndex(source, 0, nil) }
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int,
+              width > 0, height > 0
+        else { return nil }
+        let row = max(Int((Double(width / cells) * scale).rounded()), 1) * cells
+        // 给的是长边缩到多少。并排几格的照片都是横着长的，宽正好是 `row`。
+        let longest = width >= height ? row : max(Int((Double(height * row) / Double(width)).rounded()), 1)
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: longest,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
-    private static func key(_ cell: Cell) -> NSString {
-        "\(cell.file) \(cell.index) \(cell.dim) \(cell.part)" as NSString
+    /// 一时用不上的先扔掉（草地上的羊动完了，头的那几格），下次用到再读。
+    package static func forget(_ cells: [Cell]) {
+        for cell in cells { shelf.photos.removeObject(forKey: key(cell, 1)) }
+    }
+
+    private static func key(_ cell: Cell, _ scale: Double) -> NSString {
+        "\(cell.file) \(cell.index) \(cell.dim) \(cell.part) \(scale)" as NSString
     }
 
     /// 把照片里的东西和影子分开。拍下的影子都不浓（不透明度在 0.4 以下），东西本身几乎不透明，按不透明度就分得开：
     /// 0.4 以下算影子，往上越来越算东西本身。东西朝光的那一边的边缘因此细了不到半个像素，看不出来。
     /// 影子不用拍下的那个，照东西本身的轮廓另做：拍下的影子贴着东西的样子，东西一转就对不上了。
-    private static func parted(_ cell: Cell) -> CGImage? {
+    private static func parted(_ cell: Cell, _ scale: Double) -> CGImage? {
         var whole = cell
         whole.part = .whole
-        guard let image = photo(whole), let space = image.colorSpace,
+        guard let image = photo(whole, scale: scale), let space = image.colorSpace,
               let canvas = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                      bitmapInfo: image.bitmapInfo.rawValue),
               let bytes = canvas.data?.assumingMemoryBound(to: UInt8.self)
@@ -180,7 +232,7 @@ package enum Darkroom {
                 blue += Int(bytes[pixel]) * 255 / alpha
                 seen += 1
             }
-            let soft = blurred(outline, width: width, height: height, sigma: blur)
+            let soft = blurred(outline, width: width, height: height, sigma: blur * scale)
             let tint = seen > 0 ? (red / seen, green / seen, blue / seen) : (0, 0, 0)
             each { pixel, at in
                 let alpha = min(Int((Double(soft[at]) * strength).rounded()), 255)
@@ -255,10 +307,10 @@ package enum Darkroom {
 
     /// 同一张照片压暗几档。挡在前面的是一样的东西，光在它们之间弹几次才照得进来，每弹一次就多染一层自己的颜色，
     /// 所以是越暗越浓，不是发灰发黑。提前画好，比每一帧现算省事。
-    private static func dimmed(_ cell: Cell) -> CGImage? {
+    private static func dimmed(_ cell: Cell, _ scale: Double) -> CGImage? {
         var plain = cell
         plain.dim = 0
-        guard let image = photo(plain), let space = image.colorSpace,
+        guard let image = photo(plain, scale: scale), let space = image.colorSpace,
               let canvas = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                      bitmapInfo: image.bitmapInfo.rawValue),
               let bytes = canvas.data?.assumingMemoryBound(to: UInt8.self)
