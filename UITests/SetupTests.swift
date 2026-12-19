@@ -6,8 +6,7 @@ final class SetupTests: XCTestCase {
     func testFirstLaunchLeadsToTodayAndIsRemembered() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        // 晚上设置好：「提前存下」平时傍晚就摆出来，设置好的这一天不摆。
-        let common = ["-ledger", "uitest-setup", "-now", "2026-12-16T20:00:00+08:00", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        let common = ["-ledger", "uitest-setup", "-now", "2026-12-16T12:00:00+08:00", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launchArguments = common + ["-reset", "1"]
         app.launch()
 
@@ -47,7 +46,7 @@ final class SetupTests: XCTestCase {
         let board = app.descendants(matching: .any)["board"]
         XCTAssertTrue(board.waitForExistence(timeout: 5))
         XCTAssertEqual(board.value as? String, "9 份，¥189")
-        XCTAssertFalse(app.buttons["close-early"].waitForExistence(timeout: 2), "刚设置好的这一天不摆「提前存下」")
+        XCTAssertTrue(app.buttons["close-early"].waitForExistence(timeout: 2), "刚设置好、中午就能「提前存下」：点错了能撤销，不限时间")
         snapshot("5")
 
         app.launchArguments = common
@@ -57,11 +56,6 @@ final class SetupTests: XCTestCase {
         board.press(forDuration: 1)
         XCTAssertTrue(app.buttons["skin-sheep"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["skin-sheep"].isSelected, "设置里挑的皮肤记进了账本")
-
-        // 第二天晚上就摆出来了（先播完昨天存下的）。
-        app.launchArguments = ["-ledger", "uitest-setup", "-now", "2026-12-17T20:00:00+08:00", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
-        app.launch()
-        XCTAssertTrue(app.buttons["close-early"].waitForExistence(timeout: 15), "第二天傍晚就有「提前存下」")
     }
 
     /// 货币默认按手机地区（这里是中国，人民币），第一步就能换，换了以后金额都用新的符号。

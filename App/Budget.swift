@@ -86,21 +86,6 @@ final class Budget {
     /// 现在能不能把今天剩下的提前存下。
     var canCloseEarly: Bool { !needsSetup && ledger.canCloseEarly(today: today) }
 
-    /// 傍晚几点起才摆出「提前存下」。它的意思是「今天不再花了」，早上摆着没有用，刚开始用的人还看不懂。
-    static let evening = 18
-
-    /// 今天的画面上摆不摆「提前存下」：能存，到了傍晚，也不是第一次设置的那天。
-    var offersCloseEarly: Bool {
-        canCloseEarly && untilEvening == 0 && ledger.plans.first?.from != today
-    }
-
-    /// 离今天傍晚还有几秒，按这里的钟（调试时可能调过）。已经到了是 0。
-    var untilEvening: TimeInterval {
-        let now = clock.now
-        guard let evening = Calendar.current.date(bySettingHour: Self.evening, minute: 0, second: 0, of: now) else { return 0 }
-        return max(0, evening.timeIntervalSince(now))
-    }
-
     /// 结算播完了，或者被点掉了。只记播到哪天，不影响账。
     func settle() {
         change { [today] in $0.settledBefore = today }

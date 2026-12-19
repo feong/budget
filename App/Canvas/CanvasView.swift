@@ -26,8 +26,6 @@ struct CanvasView: View {
     @State private var undone = 0
     /// 这一次连着花的到点了（最后一份过了一分钟）就加一，让数字下面那行再看一次。账没变，画面不会自己重算。
     @State private var purchaseCheck = 0
-    /// 到了傍晚就加一，让右上角的「提前存下」再看一次该不该摆出来。开着 App 过了六点，时钟变了账没变，画面不会自己重算。
-    @State private var evening = 0
     /// 设置的最后一步正在试的分法。今天的橘子先按它来画，点"开始"后还是同一个橘子。
     @State private var draft: Plan?
     /// 设置最后一步正在试的皮肤。点"开始"时才记进账本。
@@ -330,13 +328,6 @@ struct CanvasView: View {
         }
         .task(id: picking) { if picking { await warmUpStores() } }
         .task(id: ceremony == nil && !budget.needsSetup) { await setUpPages() }
-        // 开着 App 等到了傍晚，「提前存下」到点摆出来。换了一天、回到前台都重新等。
-        .task(id: "\(budget.today)-\(phase == .active)") {
-            let wait = budget.untilEvening
-            guard wait > 0 else { return }
-            try? await Task.sleep(for: .seconds(wait + 0.05))
-            if !Task.isCancelled { evening += 1 }
-        }
         .alert("problem.title", isPresented: $budget.saveFailed) {
             Button("problem.ok") {}
         } message: {
@@ -909,11 +900,11 @@ struct CanvasView: View {
         withAnimation(Motion.close) { lidOpen = false }
     }
 
-    /// 右上角的“提前存下”：只在看着今天、今天还有剩、还没存过时出现，而且要到了傍晚，第一次设置的那天也不出现
-    /// （`Budget.offersCloseEarly`）。用点按手势而不用 Button，理由同回退按钮。
+    /// 右上角的“提前存下”：只在看着今天、今天还有剩、还没存过时出现，什么时候都摆，第一次设置的那天也摆。
+    /// 12-19 试过只在傍晚 6 点以后、设置当天不摆，又改回来：点错了用回退按钮就能取回，不用限制。
+    /// 用点按手势而不用 Button，理由同回退按钮。
     private var closeButton: some View {
-        _ = evening
-        let shown = focus == 0 && ceremony == nil && !picking && budget.offersCloseEarly
+        let shown = focus == 0 && ceremony == nil && !picking && budget.canCloseEarly
         let ink = skin.palette.ink(scheme)
         return ZStack {
             if shown {
