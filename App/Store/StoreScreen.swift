@@ -53,6 +53,7 @@ struct StoreScreen: View, Equatable {
                                 .frame(width: 48, height: 48)
                                 .contentShape(Rectangle())
                         }
+                        .buttonStyle(.steady)
                         .accessibilityLabel("store.close")
                         .accessibilityIdentifier("store-close")
                         Spacer()
@@ -62,6 +63,7 @@ struct StoreScreen: View, Equatable {
                                 .frame(width: 48, height: 48)
                                 .contentShape(Rectangle())
                         }
+                        .buttonStyle(.steady)
                         .accessibilityLabel("settings.title")
                         .accessibilityIdentifier("settings")
                     }
@@ -186,6 +188,7 @@ struct MonthHeader: View {
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
+        .buttonStyle(.steady)
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.25)
         .accessibilityLabel(label)

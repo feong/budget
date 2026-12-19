@@ -100,20 +100,24 @@ struct SkinPicker: View {
                 Text("picker.hint")
                     .font(.footnote.weight(.medium))
                     .opacity(0.55)
-                // 没换过时不显示，位置先留着，换了以后出现时上面的卡片不会跟着挪。
-                Button { undo() } label: {
-                    Label("picker.undo", systemImage: "arrow.uturn.backward")
-                        .font(.headline)
-                        .frame(height: 52)
-                        .padding(.horizontal, 26)
-                        .background { Capsule().fill(ink.opacity(0.08)) }
-                        .contentShape(Capsule())
+                // 没换过时不画，位置先留着，换了以后出现时上面的卡片不会跟着挪。
+                // 不用透明藏着（12-19）：藏着的按钮在 iOS 27 上测试还找得到，和今天画面上的回退按钮一样不画。
+                ZStack {
+                    if changed {
+                        Button { undo() } label: {
+                            Label("picker.undo", systemImage: "arrow.uturn.backward")
+                                .font(.headline)
+                                .frame(height: 52)
+                                .padding(.horizontal, 26)
+                                .background { Capsule().fill(ink.opacity(0.08)) }
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.steady)
+                        .accessibilityIdentifier("picker-undo")
+                        .transition(.opacity)
+                    }
                 }
-                .buttonStyle(.plain)
-                .opacity(changed ? 1 : 0)
-                .allowsHitTesting(changed)
-                .accessibilityHidden(!changed)
-                .accessibilityIdentifier("picker-undo")
+                .frame(height: 52)
             }
             .foregroundStyle(ink)
             .fontDesign(.rounded)
@@ -126,7 +130,7 @@ struct SkinPicker: View {
                     .frame(width: 48, height: 48)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.steady)
             .foregroundStyle(ink)
             .padding(.horizontal, 8)
             .accessibilityLabel("settings.close")
@@ -189,7 +193,7 @@ struct SkinPicker: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.steady)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(choice.name)
         .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)

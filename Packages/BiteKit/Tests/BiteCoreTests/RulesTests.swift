@@ -454,7 +454,8 @@ private extension Ledger {
         let purchase = ledger.currentPurchase(today: today, now: now.addingTimeInterval(1))
         #expect(purchase?.slots.count == 6)
         // 11 月 30 天，一份 ¥50；12 月 31 天，一份 ¥48。
-        #expect(purchase.map { ledger.amount(of: $0.slots) } == 4 * 50 + 2 * 48)
+        // 期望值先算成 Decimal：直接写 `== 4 * 50 + 2 * 48`，#expect 拆开算式显示每一步时推断错了类型，296 和 296 比不出相等（12-19 查过，钱是对的）。
+        #expect(purchase.map { ledger.amount(of: $0.slots) } == Decimal(4 * 50 + 2 * 48))
         #expect(ledger.purchases(on: today + 1).map(\.slots) == [[Slot(today + 1, 0), Slot(today + 1, 1)]])
     }
 }

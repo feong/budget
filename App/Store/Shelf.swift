@@ -56,7 +56,7 @@ struct Shelf: View {
                 ForEach(months) { month in
                     let chosen = month.first == shown
                     Button { choose(chosen ? nil : month.first) } label: { item(month) }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.steady)
                         // 看着这个月时一排都一样；翻到架子上的哪个月，那一个亮着，别的淡一点。
                         .opacity(!focused || chosen ? 1 : 0.45)
                         .accessibilityElement(children: .ignore)

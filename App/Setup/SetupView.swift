@@ -118,7 +118,9 @@ struct SetupView: View {
                         .frame(width: 48, height: 48)
                         .contentShape(Rectangle())
                 }
+                .buttonStyle(.steady)
                 .accessibilityLabel("setup.back")
+                .accessibilityIdentifier("setup-back")
                 .padding(.leading, 8)
             }
         }
@@ -214,7 +216,7 @@ struct SetupView: View {
             .padding(.horizontal, 16)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.steady)
         .accessibilityIdentifier("setup-currency")
     }
 
@@ -272,7 +274,7 @@ struct SetupView: View {
                                     .background { Circle().fill(count == value ? ink : .clear) }
                                     .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.steady)
                             .accessibilityLabel("setup.count.choice \(value)")
                             .accessibilityAddTraits(count == value ? .isSelected : [])
                             .accessibilityIdentifier("count-\(value)")
@@ -346,7 +348,7 @@ struct SetupView: View {
                                     .overlay { Circle().strokeBorder(ink, lineWidth: chosen == choice ? 2 : 0) }
                                     .contentShape(Circle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.steady)
                             .accessibilityLabel(choice.name)
                             .accessibilityAddTraits(chosen == choice ? .isSelected : [])
                             .accessibilityIdentifier("skin-\(choice.tag)")
@@ -401,7 +403,7 @@ struct SetupView: View {
                 .frame(width: 200, height: 52)
                 .background { Capsule().fill(ink.opacity(enabled ? 1 : 0.08)) }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.steady)
         .disabled(!enabled)
         .accessibilityIdentifier("next")
     }

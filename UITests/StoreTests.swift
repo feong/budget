@@ -219,7 +219,7 @@ final class StoreTests: XCTestCase {
         XCTAssertFalse(app.buttons["payday-1"].exists)
         snapshot("edit-money")
 
-        app.buttons["返回"].tap()
+        app.buttons["setup-back"].tap()
         XCTAssertTrue(app.buttons["settings-count"].comesUp())
         XCTAssertTrue(app.buttons["settings-count"].label.contains("每天 9 份 · 一份 ¥21"), "没存就不改")
 
@@ -250,11 +250,14 @@ final class StoreTests: XCTestCase {
         XCTAssertTrue(row.label.contains("美元"), row.label)
         XCTAssertTrue(app.buttons["settings-count"].label.contains("一份 $21"), app.buttons["settings-count"].label)
 
-        // 和其他点进去的页一样，往右拖就回到设置，什么都不改。
+        // 和其他点进去的页一样，往右拖就回到设置，什么都不改。手指按在港元上开始拖，也不会换成港元：
+        // 整页跟着手指走，手指一直在那一行上，系统按钮松手时会当成点了一下（12-19 修的，见 `Steady`）。
         row.tap()
         XCTAssertTrue(app.buttons["currency-close"].comesUp())
         XCTAssertTrue(app.buttons["currency-USD"].isSelected)
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
+        let hongKong = app.buttons["currency-HKD"]
+        XCTAssertTrue(hongKong.isHittable)
+        hongKong.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
         XCTAssertTrue(row.comesUp())
         XCTAssertTrue(row.label.contains("美元"), row.label)
@@ -291,6 +294,47 @@ final class StoreTests: XCTestCase {
         let start = app.staticTexts["换个样子"].coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 260, dy: 0)))
         XCTAssertTrue(app.buttons["settings-skin"].comesUp())
+    }
+
+    /// 从按钮上开始拖：整页跟着手指走，手指一直在按钮上，松手不算点（12-19 修的，见 `Steady`）。
+    /// 每次只拖一小段，不够翻页，页面弹回原处，看按钮有没有被按下去。
+    func testDraggingFromAButtonDoesNotPressIt() {
+        launch(now: "2027-01-05T12:00:00+08:00")
+        app.buttons["store"].tap()
+        let shelf = app.buttons["shelf-2026-12-01"], month = app.descendants(matching: .any)["month"]
+        XCTAssertTrue(shelf.comesUp())
+        XCTAssertEqual(month.label, "2027年1月")
+
+        // 存放处往下拖（回今天的方向）：架子上的小罐子、齿轮都不算点。
+        nudge(shelf, dx: 0, dy: 90)
+        XCTAssertEqual(month.label, "2027年1月", "曲线没翻到 12 月")
+        nudge(app.buttons["settings"], dx: 0, dy: 90)
+        XCTAssertTrue(app.buttons["store-close"].comesUp(), "还在存放处")
+        XCTAssertFalse(app.buttons["settings-count"].isHittable, "没开设置")
+
+        // 设置往右拖（回存放处的方向）：一行不算点。
+        app.buttons["settings"].tap()
+        let count = app.buttons["settings-count"]
+        XCTAssertTrue(count.comesUp())
+        nudge(count, dx: 90, dy: 0)
+        XCTAssertTrue(count.comesUp(), "还在设置")
+        XCTAssertFalse(app.buttons["count-7"].exists, "没进改份数那一页")
+
+        // 改份数那一页往右拖（回设置的方向）：份数不算点。
+        count.tap()
+        let seven = app.buttons["count-7"]
+        XCTAssertTrue(seven.comesUp())
+        XCTAssertFalse(seven.isSelected)
+        nudge(seven, dx: 90, dy: 0)
+        XCTAssertTrue(seven.comesUp(), "还在改份数那一页")
+        XCTAssertFalse(seven.isSelected, "没选上 7 份")
+    }
+
+    /// 在按钮中间按住，慢慢拖一小段再松手。
+    private func nudge(_ element: XCUIElement, dx: CGFloat, dy: CGFloat) {
+        let start = element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: dx, dy: dy)), withVelocity: 150, thenHoldForDuration: 0.1)
+        sleep(1)
     }
 }
 

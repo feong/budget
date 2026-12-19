@@ -30,6 +30,7 @@ struct SettingsView: View, Equatable {
                         .frame(width: 48, height: 48)
                         .contentShape(Rectangle())
                 }
+                .buttonStyle(.steady)
                 .accessibilityLabel("settings.close")
                 .accessibilityIdentifier("settings-close")
                 Spacer()
@@ -90,7 +91,7 @@ struct SettingsView: View, Equatable {
             .background { RoundedRectangle(cornerRadius: 18, style: .continuous).fill(skin.palette.ink(scheme).opacity(0.06)) }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.steady)
         .accessibilityIdentifier(id)
     }
 }

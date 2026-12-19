@@ -155,6 +155,31 @@ extension View {
     }
 }
 
+/// 会跟着手指整页挪的页（存放处、设置、设置里点进去的几页）上的按钮：用点按手势来按，不用系统按钮的按下、松开。
+/// 系统按钮从它上面开始拖、整页跟着手指走时，手指一直在按钮上，松手会当成点了一下（12-19 查出来的：
+/// 在货币页往右滑回设置，选上了手指底下那种货币；在存放处往下拖，开了设置）。点按手势拖动过就不算，
+/// 和今天画面上回退按钮、罐口的做法一样。按下去不变暗，也和那几个一样。旁白和标识照旧是按钮。
+struct Steady: PrimitiveButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        SteadyButton(configuration: configuration)
+    }
+}
+
+extension PrimitiveButtonStyle where Self == Steady {
+    static var steady: Steady { Steady() }
+}
+
+private struct SteadyButton: View {
+    var configuration: PrimitiveButtonStyleConfiguration
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        configuration.label
+            .contentShape(Rectangle())
+            .onTapGesture { if isEnabled { configuration.trigger() } }
+    }
+}
+
 /// 一次拖动，连同被系统打断（来电、控制中心）时的收尾：那时不会有松手的回调，等一会儿还没等到就叫 `broken`。
 /// 手势自己的状态只放在这里，手指按下、抬起时不牵动里面的画面。
 struct Dragging: ViewModifier {

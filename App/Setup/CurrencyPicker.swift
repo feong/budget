@@ -59,6 +59,7 @@ struct CurrencyPicker: View {
                         .frame(width: 48, height: 48)
                         .contentShape(Rectangle())
                 }
+                .buttonStyle(.steady)
                 .accessibilityLabel("setup.back")
                 .accessibilityIdentifier("currency-close")
                 Spacer()
@@ -116,7 +117,7 @@ struct CurrencyPicker: View {
                 Button { query = "" } label: {
                     Image(systemName: "xmark.circle.fill").opacity(0.35)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.steady)
                 .accessibilityLabel("currency.clear")
             }
         }
@@ -158,7 +159,7 @@ struct CurrencyPicker: View {
             .background { RoundedRectangle(cornerRadius: 18, style: .continuous).fill(ink.opacity(code == selected ? 0.12 : 0.06)) }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.steady)
         .accessibilityAddTraits(code == selected ? .isSelected : [])
         .accessibilityIdentifier("currency-\(code)")
     }

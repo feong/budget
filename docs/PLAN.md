@@ -59,6 +59,7 @@
 | 看着以后的日子时左上角的“‹ 今天” | 快速滑回今天，中间几天一块块滑过去（离得远时只滑最后 6 天，没轮到的都盖着，看不出来）；减弱动态效果时直接换。带字、放在顶上像返回，和数字旁边只有图标的回退按钮分开：一个管看哪天，一个管钱。只在看着以后的日子时出现 |
 | 用了明天的 | 停 1.8 秒，自动回到今天 |
 | 左右拖，只要没按在还能花的一份上（板子以外、板子上的空白和空位都行） | 几天跟着手指走，松手看距离和速度换一天；往后哪天都能去，往回最多到今天，回不去时像橡皮筋。没轮到的日子整块板子都能拿来翻页 |
+| 从按钮上开始拖（存放处往下拖、设置和点进去的几页往右拖、换样子页往右拖） | 整页跟着手指走，松手不算点那个按钮。这些页上的按钮都用 `.buttonStyle(.steady)`（`Track.swift` 里的 `Steady`，用点按手势来按）：系统按钮松手时手指还在它上面，会当成点了一下（12-19 查出来的：往右滑回设置时选上了手指底下那种货币，往下拖时开了设置、选上了份数）。今天画面上的回退按钮、罐口、「‹ 今天」早就用点按手势。以后在这些页上加按钮也要用它 |
 
 ### 动画
 
@@ -111,7 +112,7 @@ Packages/BiteKit/
 App/
   Budget.swift                界面看到的账本；调试启动参数也在这里
   Canvas/CanvasView.swift     整张画布：几天并排、数字、露出的罐子；所有翻页手势；新一天第一次打开时的那一段（跨了月还换罐子）
-  Canvas/Track.swift          镜头走的一条线（拖、松手、自己走完），和跟着它整页挪的修饰器
+  Canvas/Track.swift          镜头走的一条线（拖、松手、自己走完），和跟着它整页挪的修饰器；会跟着手指挪的页上用的按钮样式 Steady
   Canvas/Motion.swift         弹簧参数、松手后的曲线、金额怎么写
   Canvas/DayBoard.swift       一天的板和手势
   Canvas/Pasture.swift        看着今天时让 Graze 往前走：头在动时一秒算 30 帧，都停着时睡到下一只该动的时候
@@ -276,7 +277,7 @@ swift run -c release SkinStudio --out <文件夹> sheep-token   # 先拍到别�
 - ~~没轮到的日子盖着~~ 已写：整个的橘子、没剖开的石榴、合上的皮夹、碟子扣着同样釉的瓷盖、木板罩着同样木头的盒盖（把手露在外面）、小羊在夜里（板子照着深蓝的光）。轮到时打开：橘子、石榴的上半个和两种盖子先拿起来一点，再往右上方拿走；皮夹的盖绕上沿翻开；小羊那里天亮，浅色模式下先泛一点暖。都是同一段动画的正反两个方向，随时能掉头。盖子的照片只读正在用的皮肤的。
 - 要看：旁白读曲线的效果。小屏（iPhone SE）上的存放处 12-19 看过：有架子时曲线掉出屏幕，改成罐子和小罐子缩一点就放得下。
 
-完成标准：UI 测试用 `-now` 覆盖换日、隔几天、跳过结算、改设置只影响未动过的日子。已写 `SettleTests`（换日、隔三天合并、点掉、播过不再播）和 `StoreTests`（滑进滑出、点进点出、月历、改份数只影响明天起、改工资份数不变、从设置换皮肤），都已通过。12-18 换样子页改了操作，`SkinTests` 加了撤销、滑到中间就换上和往右拖返回，`StoreTests.testTheSkinCanBeChangedFromSettings` 改成点完再返回，又加了 `testSwipingRightFromThePickerGoesBackToSettings`，还没跑过。12-18 加了 `StoreTests.testTheCurrencyCanBeChangedFromSettings` 和 `SetupTests.testTheCurrencyFollowsTheRegionAndCanBeChanged`，还没跑过。12-18 加了曲线图的 `StoreTests.testTheChartShowsEachDayOfThisMonth` 和 `MonthMoneyTests`，月历去掉后点一天的测试改成点曲线，都还没跑过。12-18 又加了 `StoreTests.testTappingADayShowsWhatWasSavedAndWhenMoneyWasSpent`、`TodayTests.testShowsWhatOnePortionCostsAndWhatThisTimeCost`、`testThisTimeKeepsCountingIntoTomorrow` 和 `RulesTests.PurchaseTests`，也还没跑过。12-19 「提前存下」试过只在傍晚摆，又改回不限时间：`SetupTests` 查设置好的那天中午就有「提前存下」。12-19 在 iOS 27.2 的新模拟器上从头跑了一遍：be0e910 起就有 6 个不过（`SkinTests` 里撤销按钮藏着也找得到的 3 个、`StoreTests` 里点状态栏关不掉小框、「返回」找到两个、换货币点成了港元），`RulesTests.aPurchaseCanRunIntoTheNextPeriod` 两个 296 比不出相等；`TodayTests.testDraggingSidewaysOutsideTheBoardChangesTheDay` 偶尔不过，单跑三次都过。12-19 存放处的明细挪到曲线上面、加了以前月份的架子和换月：`StoreTests` 跟着改（点一天明细一直在，再点同一天收起，曲线上面写「累计」，以后的日子写「能花」，只有一个月时不写这个月存下多少、没有架子），加了 `testEarlierMonthsSitOnTheShelf`；`SettleTests` 加了 `testTheFirstOfTheMonthPutsLastMonthsJarOnTheShelf`、`testSkippingTheFirstStillStartsANewJar`。从头跑一遍，只剩上面 5 个老的不过（点状态栏关不掉小框那个随小框去掉了，现在过）。
+完成标准：UI 测试用 `-now` 覆盖换日、隔几天、跳过结算、改设置只影响未动过的日子。已写 `SettleTests`（换日、隔三天合并、点掉、播过不再播）和 `StoreTests`（滑进滑出、点进点出、月历、改份数只影响明天起、改工资份数不变、从设置换皮肤），都已通过。12-18 换样子页改了操作，`SkinTests` 加了撤销、滑到中间就换上和往右拖返回，`StoreTests.testTheSkinCanBeChangedFromSettings` 改成点完再返回，又加了 `testSwipingRightFromThePickerGoesBackToSettings`，还没跑过。12-18 加了 `StoreTests.testTheCurrencyCanBeChangedFromSettings` 和 `SetupTests.testTheCurrencyFollowsTheRegionAndCanBeChanged`，还没跑过。12-18 加了曲线图的 `StoreTests.testTheChartShowsEachDayOfThisMonth` 和 `MonthMoneyTests`，月历去掉后点一天的测试改成点曲线，都还没跑过。12-18 又加了 `StoreTests.testTappingADayShowsWhatWasSavedAndWhenMoneyWasSpent`、`TodayTests.testShowsWhatOnePortionCostsAndWhatThisTimeCost`、`testThisTimeKeepsCountingIntoTomorrow` 和 `RulesTests.PurchaseTests`，也还没跑过。12-19 「提前存下」试过只在傍晚摆，又改回不限时间：`SetupTests` 查设置好的那天中午就有「提前存下」。12-19 在 iOS 27.2 的新模拟器上从头跑了一遍：be0e910 起就有 6 个不过（`SkinTests` 里撤销按钮藏着也找得到的 3 个、`StoreTests` 里点状态栏关不掉小框、「返回」找到两个、换货币点成了港元），`RulesTests.aPurchaseCanRunIntoTheNextPeriod` 两个 296 比不出相等；`TodayTests.testDraggingSidewaysOutsideTheBoardChangesTheDay` 偶尔不过，单跑三次都过。12-19 存放处的明细挪到曲线上面、加了以前月份的架子和换月：`StoreTests` 跟着改（点一天明细一直在，再点同一天收起，曲线上面写「累计」，以后的日子写「能花」，只有一个月时不写这个月存下多少、没有架子），加了 `testEarlierMonthsSitOnTheShelf`；`SettleTests` 加了 `testTheFirstOfTheMonthPutsLastMonthsJarOnTheShelf`、`testSkippingTheFirstStillStartsANewJar`。从头跑一遍，只剩上面 5 个老的不过（点状态栏关不掉小框那个随小框去掉了，现在过）。12-19 把这 5 个和 `RulesTests` 那个都修了：换货币那个是真 bug，从按钮上开始拖、整页跟着手指走时松手会当成点了按钮（见「手势」最后一行），加了 `StoreTests.testDraggingFromAButtonDoesNotPressIt`，换货币的测试改成手指按在港元上往右拖；其余是测试的问题：换样子页的撤销按钮改成不出现时不画（藏着的按钮 iOS 27 上测试还找得到），改钱数页的返回加了标识 `setup-back`（按字找会连画面外设置页的返回一起找到），296 那个是 #expect 拆开算式显示每一步时推断错了类型，期望值写成 `Decimal(...)`。从头跑一遍，UI 测试和 `swift test` 全部通过。
 
 ### 第 6 步：各种入口
 
