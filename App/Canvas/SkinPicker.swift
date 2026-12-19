@@ -168,7 +168,8 @@ struct SkinPicker: View {
                     RoundedRectangle(cornerRadius: 30, style: .continuous)
                         .fill(skin.palette.backdrop(scheme))
                         .shadow(color: .black.opacity(scheme == .dark ? 0.4 : 0.10), radius: 14, y: 6)
-                    Board(skin: skin, count: count, spent: spent, size: cardWidth * 0.86)
+                    // 今天花完了，照今天的样子画就是一张张空盘子、空钱包，看不出哪个好看：花完了就画满的。
+                    Board(skin: skin, count: count, spent: spent.count >= count ? [] : spent, size: cardWidth * 0.86)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     if choice == .daily {
                         // 每天随机：卡片上画的是今天轮到的那一种，角上标一个随机的记号。

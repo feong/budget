@@ -22,7 +22,7 @@ struct SetupView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     struct Editing {
-        /// 每天的钱（每月能花多少），或者每天分成几份。
+        /// 每月能花多少，或者每天分成几份。
         enum Part { case money, count }
         var plan: Plan
         var part: Part

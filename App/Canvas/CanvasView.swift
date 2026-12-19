@@ -26,6 +26,8 @@ struct CanvasView: View {
     @State private var undone = 0
     /// 这一次连着花的到点了（最后一份过了一分钟）就加一，让数字下面那行再看一次。账没变，画面不会自己重算。
     @State private var purchaseCheck = 0
+    /// 到了傍晚就加一，让右上角的「提前存下」再看一次该不该摆出来。开着 App 过了六点，时钟变了账没变，画面不会自己重算。
+    @State private var evening = 0
     /// 设置的最后一步正在试的分法。今天的橘子先按它来画，点"开始"后还是同一个橘子。
     @State private var draft: Plan?
     /// 设置最后一步正在试的皮肤。点"开始"时才记进账本。
@@ -37,7 +39,7 @@ struct CanvasView: View {
     @State private var stage = Track()
     /// 这次在换样子页上的拖动不算返回。
     @State private var stageIgnored = false
-    /// 镜头停在哪：今天、存放处、设置、改每天的钱、改分成几份、选货币。
+    /// 镜头停在哪：今天、存放处、设置、改每月能花多少、改分成几份、选货币。
     @State private var screen = Screen.today
     /// 新一天第一次打开时正在播的那一段，见 `beginNewDay`。
     @State private var ceremony: Ceremony?
@@ -64,7 +66,7 @@ struct CanvasView: View {
     @State private var storeSlot: CGRect?
     /// 这次在设置页的拖动先往别的方向走了，不算返回，一直到松手都不管它。
     @State private var swipeIgnored = false
-    /// 镜头在设置（0）和设置里点进去的那一页（1，改每天的钱、份数或选货币）之间的位置。和进设置一样像镜头往右移。
+    /// 镜头在设置（0）和设置里点进去的那一页（1，改每月能花多少、份数或选货币）之间的位置。和进设置一样像镜头往右移。
     @State private var deep = Track()
     /// 设置里点进去的是哪一页。滑回设置的路上 `screen` 已经是设置了，这一页还得画着，走完才收掉。
     @State private var editPart: SetupView.Editing.Part?
@@ -324,6 +326,13 @@ struct CanvasView: View {
         }
         .task(id: picking) { if picking { await warmUpStores() } }
         .task(id: ceremony == nil && !budget.needsSetup) { await setUpPages() }
+        // 开着 App 等到了傍晚，「提前存下」到点摆出来。换了一天、回到前台都重新等。
+        .task(id: "\(budget.today)-\(phase == .active)") {
+            let wait = budget.untilEvening
+            guard wait > 0 else { return }
+            try? await Task.sleep(for: .seconds(wait + 0.05))
+            if !Task.isCancelled { evening += 1 }
+        }
         .alert("problem.title", isPresented: $budget.saveFailed) {
             Button("problem.ok") {}
         } message: {
@@ -830,9 +839,11 @@ struct CanvasView: View {
         withAnimation(Motion.close) { lidOpen = false }
     }
 
-    /// 右上角的“提前存下”：只在看着今天、今天还有剩、还没存过时出现。用点按手势而不用 Button，理由同回退按钮。
+    /// 右上角的“提前存下”：只在看着今天、今天还有剩、还没存过时出现，而且要到了傍晚，第一次设置的那天也不出现
+    /// （`Budget.offersCloseEarly`）。用点按手势而不用 Button，理由同回退按钮。
     private var closeButton: some View {
-        let shown = focus == 0 && ceremony == nil && !picking && budget.canCloseEarly
+        _ = evening
+        let shown = focus == 0 && ceremony == nil && !picking && budget.offersCloseEarly
         let ink = skin.palette.ink(scheme)
         return ZStack {
             if shown {
@@ -965,16 +976,21 @@ struct CanvasView: View {
                     .accessibilityHidden(true)
                 undoButton(ink)
             }
-            countLine(left: left, saving: saving != nil, ink: ink)
-            caption(purchase: purchase)
-                .font(.system(size: 15, weight: .medium, design: .rounded))
-                .foregroundStyle(ink.opacity(purchase == nil ? 0.55 : 0.8))
-                .contentTransition(.numericText())
+            countLine(left: left, saving: saving, ink: ink)
+            // 这一行没字的时候也占着地方。收起来的话，整块是按中间摆的，大字会跟着上下跳。
+            Color.clear
                 .frame(height: 22)
+                .overlay {
+                    caption(purchase: purchase)
+                        .font(.system(size: 15, weight: .medium, design: .rounded))
+                        .foregroundStyle(ink.opacity(purchase == nil ? 0.55 : 0.8))
+                        .contentTransition(.numericText())
+                        .lineLimit(1)
+                        .fixedSize()
+                        // 这一次花了多少，板子上没有读，这里读出来；别的提示照旧不读。
+                        .accessibilityHidden(purchase == nil)
+                }
                 .padding(.top, 6)
-                // 这一次花了多少，板子上没有读，这里读出来；别的提示照旧不读。
-                .accessibilityHidden(purchase == nil)
-                .accessibilityIdentifier("purchase")
         }
         .animation(Motion.portion, value: left)
         .animation(Motion.portion, value: purchase)
@@ -1001,13 +1017,16 @@ struct CanvasView: View {
         return current.amount.money(ledger.currency ?? "CNY")
     }
 
-    /// 大字（还剩多少钱）下面那行：还剩几份，后面是那天一份多少钱。新一天收昨天剩下的时候是这几天存下几份。
-    private func countLine(left: Int, saving: Bool, ink: Color) -> some View {
+    /// 大字（还剩多少钱）下面那行：还剩几份，后面是那天一份多少钱；一份都不剩了就不写一份多少钱。
+    /// 新一天收昨天剩下的时候，大字是这几天存下的钱，这行写这几天存下几份（「昨天存下 7 份」），下面那行空着，不再写一遍份数。
+    private func countLine(left: Int, saving: Ceremony?, ink: Color) -> some View {
         let plan = budget.ledger.plan(on: focusDay)
         let currency = plan?.currency ?? "CNY"
-        let each = saving ? nil : plan.map { $0.portion(on: focusDay) }.flatMap { $0 > 0 ? $0.money(currency) : nil }
+        let each = saving != nil || left == 0 ? nil : plan.map { $0.portion(on: focusDay) }.flatMap { $0 > 0 ? $0.money(currency) : nil }
         return Group {
-            if let each {
+            if let saving {
+                saving.caption
+            } else if let each {
                 Text("reading.count \(left) \(each)")
             } else {
                 Text("reading.portions \(left)")
@@ -1086,11 +1105,14 @@ struct CanvasView: View {
     @ViewBuilder private func caption(purchase: String?) -> some View {
         let ledger = budget.ledger
         let used = ledger.borrowed(today: budget.today)
-        if focus < 0, let ceremony {
-            ceremony.caption
+        if focus < 0, ceremony != nil {
+            // 新一天收昨天剩下的时候，这几天存下几份已经写在上面一行了。
+            EmptyView()
         } else if let purchase {
             // 刚花完的这一次比“已用明天几份”“点右边”这些提示要紧，先占着这一行，过一分钟再让回去。
+            // 标记只挂在这一句上：没有这一次时那一行还占着地方，标记挂在外面的话，测试会以为它在。
             Text("purchase.now \(purchase)")
+                .accessibilityIdentifier("purchase")
         } else if focus == 1 {
             Text("day.tomorrow")
         } else if focus > 1 {
@@ -1105,6 +1127,9 @@ struct CanvasView: View {
             Text("closed.early \(ledger.left(on: budget.today))")
         } else if ledger.left(on: budget.today) == 0, ledger.portions(on: budget.today) > 0 {
             Text("hint.next")
+        } else if focus == 0, !ledger.hasSpent {
+            // 刚开始用、还一份都没花过：告诉他花了钱就点掉一份。花过一次就再也不出现。
+            Text("hint.first")
         }
     }
 

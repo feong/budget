@@ -1019,7 +1019,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已经动过的日子不变，%@ 起按新的分"
+            "value": "已经动过的日子不变，%@起按新的分"
           }
         }
       }
@@ -1144,13 +1144,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Daily budget"
+            "value": "Monthly budget"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "每天的钱"
+            "value": "每月能花"
           }
         }
       }
@@ -1161,13 +1161,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ a month · about %2$@ a day"
+            "value": "%1$@ · about %2$@ a day"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "每月 %1$@ · 每天约 %2$@"
+            "value": "%1$@ · 每天约 %2$@"
           }
         }
       }
@@ -1612,6 +1612,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "已提前用了 %1$@，还能花 %2$@"
+          }
+        }
+      }
+    },
+    "hint.first": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap a portion each time you spend"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "花了钱就点掉一份"
           }
         }
       }

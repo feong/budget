@@ -62,7 +62,7 @@ final class SettleTests: XCTestCase {
 
     /// 提前存下的那天，存的时候已经看着落进去了：第二天打开时不再播一遍，今天照常打开。
     func testADaySavedEarlyIsNotPlayedAgain() {
-        launch(seed: true)
+        launch(now: "2026-12-16T19:00:00+08:00", seed: true)
         XCTAssertTrue(board.waitForExistence(timeout: 10))
         XCTAssertFalse(settlement.waitForExistence(timeout: 1.5), "示例数据已经结算到今天")
         wedge(0).tap()

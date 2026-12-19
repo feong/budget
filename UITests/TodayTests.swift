@@ -244,10 +244,19 @@ final class TodayTests: XCTestCase {
 
     private var closeEarly: XCUIElement { app.buttons["close-early"] }
 
+    /// “提前存下”是“今天不再花了”，到了傍晚才摆出来。白天不摆。
+    func testSavingTheRestEarlyWaitsForTheEvening() {
+        launch()
+        XCTAssertFalse(closeEarly.waitForExistence(timeout: 2), "中午还早，不摆")
+        launch(now: "2026-12-16T17:59:50+08:00", seed: false)
+        XCTAssertFalse(closeEarly.exists, "还差几秒")
+        XCTAssertTrue(closeEarly.waitForExistence(timeout: 15), "开着 App 到了六点就摆出来")
+    }
+
     /// 右上角的“提前存下”：今天剩下的马上存下，今天不能再花，接着轮到明天。回退按钮按先后取回来。
     func testSavingTheRestEarlyLocksTodayAndUndoTakesItBack() {
-        launch()
-        XCTAssertTrue(closeEarly.waitForExistence(timeout: 3), "看着今天、还有剩，就能提前存下")
+        launch(now: "2026-12-16T19:00:00+08:00")
+        XCTAssertTrue(closeEarly.waitForExistence(timeout: 3), "看着今天、还有剩、到了傍晚，就能提前存下")
         wedge(2).tap()
         expect("8 份，¥168")
         closeEarly.tap()

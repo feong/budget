@@ -2,7 +2,7 @@ import BiteCore
 import BiteSkins
 import SwiftUI
 
-/// 设置：只从存放处的齿轮进来。四行：每天的钱（工资、发薪日）、分成几份、货币、样子，各改各的。
+/// 设置：只从存放处的齿轮进来。四行：每月能花多少（右边写每天约多少）、分成几份、货币、样子，各改各的。
 /// 改分法从第一个还没动过的日子起生效，已经花过的日子不变。
 struct SettingsView: View, Equatable {
     var skin: any Skin

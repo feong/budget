@@ -69,6 +69,9 @@ public struct Ledger: Equatable, Codable, Sendable {
         return Set(slots.keys.filter { $0 < whole })
     }
 
+    /// 花过钱没有。刚开始用、一份都没点过时，今天的画面提示花了钱就点掉一份。放回到一份不剩又算没花过。
+    public var hasSpent: Bool { !spent.isEmpty }
+
     public func left(on day: Day) -> Int {
         left(on: day, of: portions(on: day))
     }
