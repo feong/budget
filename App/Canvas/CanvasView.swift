@@ -18,8 +18,12 @@ struct CanvasView: View {
     /// 手指正在左右拖，或刚拖完一小会儿。这时两边露出的几天不当作被点了：快速一甩手指可能还停在旁边那块上，
     /// 按钮会以为是点，和拖动的换一天叠在一起，镜头就多跳一格。
     @State private var paging = false
-    /// 点“‹ 今天”滑回来的路上，今天后面多摆出来的几天。滑完归零。
+    /// 往回滑的路上（点“‹ 今天”，或者用了以后的日子、停一会儿回今天），正看着的那天后面多摆出来的几天。滑完归零。
     @State private var homing = 0
+    /// 往后滑的路上（点“能花的那天”），正看着的那天前面多摆出来的几天。滑完归零。
+    @State private var leaping = 0
+    /// 退到后台过：再回到前台时算一次打开，镜头停到能花的那天（见 `land`）。拉下控制中心这种不算。
+    @State private var backgrounded = false
     /// 往后去不了时，被拒的那一天轻轻晃一下。按哪一天各记各的次数，只有被拒的那块会晃。
     @State private var nudges: [Day: Int] = [:]
     /// 点数字旁边的按钮回退了几次，只用来触发手感。
@@ -137,7 +141,12 @@ struct CanvasView: View {
                 } else {
                     ZStack { days(side: side, in: size) }
                         // 滑回今天走完了，多摆出来的几天收掉。
-                        .onChange(of: pan.moving) { _, moving in if !moving && homing > 0 { homing = 0 } }
+                        .onChange(of: pan.moving) { _, moving in
+                            if !moving && (homing > 0 || leaping > 0) {
+                                homing = 0
+                                leaping = 0
+                            }
+                        }
                         // 镜头停到刚轮到的那天上，它才打开。又轮不到的（回退了前面的），下次轮到时也要等镜头过去。
                         .onChange(of: focus) { _, now in reveal(budget.today + now) }
                         .onChange(of: budget.ledger.openDay(today: budget.today)) { _, open in
@@ -229,7 +238,11 @@ struct CanvasView: View {
                         .present(!away && !picking)
                     // 看着今天时右上角出现“提前存下”，和“‹ 今天”在同一排、正好相反：一个只在看着今天时有，一个只在看着以后时有，
                     // 不会同时出现。带字，和数字旁边只有图标的回退按钮分开。
-                    closeButton
+                    // 今天已经不能花、看着的又不是能花的那天时，同一个地方换成“能花的那天”。“提前存下”只在今天还能花时有，两个不会同时出现。
+                    ZStack(alignment: .topTrailing) {
+                        closeButton
+                        openDayButton
+                    }
                         .padding(.trailing, 20)
                         .padding(.top, max(8, (size.height * 0.385 - side / 2) / 2 - 18))
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
@@ -303,7 +316,18 @@ struct CanvasView: View {
             })
         }
         .ignoresSafeArea(.keyboard)
-        .onChange(of: phase) { _, phase in if phase == .active { budget.refresh() } else { budget.sendWidgets() } }
+        .onChange(of: phase) { _, phase in
+            guard phase == .active else {
+                if phase == .background { backgrounded = true }
+                return budget.sendWidgets()
+            }
+            budget.refresh()
+            // 从后台回来算一次打开。跨过了零点的，下面换日子那里会先播新一天的那一段，播完再停到能花的那天。
+            if backgrounded {
+                backgrounded = false
+                land()
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
             budget.refresh()
         }
@@ -311,8 +335,12 @@ struct CanvasView: View {
             if ceremony == nil { focus = 0 }
             revealed = revealed.filter { $0 > budget.today }
             beginNewDay()
+            land()
         }
-        .onAppear(perform: beginNewDay)
+        .onAppear {
+            beginNewDay()
+            land()
+        }
         // 在存放处、设置里，或者正挑皮肤时跨过了零点：回到今天再播。
         .onChange(of: screen == .today && !picking) { _, back in if back { beginNewDay() } }
         .onChange(of: shaking, initial: true) { _, now in
@@ -371,7 +399,7 @@ struct CanvasView: View {
         // 平时过去的日子不显示。新一天收昨天剩下的时候，昨天也摆出来。
         // 按日子认每一块：午夜时正看着的那块原地不动，变成昨天；右边露出的明天变成今天。
         let first = (ceremony?.dropped ?? 0) > 0 ? -1 : 0
-        return ForEach((max(first, focus - 1)...(focus + 2 + homing)).map { today + $0 }, id: \.self) { day in
+        return ForEach((max(first, focus - 1 - leaping)...(focus + 2 + homing)).map { today + $0 }, id: \.self) { day in
             let ahead = day - today
             DayBoard(skin: skin, day: day, side: side, active: ahead == focus && first == 0, spendable: spendable(day), draft: draft,
                      closed: sealed(day), stow: stow(day, side: side, in: size), graze: ahead == 0 ? pasture.graze : nil,
@@ -407,7 +435,7 @@ struct CanvasView: View {
 
     /// 能不能从这里开始左右拖。两边露出的几天和板子上下的空白都算，板子上只有按在还能花的一份上不算。
     private func canSlide(from start: CGPoint, size: CGSize, side: CGFloat) -> Bool {
-        guard screen == .today, homing == 0, !picking, ceremony == nil, !budget.needsSetup, !budget.unreadable else { return false }
+        guard screen == .today, homing == 0, leaping == 0, !picking, ceremony == nil, !budget.needsSetup, !budget.unreadable else { return false }
         return !touchesPortion(start, size: size, side: side)
     }
 
@@ -465,22 +493,52 @@ struct CanvasView: View {
         withAnimation(Motion.camera) { focus = ahead }
     }
 
-    /// 点“今天”：从看着的哪一天都直接回到今天。
-    /// 点“‹ 今天”：从看着的哪一天都快速滑回今天，中间的几天从眼前一块块滑过去，和手指拖一样的走法。
-    /// 镜头先换成从今天量（画面不动），再走到今天。离得很远时只滑最后几天：还没轮到的日子都盖着，看起来一样，
-    /// 先悄悄挪近几天看不出来，也不用一下摆出几十块板子。
+    /// 点“‹ 今天”：从看着的哪一天都快速滑回今天。
     private func backToToday() {
         guard !paging, focus > 0 else { return }
+        slide(to: 0)
+    }
+
+    /// 镜头快速滑到今天往后第 `target` 天，中间的几天从眼前一块块滑过去，和手指拖一样的走法。
+    /// 镜头先换成从目的地量（画面不动），再走过去。离得很远时只滑最后几天：没轮到的日子都盖着，
+    /// 提前用光的日子都是空的，看起来一样，先悄悄挪近几天看不出来，也不用一下摆出几十块板子。减弱动态效果时直接换。
+    private func slide(to target: Int) {
         goHome?.cancel()
+        let gap = target - focus
+        guard gap != 0 else { return }
         guard !reduceMotion else {
-            focus = 0
+            focus = target
             return
         }
-        let far = min(focus, Self.homeRun)
-        homing = far
-        focus = 0
-        pan.rebase(by: CGFloat(far))
+        let far = min(abs(gap), Self.homeRun)
+        if gap < 0 { homing = far } else { leaping = far }
+        focus = target
+        pan.rebase(by: gap < 0 ? CGFloat(far) : -CGFloat(far))
         pan.go(to: 0)
+    }
+
+    /// 最近还能花的那天在今天往后第几天：今天还能花就是 0。今天花完了（或提前存下了）就是后面最近一个还有剩的日子。
+    /// 没设置好、往后一年都用光了是 nil。
+    private var openAhead: Int? {
+        budget.ledger.openDay(today: budget.today).map { $0 - budget.today }
+    }
+
+    /// 打开 App（刚启动、从后台回来、过了零点、新一天那一段播完）时：今天已经不能花了，镜头直接停在最近还能花的那天，
+    /// 不用一天天滑过去；要看今天点左上角的“‹ 今天”。今天还能花就什么都不动。
+    /// 正在存放处、设置里、挑皮肤、播新一天的那一段、手指拖着时不动：回到今天的画面不算打开。
+    private func land() {
+        guard screen == .today, !picking, ceremony == nil, !budget.needsSetup, !pan.held, !paging,
+              let target = openAhead, target > 0, focus != target else { return }
+        goHome?.cancel()
+        var quiet = Transaction()
+        quiet.disablesAnimations = true
+        withTransaction(quiet) { focus = target }
+    }
+
+    /// 点右上角的“能花的那天”：从看着的哪一天都快速滑到最近还能花的那天。
+    private func toOpenDay() {
+        guard !paging, let target = openAhead, target > 0, focus != target else { return }
+        slide(to: target)
     }
 
     /// 点“‹ 今天”时最多滑过几天。
@@ -839,8 +897,11 @@ struct CanvasView: View {
         }
         if lidOpen { withAnimation(Motion.close) { lidOpen = false } }
         if landing?.down == false { withAnimation(.easeOut(duration: 0.3)) { landing?.down = true } }
-        if focus != 0 { withAnimation(reduceMotion ? nil : Motion.camera) { focus = 0 } }
+        // 今天已经不能花了（以前就提前用光了）：镜头不停在今天，接着滑到最近还能花的那天。
+        let open = openAhead ?? 0
+        if open <= 0, focus != 0 { withAnimation(reduceMotion ? nil : Motion.camera) { focus = 0 } }
         withAnimation(.easeOut(duration: 0.3)) { ceremony = nil }
+        if open > 0 { slide(to: open) }
         budget.settle()
     }
 
@@ -933,6 +994,45 @@ struct CanvasView: View {
         .animation(Motion.camera, value: shown)
     }
 
+    /// 右上角的“能花的那天”：今天已经不能花了、镜头又不在最近还能花的那天时出现，点一下快速滑过去。
+    /// 能花的那天在右边时箭头朝右，翻过头了在左边时箭头朝左。用点按手势而不用 Button，理由同回退按钮。
+    private var openDayButton: some View {
+        let open = openAhead ?? 0
+        let shown = open > 0 && focus != open && ceremony == nil && !picking && !budget.needsSetup
+        let ahead = open > focus
+        let ink = skin.palette.ink(scheme)
+        return ZStack {
+            if shown {
+                HStack(spacing: 3) {
+                    if !ahead {
+                        Image(systemName: "chevron.backward")
+                            .font(.system(size: 15, weight: .semibold))
+                    }
+                    Text("open.day")
+                        .font(.system(size: 16, weight: .semibold, design: .rounded))
+                    if ahead {
+                        Image(systemName: "chevron.forward")
+                            .font(.system(size: 15, weight: .semibold))
+                    }
+                }
+                .foregroundStyle(ink.opacity(0.7))
+                .padding(.leading, ahead ? 14 : 10)
+                .padding(.trailing, ahead ? 10 : 14)
+                .frame(height: 36)
+                .background { Capsule().fill(ink.opacity(0.07)) }
+                .contentShape(Capsule())
+                .onTapGesture(perform: toOpenDay)
+                .accessibilityElement(children: .ignore)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { toOpenDay() }
+                .accessibilityLabel("open.day.label")
+                .accessibilityIdentifier("open-day")
+                .transition(.opacity.combined(with: .move(edge: .trailing)))
+            }
+        }
+        .animation(Motion.camera, value: shown)
+    }
+
     /// 存放处画布上的一点，镜头停在今天、罐子只在底下露出一截时，在屏幕上的哪里。
     private func jarPoint(_ point: CGPoint, in size: CGSize) -> CGPoint {
         CGPoint(x: size.width / 2 + (point.x - StoreView.size.width / 2) * Haul.peek,
@@ -987,6 +1087,8 @@ struct CanvasView: View {
         goHome = Task {
             try? await Task.sleep(for: .seconds(1.8))
             guard !Task.isCancelled else { return }
+            // 隔着几天（打开时镜头停在了更远的能花的那天）就和“‹ 今天”一样快速滑回去，不然几块板子一下子跳过去。
+            if focus > 1, !paging, !pan.held { return slide(to: 0) }
             withAnimation(Motion.camera) { focus = 0 }
         }
     }
@@ -1186,6 +1288,15 @@ struct CanvasView: View {
         } else if focus == 0, let lastMonth {
             // 换月那一段播完了，上个月一共存下多少再留几秒（花了钱就让给这一次花了多少）。
             lastMonth.caption
+        } else if focus > 0, focus == openAhead {
+            // 看着最近还能花的那天（打开时镜头直接停在这里）：写清楚跳过了哪几天。
+            if focus > 1 {
+                Text("skipped.until \(Text((focusDay - 1).utcDate, format: Date.FormatStyle(timeZone: .gmt).month().day()))")
+            } else if ledger.isClosedEarly(budget.today) {
+                Text("closed.early \(ledger.left(on: budget.today))")
+            } else {
+                Text("skipped.today")
+            }
         } else if focus == 1 {
             Text("day.tomorrow")
         } else if focus > 1 {

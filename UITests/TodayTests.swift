@@ -300,6 +300,50 @@ final class TodayTests: XCTestCase {
         expect("8 份，¥168")
     }
 
+    private var openDayButton: XCUIElement { app.buttons["open-day"] }
+
+    /// 今天和明天都提前用光了：打开时镜头直接停在后天（最近还能花的那天），下面一行写跳过了哪几天。
+    /// 左上角回今天，右上角回能花的那天，翻过头了也能回来。从后台回来也算打开。
+    func testOpeningLandsOnTheDayThatCanStillBeSpent() {
+        launch()
+        XCTAssertFalse(openDayButton.exists, "今天还能花，没有去能花的那天的按钮")
+        for index in 0..<9 { wedge(index).tap() }
+        expect("0 份，¥0")
+        app.buttons["next-day"].tap()
+        expect("9 份，¥189", "到了明天")
+        for index in 0..<9 { wedge(index).tap() }
+        expect("0 份，¥0", "明天也用光了")
+        app.buttons["next-day"].tap()
+        expect("9 份，¥189", "到了后天")
+        Thread.sleep(forTimeInterval: 0.6)
+        wedge(0).tap()
+        wedge(1).tap()
+        expect("7 份，¥147")
+        expect("0 份，¥0", "停一会儿滑回今天")
+        XCTAssertTrue(openDayButton.waitForExistence(timeout: 2), "今天不能花了，右上角能去能花的那天")
+        // 过一会儿再打开（这一次花了多少已经收起来了）。
+        launch(now: "2026-12-16T18:00:00+08:00", seed: false)
+        expect("7 份，¥147", "打开就停在后天")
+        let skipped = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "都已提前用掉")).firstMatch
+        XCTAssertTrue(skipped.waitForExistence(timeout: 2), "写了跳过了哪几天")
+        XCTAssertFalse(openDayButton.exists, "已经在能花的那天")
+        todayButton.tap()
+        expect("0 份，¥0", "回到今天")
+        openDayButton.tap()
+        expect("7 份，¥147", "一下回到后天")
+        app.buttons["next-day"].tap()
+        expect("9 份，¥189", "翻过了头")
+        XCTAssertTrue(openDayButton.waitForExistence(timeout: 2), "翻过头了也能回去")
+        openDayButton.tap()
+        expect("7 份，¥147", "往回到了后天")
+        // 回到今天以后退到后台，再回来也停在后天。
+        todayButton.tap()
+        expect("0 份，¥0")
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        expect("7 份，¥147", "从后台回来也算打开")
+    }
+
     /// 左右拖，只要没按在还能花的一份上就翻页：跟点两边露出的几天一样。往后哪天都能看，往回最多到今天。
     func testDraggingSidewaysOutsideTheBoardChangesTheDay() {
         launch()
