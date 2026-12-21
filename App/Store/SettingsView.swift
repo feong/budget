@@ -2,7 +2,8 @@ import BiteCore
 import BiteSkins
 import SwiftUI
 
-/// 设置：只从存放处的齿轮进来。四行：每月能花多少（右边写每天约多少）、分成几份、货币、样子，各改各的。
+/// 设置：只从存放处的齿轮进来。五行：每月能花多少（右边写每天约多少）、分成几份、货币、样子，各改各的；
+/// 最后是晚上提醒，一个开关，开着时旁边能改几点（`Evening`）。
 /// 改分法从第一个还没动过的日子起生效，已经花过的日子不变。
 struct SettingsView: View, Equatable {
     var skin: any Skin
@@ -14,6 +15,13 @@ struct SettingsView: View, Equatable {
 
     @Environment(Budget.self) private var budget
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.openURL) private var openURL
+
+    /// 晚上提醒开没开、几点（从零点起的分钟）。存在 App Group 里，小组件重排提醒时也读。
+    @AppStorage(Evening.onKey, store: Evening.defaults) private var eveningOn = false
+    @AppStorage(Evening.minutesKey, store: Evening.defaults) private var eveningMinutes = Evening.defaultMinutes
+    /// 系统设置里不让发通知：开关打不开，下面那行改成去系统设置。
+    @State private var notificationsDenied = false
 
     /// 画布每次重算都会给一套新的回调，样子没变就不用跟着重算。账本变了它自己会知道。
     nonisolated static func == (a: SettingsView, b: SettingsView) -> Bool { a.skin.id == b.skin.id }
@@ -58,6 +66,7 @@ struct SettingsView: View, Equatable {
                 row(title: "settings.skin", id: "settings-skin", action: pickSkin) {
                     Text(ledger.skin.name)
                 }
+                evening
             }
             .padding(.horizontal, 20)
 
@@ -72,6 +81,73 @@ struct SettingsView: View, Equatable {
         .foregroundStyle(ink)
         .fontDesign(.rounded)
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .task { await checkNotifications() }
+        .onChange(of: eveningOn) { budget.planEvening() }
+        .onChange(of: eveningMinutes) { budget.planEvening() }
+    }
+
+    /// 晚上提醒：今天还剩钱时，到点推一条问要不要存下。只有开关和几点。
+    private var evening: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("settings.evening").font(.headline)
+                Group {
+                    if notificationsDenied {
+                        Button("settings.evening.denied") {
+                            if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+                        }
+                        .buttonStyle(.plain)
+                        .underline()
+                        .accessibilityIdentifier("settings-evening-denied")
+                    } else {
+                        Text("settings.evening.value")
+                    }
+                }
+                .font(.subheadline.weight(.medium)).opacity(0.6)
+                .lineLimit(2)
+                .minimumScaleFactor(0.75)
+            }
+            Spacer(minLength: 4)
+            if eveningOn {
+                DatePicker("settings.evening.time", selection: eveningTime, displayedComponents: .hourAndMinute)
+                    .labelsHidden()
+                    .accessibilityIdentifier("settings-evening-time")
+            }
+            Toggle("settings.evening", isOn: Binding { eveningOn } set: { turnEvening($0) })
+                .labelsHidden()
+                .accessibilityIdentifier("settings-evening")
+        }
+        .padding(.leading, 18)
+        .padding(.trailing, 14)
+        .padding(.vertical, 10)
+        .frame(minHeight: 64)
+        .background { RoundedRectangle(cornerRadius: 18, style: .continuous).fill(skin.palette.ink(scheme).opacity(0.06)) }
+    }
+
+    /// 几点提醒，换成今天的那个时刻给时间选择器用。只看时和分。
+    private var eveningTime: Binding<Date> {
+        Binding {
+            Calendar.current.date(bySettingHour: eveningMinutes / 60, minute: eveningMinutes % 60, second: 0, of: .now) ?? .now
+        } set: { date in
+            let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
+            eveningMinutes = (parts.hour ?? 21) * 60 + (parts.minute ?? 0)
+        }
+    }
+
+    /// 打开时先问能不能发通知，不让发就不打开，下面那行写去系统设置。关上不用问。
+    private func turnEvening(_ on: Bool) {
+        guard on else { return eveningOn = false }
+        Task {
+            let allowed = await Evening.ask()
+            notificationsDenied = !allowed
+            eveningOn = allowed
+        }
+    }
+
+    /// 进设置时看一眼：开着提醒，但后来在系统设置里把通知关了，就提示去打开。
+    private func checkNotifications() async {
+        guard eveningOn else { return }
+        notificationsDenied = await Evening.permission() == .denied
     }
 
     private func row(title: LocalizedStringKey, id: String, action: @escaping () -> Void, @ViewBuilder value: () -> Text) -> some View {

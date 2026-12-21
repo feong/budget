@@ -20,6 +20,8 @@ extension LedgerStore {
     static func change(_ body: (inout Ledger, _ today: Day, _ now: Date) -> Void) throws {
         guard let store = shared else { throw IntentTrouble.noLedger }
         let now = Date.now
-        try store.update { body(&$0, Day(now), now) }
+        let fresh = try store.update { body(&$0, Day(now), now) }.ledger
+        // 晚上提醒的「今天还剩 ¥30」跟着账变（见 `Evening`）。
+        Evening.plan(fresh, now: now)
     }
 }

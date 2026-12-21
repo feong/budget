@@ -335,6 +335,10 @@ struct CanvasView: View {
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
             budget.refresh()
         }
+        // App 开着时点了晚上提醒上的「存下」：账本在外面改了，读回来，今天的板子就锁上。
+        .onReceive(NotificationCenter.default.publisher(for: .savedFromReminder).receive(on: RunLoop.main)) { _ in
+            budget.refresh()
+        }
         .onChange(of: budget.today) {
             if ceremony == nil { focus = 0 }
             revealed = revealed.filter { $0 > budget.today }

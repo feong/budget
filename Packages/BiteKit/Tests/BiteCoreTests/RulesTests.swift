@@ -496,6 +496,22 @@ private extension Ledger {
         #expect(ledger.saved(before: today + 1).amount == each * 7 + ledger.plan(on: today)!.change(on: today))
     }
 
+    /// 晚上提醒照这个排：还剩钱的日子和剩多少。提前存下的今天、被提前用光的明天不提醒。
+    @Test func leftoversAreTheDaysWithMoneyStillToSpend() {
+        var ledger = makeLedger(today: today)
+        let each = ledger.plan(on: today)!.portion(on: today)
+        ledger.spend(2, today: today, at: now)
+        #expect(ledger.leftovers(from: today, count: 3).map(\.day) == [today, today + 1, today + 2])
+        #expect(ledger.leftovers(from: today, count: 1).first?.amount == each * 7)
+        ledger.closeEarly(today: today, at: now)
+        ledger.spend(9, today: today, at: now)
+        ledger.spend(3, today: today, at: now)
+        let left = ledger.leftovers(from: today, count: 3)
+        #expect(left.map(\.day) == [today + 2])
+        #expect(left.first?.amount == ledger.plan(on: today + 2)!.portion(on: today + 2) * 6)
+        #expect(ledger.leftovers(from: today, count: 0).isEmpty)
+    }
+
     @Test func nothingLeftMeansNothingToClose() {
         var ledger = makeLedger(today: today)
         ledger.spend(9, today: today, at: now)

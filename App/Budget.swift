@@ -38,6 +38,7 @@ final class Budget {
         do {
             ledger = try store.read()
             unreadable = false
+            planEvening()
         } catch {
             unreadable = ledger.plans.isEmpty
         }
@@ -127,7 +128,13 @@ final class Budget {
         }
         ledger = fresh
         reloadWidgets()
+        planEvening()
         return result
+    }
+
+    /// 按现在的账重排晚上的提醒（`Evening`）。账一改、设置里开关或改时刻时都要排一次。
+    func planEvening() {
+        Evening.plan(ledger, now: clock.now)
     }
 
     @ObservationIgnored private var widgetsDue: Task<Void, Never>?

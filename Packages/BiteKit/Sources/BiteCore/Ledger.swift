@@ -269,6 +269,14 @@ public struct Ledger: Equatable, Codable, Sendable {
         return true
     }
 
+    /// 从 `start` 起 `count` 天里，照现在的账哪几天还剩钱、剩多少。晚上提醒「今天还剩 ¥30，存下来吗？」照这个提前排好。
+    /// 提前存下了、花完了、被提前用光了的日子不在里面。以后的日子按没再花算，账一改就要重排。
+    public func leftovers(from start: Day, count: Int) -> [(day: Day, amount: Decimal)] {
+        (0..<max(count, 0)).map { start + $0 }.compactMap { day in
+            usable(on: day) > 0 ? (day, leftAmount(on: day)) : nil
+        }
+    }
+
     /// `start` 到 `end`（不含）之间提前存下的几天一共存下多少，含那几天的零头。零点结算的动画不再播这几天，提前存的时候已经播过了。
     public func closedEarlySaving(since start: Day, before end: Day) -> (portions: Int, amount: Decimal) {
         (closedEarly ?? [:]).keys.filter { $0 >= start && $0 < end }.reduce(into: (portions: 0, amount: Decimal(0))) { total, day in

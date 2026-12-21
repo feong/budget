@@ -235,6 +235,16 @@ final class StoreTests: XCTestCase {
         expect("9 份，¥1,935")
     }
 
+    /// 设置最后一行是晚上提醒：默认关着，关着时不显示几点。打开要系统同意发通知，测试里不去点。
+    func testTheEveningReminderStartsOff() {
+        launch()
+        openSettings()
+        let toggle = app.switches["settings-evening"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertEqual(toggle.value as? String, "0")
+        XCTAssertFalse(app.datePickers["settings-evening-time"].exists)
+    }
+
     /// 设置里换货币：从右边推进来一页，点一种就换上回到设置。只换符号，数目不变，今天的板子也跟着换。
     func testTheCurrencyCanBeChangedFromSettings() {
         launch()
