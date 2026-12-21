@@ -342,6 +342,14 @@ public struct Ledger: Equatable, Codable, Sendable {
     /// 一次花钱常常要连着点好几份。连着点：每份离上一份不到这么多秒，就算同一次。
     public static let purchaseGap: TimeInterval = 60
 
+    /// 这一天的份一份不剩、在前面的日子就被提前点掉了：最近那次是哪天点的（按 `timeZone`）。
+    /// 存放处明细不再给这天写「存下」，写「这天的钱已在 12月19日 提前用掉」（12-21 Feong）。
+    /// 还剩着份、提前存下了、或者没有一份是在前面的日子点的，是 nil。
+    public func usedUpEarlier(_ day: Day, in timeZone: TimeZone = .current) -> Day? {
+        guard portions(on: day) > 0, left(on: day) == 0, !isClosedEarly(day) else { return nil }
+        return moments(on: day).map { Day($0.at, in: timeZone) }.filter { $0 < day }.max()
+    }
+
     /// 某一天的份是在哪几次花掉的，从早到晚。连着点的几份合成一次（见 `purchaseGap`）。
     /// 提前用掉的那几份记的是真正点下去的时刻，可能在前面的日子。
     public func purchases(on day: Day) -> [Purchase] {

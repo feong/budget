@@ -72,6 +72,22 @@ import Testing
         #expect(ledger.left(on: today + 1) == 6)
     }
 
+    /// 一天的份在前面的日子就被提前点光了：知道是哪天点的，存放处不再给它写「存下」（12-21 Feong）。
+    @Test func daysSpentAheadKnowWhenTheyWereUsed() {
+        var ledger = fromFirst()
+        let earlier = Day(2026, 12, 14)
+        // 14 日一下用掉了 14 到 16 日的份，和 17 日的前 3 份。
+        ledger.spend(30, today: earlier, at: noon(earlier))
+        #expect(ledger.usedUpEarlier(earlier, in: utc) == nil, "14 日的份是当天点的")
+        #expect(ledger.usedUpEarlier(earlier + 1, in: utc) == earlier)
+        #expect(ledger.usedUpEarlier(today, in: utc) == earlier)
+        #expect(ledger.usedUpEarlier(today + 1, in: utc) == nil, "17 日还剩着份")
+        // 16 日又点光了 17 日剩下的：17 日最近一次是 16 日点的。
+        ledger.spend(6, today: today, at: noon(today))
+        #expect(ledger.usedUpEarlier(today + 1, in: utc) == today)
+        #expect(ledger.usedUpEarlier(today + 2, in: utc) == nil, "18 日还没动")
+    }
+
     @Test func coversTheWholeMonth() {
         let days = month(fromFirst())
         #expect(days.count == 31)

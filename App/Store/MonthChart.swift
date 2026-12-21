@@ -265,6 +265,10 @@ struct DayDetail: View {
     static func headline(_ day: DayMoney, ledger: Ledger, currency: String) -> Text {
         if let left = day.left {
             Text("store.day.left.amount \(left.money(currency))")
+        } else if let net = day.net, net >= 0, let early = ledger.usedUpEarlier(day.day) {
+            // 这天的钱早在前面的日子提前用掉了：不写「存下」（按点下去的那天算，这天几乎没花，会写成存下了一整天），
+            // 写是哪天用掉的。多花的那笔记在那天（12-21 Feong）。这天自己又提前用了以后的、多花了的，照旧写多花了。
+            Text("store.day.usedEarlier \(Text(early.utcDate, format: Date.FormatStyle(timeZone: .gmt).month().day()))")
         } else if let net = day.net {
             // 和曲线一样，按那天点下去花的算。一次用掉了以后几天的，这天就是多花了。
             net < 0 ? Text("store.day.over.amount \((-net).money(currency))") : Text("store.day.saved.amount \(net.money(currency))")

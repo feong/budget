@@ -1422,6 +1422,23 @@
         }
       }
     },
+    "store.day.usedEarlier %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spent ahead on %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这天的钱已在 %@ 提前用掉"
+          }
+        }
+      }
+    },
     "store.chart": {
       "extractionState": "manual",
       "localizations": {
