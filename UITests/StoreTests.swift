@@ -68,6 +68,18 @@ final class StoreTests: XCTestCase {
         XCTAssertTrue(board.comesUp())
         XCTAssertFalse(total.isHittable)
         expect("9 份，¥189")
+
+        // 看着明天进存放处，滑回来还是明天，不换回今天。
+        for index in 0..<9 { wedge(index).tap() }
+        expect("0 份，¥0")
+        app.buttons["next-day"].tap()
+        wedge(4).tap()
+        expect("8 份，¥168")
+        bottom.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+        XCTAssertTrue(total.comesUp())
+        app.swipeDown()
+        XCTAssertTrue(board.comesUp())
+        expect("8 份，¥168")
     }
 
     /// 曲线上点一天，曲线上面那块写那天的明细：大字是那天存下多少（还没过完的今天是还剩多少），下面小字是几点花了多少，

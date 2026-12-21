@@ -663,9 +663,9 @@ struct CanvasView: View {
     }
 
     /// 在今天和存放处之间走一段：松手、被打断、点按钮都走这里，都从镜头现在的位置出发。
+    /// 看着哪天进的存放处，回来还是那天，不换回今天（12-21 Feong：提前用了几天，回来又得再找能花的那天）。
     private func move(to next: Screen) {
         goHome?.cancel()
-        if next == .store && focus != 0 { withAnimation(Motion.camera) { focus = 0 } }
         storeReady = true
         screen = next
         rise.go(to: next == .store ? 1 : 0)
@@ -681,10 +681,7 @@ struct CanvasView: View {
         if screen == .settings && (next == .editMoney || next == .editCount || next == .currency) { return dive(to: next) }
         if diving && next == .settings { return surface() }
         goHome?.cancel()
-        withAnimation(Motion.camera) {
-            if next == .store { focus = 0 }
-            screen = next
-        }
+        withAnimation(Motion.camera) { screen = next }
     }
 
     // MARK: 存放处和设置之间
