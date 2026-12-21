@@ -50,6 +50,9 @@ public struct Ledger: Equatable, Codable, Sendable {
     /// 不等零点、提前把剩下的存进存放处的日子，和存进去的时刻。那天剩下的从这时起就算存下，不能再花。
     /// 旧账本里没有这一项，所以是可选的。
     public private(set) var closedEarly: [Day: Date]?
+    /// 最近一次回退的时刻。回退按钮退过一步以后再留一会儿，好接着往回退（见 `undoEnds(today:)`）。
+    /// 旧账本里没有这一项，所以是可选的。
+    public private(set) var lastUndo: Date?
 
     public init() {}
 
@@ -197,16 +200,37 @@ public struct Ledger: Equatable, Codable, Sendable {
     }
 
     /// 回退一步：把最近花掉的那份放回去，或者把今天提前存进去的取回来。返回退了哪一步，没有可退的返回 nil。
+    /// 给了 `now` 就记下这一刻，回退按钮从这时起再留 `undoWindow` 秒，连着点几下能一路退回去。
     @discardableResult
-    public mutating func undo(today: Day) -> Step? {
-        switch lastStep(today: today) {
-        case .spend(let slot)?:
-            return putBack(slot, today: today) ? .spend(slot) : nil
-        case .close(let day)?:
-            return reopen(today: day) ? .close(day) : nil
-        case nil:
-            return nil
+    public mutating func undo(today: Day, at now: Date? = nil) -> Step? {
+        let step: Step? = switch lastStep(today: today) {
+        case .spend(let slot)?: putBack(slot, today: today) ? Step.spend(slot) : nil
+        case .close(let day)?: reopen(today: day) ? Step.close(day) : nil
+        case nil: nil
         }
+        if step != nil, let now { lastUndo = now }
+        return step
+    }
+
+    /// 回退按钮只在刚动过账的一小会儿里出现：刚花掉一份、刚提前存下，或者刚退过一步，过了这么多秒就收起来。
+    /// 很久以后再点到它多半是误触（12-21 Feong）。
+    public static let undoWindow: TimeInterval = 10
+
+    /// 回退按钮到什么时候收起来：最近一步（花掉一份或提前存下）的时刻和最近一次回退，取晚的那个，再加 `undoWindow`。
+    /// 没有可退的是 nil。
+    public func undoEnds(today: Day) -> Date? {
+        let at: Date? = switch lastStep(today: today) {
+        case .spend(let slot)?: spent[slot.day]?[slot.index]
+        case .close(let day)?: closedEarly?[day]
+        case nil: nil
+        }
+        guard let at else { return nil }
+        return max(at, lastUndo ?? at).addingTimeInterval(Self.undoWindow)
+    }
+
+    /// 现在回退按钮在不在。
+    public func canUndo(today: Day, now: Date) -> Bool {
+        undoEnds(today: today).map { now < $0 } ?? false
     }
 
     // MARK: 提前存下

@@ -100,8 +100,11 @@ struct Glance {
         return nil
     }
 
-    /// 回退按钮在不在：最近花掉了一份，或者今天提前存下了。
-    var canUndo: Bool { ledger.lastStep(today: today) != nil }
+    /// 回退按钮在不在：和 App 里一样，只在刚花掉一份、刚提前存下或刚退过一步的十秒里（`Ledger.undoWindow`）。
+    var canUndo: Bool { ledger.canUndo(today: today, now: now) }
+
+    /// 回退按钮什么时候收起来，那时候要重画。
+    var undoEnds: Date? { ledger.undoEnds(today: today).flatMap { $0 > now ? $0 : nil } }
     /// 回退按钮的旁白：退一份，还是取回今天提前存下的。
     var undoLabel: LocalizedStringKey {
         if case .close? = ledger.lastStep(today: today) { "undo.reopen" } else { "undo" }

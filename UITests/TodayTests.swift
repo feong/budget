@@ -67,6 +67,29 @@ final class TodayTests: XCTestCase {
         XCTAssertFalse(undo.waitForExistence(timeout: 1), "退完了按钮就收起来")
     }
 
+    /// 回退按钮只在刚花完的十秒里出现：过了时间、去过存放处，都收起来，免得很久以后误点（12-21 Feong）。
+    func testTheButtonOnlyStaysForAMomentAfterSpending() {
+        launch()
+        wedge(2).tap()
+        expect("8 份，¥168")
+        XCTAssertTrue(undo.waitForExistence(timeout: 3), "刚花完能退")
+        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: undo)
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 15), .completed, "过了十秒收起来")
+        expect("8 份，¥168", "收起来不是退回去")
+        wedge(5).tap()
+        expect("7 份，¥147")
+        XCTAssertTrue(undo.waitForExistence(timeout: 3), "又花了一份，按钮又出来")
+        undo.tap()
+        expect("8 份，¥168")
+        XCTAssertTrue(undo.exists, "刚退过一步，还能接着退")
+        app.buttons["store"].tap()
+        XCTAssertTrue(app.buttons["store-close"].comesUp())
+        app.buttons["store-close"].tap()
+        XCTAssertTrue(board.waitForExistence(timeout: 3))
+        XCTAssertFalse(undo.waitForExistence(timeout: 1), "离开过今天这一页，回来就收起来了")
+        expect("8 份，¥168")
+    }
+
     /// 数字下面写着一份多少钱。连着点的几份算一次，写着这一次花了多少；回退一份就少一份的钱，全退完就收起来。
     func testShowsWhatOnePortionCostsAndWhatThisTimeCost() {
         launch()

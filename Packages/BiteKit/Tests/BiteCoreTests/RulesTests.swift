@@ -578,3 +578,63 @@ private extension Ledger {
         #expect(ledger.plan(on: Day(2027, 2, 3))?.dailyAmount(on: Day(2027, 2, 3)) == Decimal(6200) / 28)
     }
 }
+
+/// 回退按钮只在刚动过账的十秒里出现，过了很久再点到多半是误触（12-21 Feong）。
+@Suite struct UndoWindowTests {
+    let today = Day(2026, 12, 16)
+    let window = Ledger.undoWindow
+
+    @Test func theButtonStaysOnlyForAMomentAfterSpending() {
+        var ledger = makeLedger(today: today)
+        #expect(ledger.undoEnds(today: today) == nil, "还没花过，没有可退的")
+        #expect(!ledger.canUndo(today: today, now: now))
+        ledger.spend(1, today: today, at: now)
+        #expect(ledger.canUndo(today: today, now: now))
+        #expect(ledger.canUndo(today: today, now: now.addingTimeInterval(window - 1)))
+        #expect(!ledger.canUndo(today: today, now: now.addingTimeInterval(window + 1)), "过了十秒收起来")
+        // 过了很久又花一份，从这一份重新算。
+        let later = now.addingTimeInterval(3600)
+        ledger.spend(1, today: today, at: later)
+        #expect(ledger.canUndo(today: today, now: later.addingTimeInterval(1)))
+    }
+
+    /// 退过一步以后再留十秒，连着点能一路往回退；哪怕前面那几份是很久以前花的。
+    @Test func undoingKeepsTheButtonForTheNextOne() {
+        var ledger = makeLedger(today: today)
+        ledger.spend(2, today: today, at: now)
+        let later = now.addingTimeInterval(5)
+        ledger.spend(1, today: today, at: later)
+        let undoAt = later.addingTimeInterval(8)
+        #expect(ledger.undo(today: today, at: undoAt) == .spend(Slot(today, 2)))
+        #expect(ledger.lastUndo == undoAt)
+        #expect(ledger.canUndo(today: today, now: undoAt.addingTimeInterval(window - 1)), "前面两份是 13 秒前花的，刚退过还在")
+        #expect(!ledger.canUndo(today: today, now: undoAt.addingTimeInterval(window + 1)))
+        // 没有可退的了，退不成也不记时刻。
+        ledger.undo(today: today, at: undoAt.addingTimeInterval(1))
+        ledger.undo(today: today, at: undoAt.addingTimeInterval(2))
+        let last = ledger.lastUndo
+        #expect(ledger.undo(today: today, at: undoAt.addingTimeInterval(3)) == nil)
+        #expect(ledger.lastUndo == last)
+        #expect(ledger.undoEnds(today: today) == nil)
+    }
+
+    /// 提前存下也一样：刚存下的十秒里能取回来，过了就收起来。
+    @Test func savingEarlyCountsAsAStep() {
+        var ledger = makeLedger(today: today)
+        ledger.closeEarly(today: today, at: now)
+        #expect(ledger.lastStep(today: today) == .close(today))
+        #expect(ledger.canUndo(today: today, now: now.addingTimeInterval(window - 1)))
+        #expect(!ledger.canUndo(today: today, now: now.addingTimeInterval(window + 1)))
+    }
+
+    /// 旧账本里没有最近一次回退的时刻，照样读得进来。
+    @Test func oldLedgersStillDecode() throws {
+        var ledger = makeLedger(today: today)
+        ledger.spend(1, today: today, at: now)
+        let data = try JSONEncoder().encode(ledger)
+        #expect(!String(decoding: data, as: UTF8.self).contains("lastUndo"))
+        ledger.undo(today: today, at: now)
+        let back = try JSONDecoder().decode(Ledger.self, from: JSONEncoder().encode(ledger))
+        #expect(back.lastUndo == now)
+    }
+}

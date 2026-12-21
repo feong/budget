@@ -9,7 +9,7 @@ struct PutBack: AppIntent {
     static let isDiscoverable = false
 
     func perform() async throws -> some IntentResult {
-        try LedgerStore.change { ledger, today, _ in ledger.undo(today: today) }
+        try LedgerStore.change { ledger, today, now in ledger.undo(today: today, at: now) }
         return .result()
     }
 }

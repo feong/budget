@@ -108,9 +108,15 @@ final class Budget {
     /// 回退按钮下一下退的那一步：放回最近花掉的一份，或者取回今天提前存进去的。没有可退的就是 nil。
     var lastStep: Ledger.Step? { ledger.lastStep(today: today) }
 
-    /// 回退一步：把最近花掉的那份放回去，或者把今天提前存进去的取回来。
+    /// 回退按钮到什么时候收起来（`Ledger.undoEnds`）。没有可退的是 nil。跟着时间变的那一下要画布自己到点再看一次。
+    var undoEnds: Date? { ledger.undoEnds(today: today) }
+
+    /// 现在回退按钮在不在：刚花完、刚存下或刚退过一步的 `Ledger.undoWindow` 秒里。
+    var canUndo: Bool { ledger.canUndo(today: today, now: clock.now) }
+
+    /// 回退一步：把最近花掉的那份放回去，或者把今天提前存进去的取回来。记下这一刻，按钮再留一会儿好接着退。
     func undo() {
-        change { [today] in $0.undo(today: today) }
+        change { [today, now = clock.now] in $0.undo(today: today, at: now) }
     }
 
     @discardableResult

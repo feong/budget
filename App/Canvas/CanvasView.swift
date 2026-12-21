@@ -30,6 +30,10 @@ struct CanvasView: View {
     @State private var undone = 0
     /// 这一次连着花的到点了（最后一份过了一分钟）就加一，让数字下面那行再看一次。账没变，画面不会自己重算。
     @State private var purchaseCheck = 0
+    /// 回退按钮到点收起时让画面重看一次（见 `reading` 里的 `.task(id: budget.undoEnds)`）。
+    @State private var undoCheck = 0
+    /// 离开今天这一页、或者退到后台时，回退按钮那一刻的收起时间。再花一份或退一步，收起时间就换了，按钮照样出来。
+    @State private var undoPutAway: Date?
     /// 设置的最后一步正在试的分法。今天的橘子先按它来画，点"开始"后还是同一个橘子。
     @State private var draft: Plan?
     /// 设置最后一步正在试的皮肤。点"开始"时才记进账本。
@@ -318,7 +322,7 @@ struct CanvasView: View {
         .ignoresSafeArea(.keyboard)
         .onChange(of: phase) { _, phase in
             guard phase == .active else {
-                if phase == .background { backgrounded = true }
+                if phase == .background { backgrounded = true; putUndoAway() }
                 return budget.sendWidgets()
             }
             budget.refresh()
@@ -342,7 +346,7 @@ struct CanvasView: View {
             land()
         }
         // 在存放处、设置里，或者正挑皮肤时跨过了零点：回到今天再播。
-        .onChange(of: screen == .today && !picking) { _, back in if back { beginNewDay() } }
+        .onChange(of: screen == .today && !picking) { _, back in if back { beginNewDay() } else { putUndoAway() } }
         .onChange(of: shaking, initial: true) { _, now in
             if let now { tilt.begin(Skins.skin(now.skin), count: now.count) } else { tilt.end() }
         }
@@ -1102,7 +1106,7 @@ struct CanvasView: View {
     /// 回退一份：最近花掉的那份回到原处。它在以后的某天时，镜头先过去，看着它回来，停一会儿再回今天。
     /// 最近一步是提前存下的话，退的是它：存进去的几份从罐口原路飞回今天的板子上，今天又能花了。
     private func undo() {
-        guard !paging, let step = budget.lastStep else { return }
+        guard !paging, undoShown, let step = budget.lastStep else { return }
         guard case .spend(let last) = step else {
             closingRun?.cancel()
             if lidOpen { withAnimation(Motion.close) { lidOpen = false } }
@@ -1168,6 +1172,12 @@ struct CanvasView: View {
             guard lastMonth != nil else { return }
             try? await Task.sleep(for: .seconds(4))
             if !Task.isCancelled { withAnimation(.easeOut(duration: 0.3)) { lastMonth = nil } }
+        }
+        // 刚花完、刚退过的那一小会儿过了，回退按钮收起来。又花了、退了一份，收起时间就变了，重新等。
+        .task(id: budget.undoEnds) {
+            guard let ends = budget.undoEnds else { return }
+            try? await Task.sleep(for: .seconds(max(0, budget.seconds(until: ends)) + 0.05))
+            if !Task.isCancelled { undoCheck += 1 }
         }
         // 最后一份过了一分钟，到点再看一次，那一行就收起来。又花了、退了一份，账一变就重新等。
         .task(id: budget.currentPurchase?.ends) {
@@ -1250,9 +1260,23 @@ struct CanvasView: View {
         .animation(Motion.camera, value: shown)
     }
 
-    /// 数字旁边的回退按钮：点一下，最近花掉的那份放回去，再点再退一份。没有可回退的就不出现，地方照样留着。
+    /// 回退按钮在不在：刚花完、刚提前存下或刚退过一步的十秒里（`Ledger.undoWindow`），还没离开过今天这一页、没退到后台。
+    /// 过了很久再点到它多半是误触，所以过时就收起来（12-21 Feong）。
+    private var undoShown: Bool {
+        _ = undoCheck
+        guard ceremony == nil, budget.canUndo, let ends = budget.undoEnds else { return false }
+        return ends != undoPutAway
+    }
+
+    /// 离开今天这一页或者退到后台：回退按钮收起来，回来也不再出现，直到又花了一份或者存下。
+    private func putUndoAway() {
+        undoPutAway = budget.undoEnds
+    }
+
+    /// 数字旁边的回退按钮：点一下，最近花掉的那份放回去，再点再退一份。只在刚花完的一小会儿里出现（`undoShown`），
+    /// 不出现时地方照样留着。
     private func undoButton(_ ink: Color) -> some View {
-        let step = budget.lastStep, shown = step != nil && ceremony == nil
+        let step = budget.lastStep, shown = undoShown
         let reopen: Bool = if case .close? = step { true } else { false }
         return ZStack {
             if shown {

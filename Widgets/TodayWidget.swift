@@ -22,7 +22,7 @@ struct DayEntry: TimelineEntry {
     let ledger: Ledger?
 }
 
-/// 时间线：现在一条；这一次花钱的一分钟过了再一条（「这一次花了」收起来）；后面三个零点各一条，
+/// 时间线：现在一条；这一次花钱的一分钟过了再一条（「这一次花了」收起来）；回退按钮的十秒过了再一条；后面三个零点各一条，
 /// 不打开 App 也会换日。排到头了再来要新的。账本改了（App 里，或者小组件上的按钮）会马上重排。
 struct Days: TimelineProvider {
     func placeholder(in context: Context) -> DayEntry {
@@ -46,7 +46,10 @@ struct Days: TimelineProvider {
         }
         let today = Day(now)
         var dates = [now] + (1...3).map { (today + $0).start() }
-        if let ends = Glance(ledger, at: now).purchaseEnds { dates.append(ends) }
+        let glance = Glance(ledger, at: now)
+        if let ends = glance.purchaseEnds { dates.append(ends) }
+        // 回退按钮过了十秒收起来。
+        if let ends = glance.undoEnds { dates.append(ends) }
         completion(Timeline(entries: dates.sorted().map { DayEntry(date: $0, ledger: ledger) }, policy: .atEnd))
     }
 
