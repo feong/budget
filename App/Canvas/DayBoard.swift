@@ -66,7 +66,7 @@ struct DayBoard: View, Equatable {
             guard !touching else { return }
             Task { if !self.touching, !held.isEmpty { finish(.ignored, moved: 0) } }
         }
-        .modifier(Taps(held: held.count, gone: gone.count, returned: returned, active: active))
+        .modifier(Taps(held: held.count, gone: gone.count, returned: returned, active: active, ahead: day > budget.today))
         .accessibilityElement()
         .accessibilityLabel("board.label")
         // 提前存下了的一天，剩下的已经抛进存放处，读 0 份。
@@ -234,16 +234,21 @@ struct DayBoard: View, Equatable {
 }
 
 /// 手感：按住时轻轻一格，花掉时一下，放回时轻一点。
+/// 花的是以后的日子（提前用）时，按住那格和花掉那下都换成重的，不看屏幕也知道在提前用（12-21 Feong）。
 private struct Taps: ViewModifier {
     var held: Int
     var gone: Int
     var returned: Int
     var active: Bool
+    /// 这块板子是今天以后的日子。
+    var ahead: Bool
 
     func body(content: Content) -> some View {
         content
-            .sensoryFeedback(.selection, trigger: held) { old, new in new > 0 && new != old }
-            .sensoryFeedback(.impact(flexibility: .soft), trigger: gone) { old, new in active && new > old }
+            .sensoryFeedback(.selection, trigger: held) { old, new in !ahead && new > 0 && new != old }
+            .sensoryFeedback(.impact(weight: .medium, intensity: 0.8), trigger: held) { old, new in ahead && new > 0 && new != old }
+            .sensoryFeedback(.impact(flexibility: .soft), trigger: gone) { old, new in !ahead && active && new > old }
+            .sensoryFeedback(.impact(weight: .heavy), trigger: gone) { old, new in ahead && active && new > old }
             .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: returned)
     }
 }
