@@ -98,7 +98,7 @@ final class StoreTests: XCTestCase {
         chart.coordinate(withNormalizedOffset: CGVector(dx: 14.0 / 30, dy: 0.75)).tap()
         let list = app.descendants(matching: .any)["day-purchases"]
         XCTAssertTrue(list.waitForExistence(timeout: 3))
-        XCTAssertTrue(list.staticTexts["存下 ¥147"].exists)
+        XCTAssertTrue(list.staticTexts["存下 ¥147"].waitForExistence(timeout: 3))
         XCTAssertTrue(list.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH '12:00' AND label CONTAINS '¥42'")).firstMatch.exists)
         XCTAssertTrue(app.buttons["month-previous"].isHittable, "明细不挡着上面的月份")
         snapshot("day-purchases")
@@ -128,12 +128,14 @@ final class StoreTests: XCTestCase {
         let chart = app.descendants(matching: .any)["month-chart"]
         XCTAssertTrue(chart.waitForExistence(timeout: 3))
         XCTAssertFalse(app.descendants(matching: .any)["day-2026-12-15"].exists, "月历去掉了")
+        // 一进来就停在今天，上面那块是今天的明细（12-21 Feong）。
+        let list = app.descendants(matching: .any)["day-purchases"]
+        XCTAssertTrue(list.staticTexts["还剩 ¥147"].waitForExistence(timeout: 3), "默认停在今天")
+        XCTAssertFalse(app.staticTexts["按住曲线看每一天"].exists)
         // 账从 12 月 1 日开始：过完的日子累计存下的，和最上面一共存下的一样。
         let saved = total.label.components(separatedBy: "，").first?.replacingOccurrences(of: "一共存下 ", with: "") ?? ""
         chart.coordinate(withNormalizedOffset: CGVector(dx: 14.0 / 30, dy: 0.75)).tap()
-        let list = app.descendants(matching: .any)["day-purchases"]
-        XCTAssertTrue(list.waitForExistence(timeout: 3))
-        XCTAssertTrue(list.staticTexts["累计 " + saved].exists, saved)
+        XCTAssertTrue(list.staticTexts["累计 " + saved].waitForExistence(timeout: 3), saved)
 
         // 还没到的 20 日只有能花多少（9 份每份 21，零头攒到 31 日）。
         chart.coordinate(withNormalizedOffset: CGVector(dx: 19.0 / 30, dy: 0.75)).tap()

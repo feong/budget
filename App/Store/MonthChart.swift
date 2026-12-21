@@ -10,7 +10,8 @@ import SwiftUI
 ///
 /// 从今天往上拉进存放处时，线跟着镜头从左往右画出来，松手停在哪画到哪；停稳在存放处时，今天那个点轻轻跳一下。
 /// 手指按住左右划，曲线上面那块跟着写那天的明细（`DayDetail`：存下多少、累计多少、几点花了多少、那天的皮肤）。
-/// 松手后停在那天，再按别的日子就换过去，点一下停着的那天就收起；翻月份、回到今天也收起。
+/// 松手后停在那天，再按别的日子就换过去，点一下停着的那天就收起。
+/// 进存放处时默认停在今天（12-21 Feong），上面那块直接是今天的明细；回到今天、停稳以后又放回今天。翻到别的月份时什么都不停着。
 /// 原来是松手才弹出一个小框（12-19 改掉：框的箭头对不准那天，开着框时点别的日子只是关框，还挡住上面的月份）。
 /// 在这里竖着拖照常是回今天：一竖着走，就不再算划曲线，停着的那天也照旧。
 struct MonthChart: View {
@@ -28,12 +29,29 @@ struct MonthChart: View {
     static let shortest: CGFloat = 64
     static let tallest: CGFloat = 170
 
-    /// 停着的那天，上面那块写它的明细。
+    /// 停着的那天，上面那块写它的明细。一开始停在今天（看的是这个月时）。
     @State private var selected: Day?
     /// 这一下按下去时停着的是哪天：只是点一下停着的那天，就收起；竖着拖走了，放回这一天。按下去以前是 nil。
     @State private var pressed: Press?
     /// 旁白一格一格读到的那天。
     @State private var spoken: Day?
+
+    init(ledger: Ledger, days: [DayMoney], today: Day, first: Day, currency: String, ink: Color, mark: Color, rise: Track) {
+        self.ledger = ledger
+        self.days = days
+        self.today = today
+        self.first = first
+        self.currency = currency
+        self.ink = ink
+        self.mark = mark
+        self.rise = rise
+        _selected = State(initialValue: Self.home(days, today: today))
+    }
+
+    /// 默认停着的那天：这个月就是今天，别的月份什么都不停。
+    static func home(_ days: [DayMoney], today: Day) -> Day? {
+        days.contains { $0.day == today } ? today : nil
+    }
 
     private struct Press: Equatable {
         var before: Day?
@@ -88,8 +106,9 @@ struct MonthChart: View {
             .accessibilityIdentifier("month-chart")
             DayMarks(length: length, first: first, ink: ink)
         }
-        .sensoryFeedback(.selection, trigger: selected) { _, now in now != nil }
-        .modifier(Clearing(rise: rise, selected: $selected))
+        // 只在手指按着换日子时轻轻一格；默认停回今天时不震。
+        .sensoryFeedback(.selection, trigger: selected) { _, now in now != nil && pressed != nil }
+        .modifier(Clearing(rise: rise, selected: $selected, home: Self.home(days, today: today)))
     }
 
     /// 旁白读的一天：日期和那天的数。
@@ -143,13 +162,15 @@ struct MonthChart: View {
     }
 }
 
-/// 回到今天、停稳以后，停着的那天收起，下次进来曲线上什么都没停着。单独放在这里，镜头开始走、停下时不牵动整条曲线。
+/// 回到今天、停稳以后，停着的那天放回默认的今天，下次进来还是先看到今天。单独放在这里，镜头开始走、停下时不牵动整条曲线。
 private struct Clearing: ViewModifier {
     var rise: Track
     @Binding var selected: Day?
+    /// 默认停着的那天：这个月是今天，别的月份是 nil。
+    var home: Day?
 
     func body(content: Content) -> some View {
-        content.onChange(of: !rise.moving && rise.end == 0) { _, home in if home { selected = nil } }
+        content.onChange(of: !rise.moving && rise.end == 0) { _, back in if back { selected = home } }
     }
 }
 
