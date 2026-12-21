@@ -4,7 +4,7 @@ import Foundation
 public struct MonthRecap: Hashable, Sendable {
     /// 上个月的 1 号。
     public var month: Day
-    /// 上个月存进罐子的钱，含每天的零头，和换月时那一行「12月一共存下」是同一个数。
+    /// 上个月存进罐子的钱（零头并在每天最后一份里），和换月时那一行「12月一共存下」是同一个数。
     public var saved: Decimal
     /// 上个月有几天还没到就被提前用过：那天的份里，至少有一份是在前面的日子点掉的。
     public var daysAhead: Int

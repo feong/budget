@@ -87,9 +87,26 @@ public struct Ledger: Equatable, Codable, Sendable {
         whole - (spent[day]?.keys.count { $0 < whole } ?? 0)
     }
 
-    /// 这一天还能花多少钱。提前存下了就是 0，存下的算在 `saved(since:before:)` 里。
+    /// 这一天还能花多少钱，含并进最后一份的零头。提前存下了就是 0，存下的算在 `saved(since:before:)` 里。
     public func leftAmount(on day: Day) -> Decimal {
-        Decimal(usable(on: day)) * (plan(on: day)?.portion(on: day) ?? 0)
+        guard let plan = plan(on: day) else { return 0 }
+        return Self.kept(usable(on: day), on: day, plan: plan)
+    }
+
+    /// 那天下一份要花掉的是多少钱：平时是一份的钱，只剩最后一份时含零头。一份都不剩是 0。
+    public func nextPortion(on day: Day) -> Decimal {
+        guard let plan = plan(on: day) else { return 0 }
+        let left = usable(on: day)
+        return left > 0 ? Self.kept(left, on: day, plan: plan) - Self.kept(left - 1, on: day, plan: plan) : 0
+    }
+
+    /// 那天还剩 `left` 份时，剩下的这几份一共多少钱。
+    ///
+    /// 零头并进那天的最后一份（12-21 Feong）。「最后一份」不看是第几个位置，看是不是那天剩下的最后一份：
+    /// 还剩着份时，零头总在剩下的里面；花掉的那边，零头算在把那天花完的那一份上（见 `amount(of:)`）。
+    /// 分不出份的日子（一份都不到）整个日额就是零头，只能算存下，所以 `whole` 是 0 时也加上。
+    static func kept(_ left: Int, on day: Day, plan: Plan) -> Decimal {
+        Decimal(left) * plan.portion(on: day) + (left > 0 || plan.portions(on: day) == 0 ? plan.change(on: day) : 0)
     }
 
     // MARK: 花和放回
@@ -280,13 +297,13 @@ public struct Ledger: Equatable, Codable, Sendable {
         }
     }
 
-    /// `start` 到 `end`（不含）之间提前存下的几天一共存下多少，含那几天的零头。零点结算的动画不再播这几天，提前存的时候已经播过了。
+    /// `start` 到 `end`（不含）之间提前存下的几天一共存下多少。零点结算的动画不再播这几天，提前存的时候已经播过了。
     public func closedEarlySaving(since start: Day, before end: Day) -> (portions: Int, amount: Decimal) {
         (closedEarly ?? [:]).keys.filter { $0 >= start && $0 < end }.reduce(into: (portions: 0, amount: Decimal(0))) { total, day in
             guard let plan = self.plan(on: day) else { return }
             let kept = self.left(on: day)
             total.portions += kept
-            total.amount += Decimal(kept) * plan.portion(on: day) + plan.change(on: day)
+            total.amount += Self.kept(kept, on: day, plan: plan)
         }
     }
 
@@ -324,8 +341,22 @@ public struct Ledger: Equatable, Codable, Sendable {
     }
 
     /// 几份一共多少钱。每份按它那天一份的钱算：跨了发薪日的两天，一份不一样大。
+    /// 把那天花完的那一份含那天的零头（见 `kept(_:on:plan:)`）。
     public func amount(of slots: [Slot]) -> Decimal {
-        slots.reduce(0) { $0 + (plan(on: $1.day)?.portion(on: $1.day) ?? 0) }
+        slots.reduce(0) { $0 + amount(of: $1) }
+    }
+
+    /// 一份多少钱：一份的钱，是把那天花完的那一份就再加上零头。
+    public func amount(of slot: Slot) -> Decimal {
+        guard let plan = plan(on: slot.day) else { return 0 }
+        return plan.portion(on: slot.day) + (finishesDay(slot) ? plan.change(on: slot.day) : 0)
+    }
+
+    /// 这一份是不是把那天花完的那一份：那天的份都花掉了，它是最后点下去的。
+    func finishesDay(_ slot: Slot) -> Bool {
+        let whole = portions(on: slot.day)
+        guard slot.index < whole, let times = spent[slot.day], let at = times[slot.index], left(on: slot.day, of: whole) == 0 else { return false }
+        return !times.contains { $0.key < whole && ($0.value, $0.key) > (at, slot.index) }
     }
 
     /// 按时刻排好，离上一份不到 `purchaseGap` 的并进上一次。
@@ -370,7 +401,8 @@ public struct Ledger: Equatable, Codable, Sendable {
         day < savedEnd(today: today) && plan(on: day) != nil ? left(on: day) : nil
     }
 
-    /// 从 `start`（缺省为第一天）到昨天一共存下多少，含每天的零头。
+    /// 从 `start`（缺省为第一天）到昨天一共存下多少。零头并进每天的最后一份，所以那天还剩着份才含零头，
+    /// 份都花完了零头也跟着花掉了：钱和份数总对得上（12-21 Feong）。以前的日子也按这个算，账上没另记零头。
     ///
     /// 同一种分法、同一个发薪周期里，每天几份、一份多少钱、零头多少都一样，所以一段只算一次，一天天只数还剩几份。
     /// 金额的除法很慢，每天都算的话，一年的账要算十毫秒。
@@ -383,9 +415,14 @@ public struct Ledger: Equatable, Codable, Sendable {
             var stop = min(end, plan.period(containing: day).end)
             if at + 1 < plans.count { stop = min(stop, plans[at + 1].from) }
             let whole = plan.portions(on: day)
-            let left = (day.number..<stop.number).reduce(0) { $0 + self.left(on: Day(number: $1), of: whole) }
+            var left = 0, withChange = 0
+            for number in day.number..<stop.number {
+                let kept = self.left(on: Day(number: number), of: whole)
+                left += kept
+                if kept > 0 || whole == 0 { withChange += 1 }
+            }
             portions += left
-            amount += Decimal(left) * plan.portion(on: day) + Decimal(stop - day) * plan.change(on: day)
+            amount += Decimal(left) * plan.portion(on: day) + Decimal(withChange) * plan.change(on: day)
             day = stop
         }
         return (portions, amount)

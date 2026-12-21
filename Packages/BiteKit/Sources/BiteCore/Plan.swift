@@ -85,7 +85,8 @@ public struct Plan: Hashable, Codable, Sendable {
         }
     }
 
-    /// 除不尽的零头，当天直接存下。
+    /// 除不尽的零头。并进那天的最后一份（12-21 Feong）：最后一份比别的多这么多，所以没有单独的零头，
+    /// 存下的钱和罐子里的份数总对得上。见 `Ledger.leftAmount(on:)`、`Ledger.amount(of:)`。
     public func change(on day: Day) -> Decimal {
         dailyAmount(on: day) - Decimal(portions(on: day)) * portion(on: day)
     }
