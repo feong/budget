@@ -192,6 +192,9 @@ enum DebugLaunch {
         return Clock(offset: date.timeIntervalSinceNow)
     }
 
+    /// 用了 `-now`：时钟是假的，过它的零点要自己读一次（`CanvasView.debugMidnight`）。
+    static var faked: Bool { UserDefaults.standard.string(forKey: "now") != nil }
+
     /// 结算先停几秒。UI 测试启动后要三四秒才看得见画面，不停一下就已经播完了。
     static var hold: Double { UserDefaults.standard.double(forKey: "hold") }
 

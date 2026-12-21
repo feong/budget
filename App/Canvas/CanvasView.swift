@@ -357,18 +357,28 @@ struct CanvasView: View {
         .onReceive(NotificationCenter.default.publisher(for: .savedFromReminder).receive(on: RunLoop.main)) { _ in
             budget.refresh()
         }
-        .onChange(of: budget.today) {
-            if ceremony == nil { focus = 0 }
+        .onChange(of: budget.today) { old, new in
+            // 板子按日子认：跨过零点时镜头还看着原来那天，零点时看着今天的，现在看着的就是昨天（12-21 Feong）。
+            // 新一天那一段从这里出发，最远只留到昨天，再早的日子不摆。
+            if ceremony == nil { focus = max(old + focus - new, -1) }
             revealed = revealed.filter { $0 > budget.today }
             beginNewDay()
+            leaveOldDay()
             land()
         }
         .onAppear {
-            beginNewDay()
+            beginNewDay(fromHere: false)
             land()
         }
         // 在存放处、设置里，或者正挑皮肤时跨过了零点：回到今天再播。
-        .onChange(of: screen == .today && !picking) { _, back in if back { beginNewDay() } else { putUndoAway() } }
+        .onChange(of: screen == .today && !picking) { _, back in
+            if back {
+                beginNewDay()
+                leaveOldDay()
+            } else {
+                putUndoAway()
+            }
+        }
         .onChange(of: shaking, initial: true) { _, now in
             if let now { tilt.begin(Skins.skin(now.skin), count: now.count) } else { tilt.end() }
         }
@@ -382,6 +392,7 @@ struct CanvasView: View {
         }
         .task(id: picking) { if picking { await warmUpStores() } }
         .task(id: ceremony == nil && !budget.needsSetup) { await setUpPages() }
+        .task(id: budget.today) { await debugMidnight() }
         .alert("problem.title", isPresented: $budget.saveFailed) {
             Button("problem.ok") {}
         } message: {
@@ -407,6 +418,19 @@ struct CanvasView: View {
         }
     }
 
+    /// 调试：`-now` 用的是假时钟，跨过它的零点系统不会通知。到点自己读一次，好在模拟器里看开着 App 过零点。
+    private func debugMidnight() async {
+        #if DEBUG
+        guard DebugLaunch.faked else { return }
+        // 日子一换，这个任务就被换掉；醒早了就再等。
+        while !Task.isCancelled {
+            let left = budget.seconds(until: (budget.today + 1).start())
+            try? await Task.sleep(for: .seconds(max(left, 0) + 0.05))
+            if !Task.isCancelled { budget.refresh() }
+        }
+        #endif
+    }
+
     /// 刚打开时先只画今天，歇一会儿再摆存放处，再歇一会儿摆设置：不耽误打开，也不和设置流程、零点结算的动画抢时间。
     /// 还没摆好就要用到的，`drag`、`move`、`turn` 会马上摆。
     private func setUpPages() async {
@@ -422,12 +446,12 @@ struct CanvasView: View {
 
     private func days(side: CGFloat, in size: CGSize) -> some View {
         let settingUp = budget.needsSetup, today = budget.today
-        // 平时过去的日子不显示。新一天收昨天剩下的时候，昨天也摆出来。
+        // 平时过去的日子不显示。新一天那一段播着的时候，昨天也摆出来：有剩的收进存放处，没剩的跟着淡掉。
         // 按日子认每一块：午夜时正看着的那块原地不动，变成昨天；右边露出的明天变成今天。
-        let first = (ceremony?.dropped ?? 0) > 0 ? -1 : 0
+        let first = ceremony == nil ? 0 : -1, saving = (ceremony?.dropped ?? 0) > 0
         return ForEach((max(first, focus - 1 - leaping)...(focus + 2 + homing)).map { today + $0 }, id: \.self) { day in
             let ahead = day - today
-            DayBoard(skin: skin, day: day, side: side, active: ahead == focus && first == 0, spendable: spendable(day), draft: draft,
+            DayBoard(skin: skin, day: day, side: side, active: ahead == focus && ahead >= 0 && !saving, spendable: spendable(day), draft: draft,
                      closed: sealed(day), stow: stow(day, side: side, in: size), graze: ahead == 0 ? pasture.graze : nil,
                      longPressed: ahead == 0 ? { pickSkin() } : nil) {
                 afterSpending(on: ahead)
@@ -760,6 +784,10 @@ struct CanvasView: View {
     /// 跨过了 1 号（12-19）：每个月一个罐子。上个月的罐子装好最后几份、盖好，往左边走开，这个月的空罐子从右边进来，
     /// 份数下面那行写上个月一共存下多少；上个月的罐子以后摆在存放处的架子上（`Shelf`）。
     /// 昨天已经是这个月的（隔了几天、1 号没打开），先换罐子，这个月的几份再落进新罐子；上个月的几份跟着旧罐子走了，不再抛。
+    ///
+    /// 12-21 Feong：按昨天（旧的那天）有没有剩分开播。有剩的，不管镜头停在哪（比如正看着以后的某天），先滑回旧的那天，
+    /// 看着剩下的存进去，再滑到新的一天，旧的那天淡掉。没剩的，镜头不先回去，旧的那天直接淡掉，新的一天打开。
+    /// 之后照打开 App 的规矩：新的一天已经提前用光了，接着滑到最近还能花的那天。
     private struct Ceremony {
         /// 这次收进去几份，合并了几天，收完以后存放处里（这一期）有几份，这几天存下的钱。
         var dropped: Int
@@ -774,6 +802,8 @@ struct CanvasView: View {
         var arriving: Int
         /// 跨过了 1 号，要换罐子。
         var rollover: Rollover?
+        /// 镜头先从别的日子滑回旧的那天，滑到了再开始。
+        var approach = false
 
         var caption: Text {
             days == 1 ? Text("settle.yesterday \(dropped)") : Text("settle.days \(days) \(dropped)")
@@ -802,7 +832,8 @@ struct CanvasView: View {
     }
 
     /// 新一天第一次看到今天的画面时开始。在存放处、设置里，或者正挑皮肤时先不播，回到今天再播。
-    private func beginNewDay() {
+    /// `fromHere`：镜头从现在看着的那天滑回旧的那天。刚启动时画面还没出来，直接从旧的那天开始。
+    private func beginNewDay(fromHere: Bool = true) {
         guard ceremony == nil, screen == .today, !picking, let pending = budget.unsettled else { return }
         let ledger = budget.ledger, today = budget.today, plan = ledger.plan(on: today)
         // 什么都没存下，今天也已经在小组件上花过（不用打开）：没什么可播的，直接记下。
@@ -822,20 +853,26 @@ struct CanvasView: View {
                 arriving = ledger.saved(since: start, before: today).portions - ledger.closedEarlySaving(since: start, before: today).portions
             }
         }
-        let next = Ceremony(dropped: pending.portions, days: today - pending.since,
+        // 有存下的，镜头要在旧的那天（昨天）。已经在那里（零点时正看着今天）就不用动；手指正拖着时直接换过去。
+        let approach = pending.portions > 0 && fromHere && focus != -1 && !reduceMotion && !pan.held
+        var next = Ceremony(dropped: pending.portions, days: today - pending.since,
                             after: ledger.saved(since: start, before: today).portions,
                             amount: (ledger.saved(since: pending.since, before: today).amount - early.amount).money(currency),
                             left: ledger.isClosedEarly(today - 1) ? 0 : min(ledger.left(on: today - 1), pending.portions),
                             arriving: arriving, rollover: rollover)
-        // 不带动画：有存下的，镜头从昨天开始，罐子里要落进去的几份先藏起来。上一次落进去的不会再飞回罐口。
+        next.approach = approach
+        // 不带动画：罐子里要落进去的几份先藏起来，上一次落进去的不会再飞回罐口。
+        // 有存下的、刚启动（或减弱动态效果），镜头直接从昨天开始；没存下的，镜头留在原处。
         var quiet = Transaction()
         quiet.disablesAnimations = true
         withTransaction(quiet) {
             ceremony = next
             swap = 0
-            focus = next.dropped > 0 ? -1 : 0
+            if next.dropped > 0, !approach { focus = -1 }
             if next.arriving > 0 { landing = Arrival(count: next.arriving, down: false, falls: !reduceMotion) }
         }
+        // 镜头正看着别的日子：先滑回旧的那天，和点“‹ 今天”一样一块块滑过去，滑到了才开始抛（`Self.approachTime`）。
+        if approach { slide(to: -1) }
         ceremonyRun?.cancel()
         ceremonyRun = Task { await playNewDay() }
     }
@@ -873,11 +910,13 @@ struct CanvasView: View {
         // 盖子掀开一点就开始抛。第一份快到罐口时，罐子里接着往下落，一份份接上。
         // 最后一份进了罐口，镜头回今天；罐子里落得差不多了盖上盖子；镜头快到了，今天的打开。
         // 换月：昨天还是上个月的，落完、盖好再换罐子，换完再回今天；昨天已经是这个月的，先换罐子（`lead`），再往新罐子里抛。
-        let lead = rollover.map { $0.intoOld ? 0 : Motion.swapTime } ?? 0
+        // 镜头先滑回旧的那天的，滑到了再开始。
+        let ready = start.approach ? Self.approachTime : 0
+        let lead = ready + (rollover.map { $0.intoOld ? 0 : Motion.swapTime } ?? 0)
         let toss = lead + 0.25, fall = toss + Stow.flight * 0.85
         let thrown = toss + Stow.duration(max(start.left, start.strays)), fallen = fall + Arrival.duration(start.arriving)
         let shut = max(thrown + 0.05, fallen - 0.25)
-        let swapAt = rollover.map { $0.intoOld ? shut + 0.1 : 0 }
+        let swapAt = rollover.map { $0.intoOld ? shut + 0.1 : ready }
         let pan = swapAt.map { rollover?.intoOld == true ? $0 + 0.5 : thrown + 0.1 } ?? thrown + 0.1
         let open = max(pan + 0.35, shut)
         var steps: [(at: Double, run: () -> Void)] = [
@@ -897,6 +936,18 @@ struct CanvasView: View {
         guard await wait(open - now) else { return }
         finishNewDay()
     }
+
+    /// 跨过零点后镜头还在旧的那天，却没有要播的（还在存放处、设置里，或者新的一天已经在小组件上花过）：
+    /// 不播的时候昨天不摆出来，镜头不能停在那里，直接换到今天。
+    private func leaveOldDay() {
+        guard ceremony == nil, focus < 0 else { return }
+        var quiet = Transaction()
+        quiet.disablesAnimations = true
+        withTransaction(quiet) { focus = 0 }
+    }
+
+    /// 镜头从别的日子滑回旧的那天要等多久再开始抛：`slide` 走的是 `Motion.camera`，0.55 秒差不多停稳。
+    private static let approachTime = 0.5
 
     /// 等一会儿。被跳过了就返回 false。
     private func wait(_ seconds: Double) async -> Bool {
@@ -922,11 +973,11 @@ struct CanvasView: View {
         }
         if lidOpen { withAnimation(Motion.close) { lidOpen = false } }
         if landing?.down == false { withAnimation(.easeOut(duration: 0.3)) { landing?.down = true } }
-        // 今天已经不能花了（以前就提前用光了）：镜头不停在今天，接着滑到最近还能花的那天。
-        let open = openAhead ?? 0
-        if open <= 0, focus != 0 { withAnimation(reduceMotion ? nil : Motion.camera) { focus = 0 } }
+        // 镜头回到新的一天，旧的那天淡掉。新的一天已经不能花了（以前就提前用光了）：不停在今天，接着滑到最近还能花的那天。
+        // 镜头正看着以后的哪天（没剩、不先回旧的那天时），也照打开 App 的规矩滑过去。
+        let open = max(openAhead ?? 0, 0)
         withAnimation(.easeOut(duration: 0.3)) { ceremony = nil }
-        if open > 0 { slide(to: open) }
+        if focus != open { slide(to: open) }
         budget.settle()
     }
 
@@ -935,7 +986,8 @@ struct CanvasView: View {
     private func stow(_ day: Day, side: CGFloat, in size: CGSize) -> Stow? {
         let today = budget.today, early = budget.ledger.isClosedEarly(day)
         if day < today {
-            guard let ceremony, ceremony.dropped > 0 else { return nil }
+            // 没剩的那天也摆着（跟着淡掉），提前存下了就是抛走了的样子。
+            guard let ceremony else { return nil }
             return stow(gone: ceremony.tossed || early, side: side, in: size)
         }
         return day == today && !budget.needsSetup ? stow(gone: early, side: side, in: size) : nil
@@ -1149,7 +1201,7 @@ struct CanvasView: View {
     private var reading: some View {
         let ledger = budget.ledger
         // 新一天收昨天剩下的时候（镜头还在昨天），读的是这几天存下的。
-        let saving = focus < 0 ? ceremony : nil
+        let saving = focus < 0 && (ceremony?.dropped ?? 0) > 0 ? ceremony : nil
         // 提前存下了的今天还剩 0 份能花，0 元。
         let left = saving?.dropped ?? ledger.usable(on: focusDay)
         let money = ledger.leftAmount(on: focusDay)

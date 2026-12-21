@@ -98,6 +98,38 @@ final class SettleTests: XCTestCase {
         XCTAssertEqual(board.value as? String, "9 份，¥189")
     }
 
+    /// 2026-12-17 零点前几秒（本地时间），给 `-now` 用。App 开着过零点要自己等到那一刻（`CanvasView.debugMidnight`）。
+    private static func beforeMidnight(_ seconds: TimeInterval) -> String {
+        let midnight = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 17))!
+        return ISO8601DateFormatter().string(from: midnight.addingTimeInterval(-seconds))
+    }
+
+    /// 开着 App 过零点，旧的那天还有剩，正看着明天：镜头先滑回旧的那天存进去，再到新的一天（12-21 Feong）。
+    func testAtMidnightWhatWasLeftIsSavedFromTheOldDay() {
+        launch(now: Self.beforeMidnight(15), seed: true)
+        XCTAssertTrue(board.waitForExistence(timeout: 10))
+        XCTAssertFalse(settlement.exists, "还没到零点")
+        app.buttons["next-day"].tap()
+        XCTAssertTrue(settlement.waitForExistence(timeout: 20))
+        XCTAssertEqual(settlement.label, "昨天存下 9 份")
+        expectGone(settlement, within: Self.hold + 5)
+        XCTAssertEqual(board.value as? String, "9 份，¥189")
+    }
+
+    /// 开着 App 过零点，旧的那天没剩（提前存下了）：不播存钱，旧的那天淡掉，新的一天打开。
+    func testAtMidnightADayWithNothingLeftJustMakesWayForTheNewOne() {
+        launch(now: Self.beforeMidnight(15), seed: true)
+        XCTAssertTrue(board.waitForExistence(timeout: 10))
+        let close = app.buttons["close-early"]
+        XCTAssertTrue(close.waitForExistence(timeout: 3))
+        close.tap()
+        let saved = expectation(for: NSPredicate(format: "value == %@", "0 份，¥0"), evaluatedWith: board)
+        XCTAssertEqual(XCTWaiter().wait(for: [saved], timeout: 4), .completed)
+        let opened = expectation(for: NSPredicate(format: "value == %@", "9 份，¥189"), evaluatedWith: board)
+        XCTAssertEqual(XCTWaiter().wait(for: [opened], timeout: 20 + Self.hold), .completed)
+        XCTAssertFalse(settlement.exists, "没有存下的，不播存钱")
+    }
+
     /// 每个月一个罐子：1 号打开，12 月 31 日剩下的落进 12 月的罐子，盖好走开，1 月的空罐子进来。点一下也能跳过。
     /// 存放处里 12 月的罐子摆在架子上，大罐子是空的。
     func testTheFirstOfTheMonthPutsLastMonthsJarOnTheShelf() {
