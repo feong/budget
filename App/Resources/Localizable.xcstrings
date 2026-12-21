@@ -626,6 +626,23 @@
         }
       }
     },
+    "store.forecast.settled %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This month is used up, %@ saved at month end"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本月已提前用完，月底存下 %@"
+          }
+        }
+      }
+    },
     "store.forecast.over %@": {
       "extractionState": "manual",
       "localizations": {

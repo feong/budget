@@ -183,7 +183,7 @@ import Testing
         #expect(same(ledger.monthEndForecast(today: first, in: utc), Decimal(6000 - 63 * 31)))
     }
 
-    /// 这个月剩下的日子都提前用完了，不用估算。
+    /// 这个月剩下的日子都提前用完了，不用估算，月底存下多少是确定的。
     @Test func noForecastOnceTheMonthIsUsedUp() {
         var ledger = fromFirst()
         for day in 0..<15 {
@@ -193,8 +193,11 @@ import Testing
         // 今天起到 31 日一共 16 天，每天 9 份。少花一份还要估算，全用完就不写。
         ledger.spend(16 * 9 - 1, today: today, at: noon(today))
         #expect(ledger.monthEndForecast(today: today, in: utc) != nil)
+        #expect(ledger.monthEnd(today: today, in: utc).map { if case .forecast = $0 { return true }; return false } == true)
         ledger.spend(1, today: today, at: noon(today).addingTimeInterval(1))
         #expect(ledger.openDay(today: today).map { $0 > Day(2026, 12, 31) } != false)
         #expect(ledger.monthEndForecast(today: today, in: utc) == nil)
+        // 月底存下多少已经定了：1 到 15 号每天留下 4 份，每份 21 块，以后的都用完了，零头也跟着 31 日最后一份花掉。
+        #expect(ledger.monthEnd(today: today, in: utc) == .settled(Decimal(15 * 4 * 21)))
     }
 }

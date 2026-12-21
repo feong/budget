@@ -36,8 +36,8 @@ struct StoreScreen: View, Equatable {
         // 罐子里装的是这个月（每个月从 1 号算）。以前的月份有存下的，罐子底下才写这个月存下多少，不然和最上面的数一样。
         let start = ledger.plan(on: today)?.period(containing: today).start ?? MonthHeader.firstDay(of: today, monthsBack: 0)
         let thisMonth = ledger.saved(since: start, before: end)
-        // 照这样花到月底还能剩多少，只看这个月，不跟着曲线翻。
-        let forecast = ledger.monthEndForecast(today: today)
+        // 照这样花到月底还能剩多少，只看这个月，不跟着曲线翻。这个月剩下的都提前用完了就写确定的数。
+        let monthEnd = ledger.monthEnd(today: today)
         // 以前的月份一个月一个小罐子，摆在大罐子底下的架子上。
         let months = Shelf.months(of: ledger, before: start)
         let first = MonthHeader.firstDay(of: today, monthsBack: MonthHeader.shown(monthsBack, ledger: ledger, today: today))
@@ -82,13 +82,17 @@ struct StoreScreen: View, Equatable {
                         .font(.system(size: 15, weight: .medium, design: .rounded))
                         .opacity(0.55)
                         .accessibilityHidden(true)
-                    // 照这样花，月底还能剩多少（12-21 Feong）：提前用了几天时一眼看出撑不撑得到月底。算法在 `Ledger.monthEndForecast`。
-                    if let forecast {
+                    // 照这样花，月底还能剩多少（12-21 Feong）：提前用了几天时一眼看出撑不撑得到月底。算法在 `Ledger.monthEnd`。
+                    if let monthEnd {
                         Group {
-                            if forecast < 0 {
+                            switch monthEnd {
+                            case .forecast(let forecast) where forecast < 0:
                                 Text("store.forecast.over \((-forecast).about(currency))")
-                            } else {
+                            case .forecast(let forecast):
                                 Text("store.forecast \(forecast.about(currency))")
+                            // 这个月剩下的都提前用完了，月底存下多少已经定了，写准确的数。
+                            case .settled(let saved):
+                                Text("store.forecast.settled \(saved.money(currency))")
                             }
                         }
                         .font(.system(size: 15, weight: .medium, design: .rounded))
