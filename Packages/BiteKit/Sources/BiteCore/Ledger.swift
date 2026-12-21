@@ -177,9 +177,17 @@ public struct Ledger: Equatable, Codable, Sendable {
     }
 
     /// 放回一份。只能放回今天和之后的；提前存下的那天也不能放回，要先用回退把存进去的取回来。
+    ///
+    /// 板子上点的是哪一格，回来的就是哪一格；但记录上取消的是那天最后点下去的那一次（12-21 Feong）。
+    /// 一天的份都一样大，点错了一份、再随手点一个空位放回，就该当作没花过：不然点错的那份留着刚才的时刻，
+    /// 明细里多出一条，前几天的记录反倒少了一份。所以那天最近点下去的那一格接过被放回那格的时刻，被放回的那格空出来。
     @discardableResult
     public mutating func putBack(_ slot: Slot, today: Day) -> Bool {
-        guard slot.day >= today, !isClosedEarly(slot.day), spent[slot.day]?.removeValue(forKey: slot.index) != nil else { return false }
+        guard slot.day >= today, !isClosedEarly(slot.day), let times = spent[slot.day], let at = times[slot.index] else { return false }
+        if let latest = times.max(by: { ($0.value, $0.key) < ($1.value, $1.key) }), latest.key != slot.index {
+            spent[slot.day]?[latest.key] = at
+        }
+        spent[slot.day]?.removeValue(forKey: slot.index)
         if spent[slot.day]?.isEmpty == true { spent[slot.day] = nil }
         return true
     }

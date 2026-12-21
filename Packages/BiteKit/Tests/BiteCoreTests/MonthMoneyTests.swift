@@ -50,6 +50,28 @@ import Testing
         #expect(month(ledger) != before)
     }
 
+    /// 点错了一份，随手点一个别的空位放回：回来的是点的那格，记录上取消的是刚点错的那次，像没花过。
+    /// 前几天提前用掉的那几份照旧记在它们点下去的那天（12-21 Feong 看到的「23:01 ¥12」）。
+    @Test func puttingBackAnyGapCancelsTheLatestTap() {
+        var ledger = fromFirst()
+        let earlier = Day(2026, 12, 14)
+        // 14 日一下用掉了 14 到 16 日的份，和 17 日的前 3 份。
+        ledger.spend(30, today: earlier, at: noon(earlier))
+        let before = ledger.purchases(madeOn: earlier, in: utc)
+        let old = ledger.spent[today + 1]?[0]
+        // 16 日点错了 17 日的第 4 份，随手点了第 1 格那个空位（14 日用掉的）放回。
+        let tap = noon(today).addingTimeInterval(3600)
+        #expect(ledger.spend(1, today: today, at: tap) == [Slot(today + 1, 3)])
+        #expect(ledger.putBack(Slot(today + 1, 0), today: today))
+        #expect(ledger.spentIndexes(on: today + 1) == [1, 2, 3], "回来的是点的那格")
+        #expect(ledger.spent[today + 1]?[3] == old, "点错的那格接过 14 日的时刻")
+        #expect(ledger.purchases(madeOn: today, in: utc).isEmpty, "16 日像没花过")
+        let after = ledger.purchases(madeOn: earlier, in: utc)
+        #expect(after.map(\.slots.count) == before.map(\.slots.count), "14 日那一次照旧是 30 份")
+        #expect(after.map(\.end) == before.map(\.end))
+        #expect(ledger.left(on: today + 1) == 6)
+    }
+
     @Test func coversTheWholeMonth() {
         let days = month(fromFirst())
         #expect(days.count == 31)
