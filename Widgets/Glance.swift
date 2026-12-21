@@ -78,9 +78,9 @@ struct Glance {
     }
 
     /// 大字下面再一行提示，和 App 里一样排先后：这一次花了多少、提前用了几天、看的是哪天、已提前存下、
-    /// 再点就用明天的、花了钱就点掉一份。`small`：小号只有一行，不说「点右边」，提前用了几天不带份数。没有提示是 nil。
+    /// 再点就用明天的、花了钱就点掉一份。`small`：小号只有一行，不说「点右边」，提前用了几天不带钱数。没有提示是 nil。
     func caption(_ day: Day, small: Bool) -> Text? {
-        let used = ledger.borrowed(today: today), ahead = ledger.daysAhead(today: today)
+        let ahead = ledger.daysAhead(today: today)
         if let purchase, day <= (open ?? today) {
             return Text("purchase.now \(purchase)")
         } else if ahead > 0, day >= today {
@@ -91,7 +91,7 @@ struct Glance {
                 let short = Text("ahead.short \(ahead)")
                 return from.map { short + Text("open.short \($0)") } ?? short
             }
-            let long = Text("ahead.days \(ahead)") + Text("ahead.portions \(used)")
+            let long = Text("ahead.days \(ahead)") + Text("ahead.money \(ledger.borrowedAmount(today: today).money(currency))")
             return from.map { long + Text("open.from \($0)") } ?? long
         } else if day == today + 1 {
             return Text("day.tomorrow")

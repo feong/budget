@@ -1757,35 +1757,6 @@
         }
       }
     },
-    "ahead.portions %lld": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": ", %lld portion"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": ", %lld portions"
-                }
-              }
-            }
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "，共 %lld 份"
-          }
-        }
-      }
-    },
     "day.tomorrow.inline": {
       "extractionState": "manual",
       "localizations": {
@@ -1908,6 +1879,23 @@
           "stringUnit": {
             "state": "translated",
             "value": " · %@能花"
+          }
+        }
+      }
+    },
+    "ahead.money %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": ", %@ in all"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "，共 %@"
           }
         }
       }

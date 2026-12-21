@@ -161,6 +161,7 @@ let now = Date(timeIntervalSince1970: 1_797_000_000)
         #expect(ledger.usedAhead(on: today + 3, today: today) == nil)
         #expect(ledger.lastBorrowedDay(today: today) == today + 2)
         #expect(ledger.daysAhead(today: today) == 2, "后天只用了两份也算一天")
+        #expect(ledger.borrowedAmount(today: today) == 231, "明天 9 份加后天 2 份，每份 21")
         // 放回后天那两份，最远就回到明天。
         ledger.putBack(Slot(today + 2, 1), today: today)
         ledger.putBack(Slot(today + 2, 0), today: today)

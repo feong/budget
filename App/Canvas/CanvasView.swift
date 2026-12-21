@@ -1331,8 +1331,10 @@ struct CanvasView: View {
         } else if focus > 1 {
             Text(focusDay.utcDate, format: Date.FormatStyle(timeZone: .gmt).month().day().weekday())
         } else if used > 0 {
-            // 提前用了几天、一共几份、哪天起能花（12-21：原来写「已用明天 2 份」「已用后面几天 12 份」）。
-            let open = Text("ahead.days \(ahead)") + Text("ahead.portions \(used)")
+            // 提前用了几天、一共多少钱、哪天起能花（12-21：原来写「已用明天 2 份」「已用后面几天 12 份」，
+            // 后来写「共 20 份」，Feong 要写钱）。
+            let money = ledger.borrowedAmount(today: budget.today).money(ledger.currency ?? "CNY")
+            let open = Text("ahead.days \(ahead)") + Text("ahead.money \(money)")
             if let day = ledger.openDay(today: budget.today), day > budget.today {
                 open + Text("open.from \(dayName(day))")
             } else {

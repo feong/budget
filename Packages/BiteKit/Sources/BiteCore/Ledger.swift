@@ -167,6 +167,11 @@ public struct Ledger: Equatable, Codable, Sendable {
         return used > 0 ? used : nil
     }
 
+    /// 已经提前用掉的以后几天一共多少钱，每份按它那天的钱算。
+    public func borrowedAmount(today: Day) -> Decimal {
+        amount(of: spent.keys.filter { $0 > today }.flatMap { day in spentIndexes(on: day).map { Slot(day, $0) } })
+    }
+
     /// 提前用了几天：从明天数到提前用到的最远那天，那天只用了一份也算一天。没有提前用过是 0。
     public func daysAhead(today: Day) -> Int {
         lastBorrowedDay(today: today).map { $0 - today } ?? 0
