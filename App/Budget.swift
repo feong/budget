@@ -74,6 +74,14 @@ final class Budget {
         return (since, ledger.saved(since: since, before: today).portions - early)
     }
 
+    /// 上个月的回顾：新的一个月第一次打开时那张卡片。这个月点掉过、或者上个月还没开始记账，是 nil。
+    var recap: MonthRecap? { needsSetup ? nil : ledger.recap(today: today) }
+
+    /// 点掉了上个月的回顾，这个月不再出现。只影响画面，不影响账。
+    func dismissRecap() {
+        change { [today] in $0.dismissRecap(today: today) }
+    }
+
     /// 今天不再花了：剩下的马上存进存放处。返回存下几份。
     @discardableResult
     func closeEarly() -> Int {
@@ -177,6 +185,7 @@ struct Clock: Sendable {
 /// `-now 2026-12-16T12:00:00+08:00` 指定时刻，`-ledger 名字` 用独立的临时账本（`shared` 是小组件读的那本），`-seed 1` 重建示例数据，`-reset 1` 清空。
 /// 示例数据默认已经结算到今天；加 `-unsettled 3` 就是最近 3 天还没播结算。`-hold 8` 让结算先停 8 秒再开始落。
 /// `-skin cash` 让示例数据用这种皮肤。
+/// 示例数据默认已经看过这个月的月初回顾；加 `-recap 1` 就还没看过，`-now` 在下个月时打开就有上个月的那张卡片。
 enum DebugLaunch {
     static var clock: Clock {
         guard let text = UserDefaults.standard.string(forKey: "now"), let date = try? Date(text, strategy: .iso8601) else { return Clock() }
@@ -214,6 +223,7 @@ enum DebugLaunch {
                 ledger.spend(count, today: day, at: day.start().addingTimeInterval(43_200))
             }
             ledger.settledBefore = today - options.integer(forKey: "unsettled")
+            if !options.bool(forKey: "recap") { ledger.dismissRecap(today: today) }
             if let skin = options.string(forKey: "skin").flatMap(SkinID.init) { ledger.choose(.fixed(skin), today: today - history.count) }
         }
     }

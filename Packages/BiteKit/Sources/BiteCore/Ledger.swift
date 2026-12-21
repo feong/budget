@@ -53,6 +53,9 @@ public struct Ledger: Equatable, Codable, Sendable {
     /// 最近一次回退的时刻。回退按钮退过一步以后再留一会儿，好接着往回退（见 `undoEnds(today:)`）。
     /// 旧账本里没有这一项，所以是可选的。
     public private(set) var lastUndo: Date?
+    /// 哪个月（那个月的 1 号）的月初回顾已经点掉了，那个月不再出现（见 `recap(today:in:)`）。只影响画面，不影响账。
+    /// 旧账本里没有这一项，所以是可选的。
+    public internal(set) var recapSeen: Day?
 
     public init() {}
 

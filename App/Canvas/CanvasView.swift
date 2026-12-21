@@ -125,6 +125,13 @@ struct CanvasView: View {
         return Lot(skin: skin.id, count: count)
     }
 
+    /// 新的一个月第一次看到今天的画面时，上个月的回顾（见 `RecapCard`）。等新一天那一段播完、只在今天这一页、没在挑皮肤时出现。
+    /// 点掉了这个月就是 nil。
+    private var recap: MonthRecap? {
+        guard screen == .today, !picking, ceremony == nil, !budget.unreadable else { return nil }
+        return budget.recap
+    }
+
     var body: some View {
         @Bindable var budget = budget
         GeometryReader { proxy in
@@ -305,6 +312,17 @@ struct CanvasView: View {
                     strays(ceremony, in: size).zIndex(1.4)
                     catcher(ceremony).zIndex(3)
                 }
+                // 新的一个月第一次回到今天：上个月的回顾盖在最上面，点一下收掉，这个月不再出现。
+                ZStack {
+                    if let recap {
+                        RecapCard(recap: recap, currency: budget.ledger.currency ?? "CNY", skin: skin) {
+                            withAnimation(.easeOut(duration: 0.25)) { budget.dismissRecap() }
+                        }
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    }
+                }
+                .animation(.easeOut(duration: 0.3), value: recap?.month)
+                .zIndex(4)
             }
             // 上下拖：今天往上拖出存放处，存放处往下拖回今天，画面跟着手指走，松手看拖了多远、甩得多快决定去留。
             // 在今天的板子上拖是花钱，所以上下只认板子以外开始的；左右只要没按在还能花的一份上就是翻页。
@@ -443,7 +461,8 @@ struct CanvasView: View {
 
     /// 能不能从这里开始左右拖。两边露出的几天和板子上下的空白都算，板子上只有按在还能花的一份上不算。
     private func canSlide(from start: CGPoint, size: CGSize, side: CGFloat) -> Bool {
-        guard screen == .today, homing == 0, leaping == 0, !picking, ceremony == nil, !budget.needsSetup, !budget.unreadable else { return false }
+        guard screen == .today, homing == 0, leaping == 0, !picking, ceremony == nil, recap == nil,
+              !budget.needsSetup, !budget.unreadable else { return false }
         return !touchesPortion(start, size: size, side: side)
     }
 
@@ -587,7 +606,7 @@ struct CanvasView: View {
 
     /// 能不能从这里开始上下拖。今天的板子上是花钱的地方，不算。
     private func canPull(from start: CGPoint, size: CGSize, side: CGFloat) -> Bool {
-        guard !picking, ceremony == nil, !budget.needsSetup, !budget.unreadable else { return false }
+        guard !picking, ceremony == nil, recap == nil, !budget.needsSetup, !budget.unreadable else { return false }
         switch screen {
         case .today:
             let center = size.height * 0.385
@@ -901,7 +920,8 @@ struct CanvasView: View {
         if var rollover = ceremony?.rollover {
             if swap < 1 { withAnimation(reduceMotion ? .easeOut(duration: 0.3) : Motion.swap) { swap = 1 } }
             rollover.swapped = true
-            lastMonth = rollover
+            // 上个月的回顾卡片马上要出来，上面也写着存下多少，份数下面那行就不再写一遍。
+            if budget.recap == nil { lastMonth = rollover }
         }
         if lidOpen { withAnimation(Motion.close) { lidOpen = false } }
         if landing?.down == false { withAnimation(.easeOut(duration: 0.3)) { landing?.down = true } }

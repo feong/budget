@@ -12,9 +12,9 @@ final class SettleTests: XCTestCase {
         continueAfterFailure = false
     }
 
-    private func launch(now: String = "2026-12-16T12:00:00+08:00", seed: Bool, unsettled: Int = 0) {
+    private func launch(now: String = "2026-12-16T12:00:00+08:00", seed: Bool, unsettled: Int = 0, recap: Bool = false) {
         app.launchArguments = ["-ledger", "uitest-settle", "-seed", seed ? "1" : "0", "-unsettled", "\(unsettled)", "-now", now, "-hold", "\(Self.hold)",
-                               "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+                               "-recap", recap ? "1" : "0", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
     }
 
@@ -126,5 +126,27 @@ final class SettleTests: XCTestCase {
         app.buttons["store"].tap()
         XCTAssertTrue(app.buttons["shelf-2026-12-01"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.staticTexts["saved-month"].label, "1月存下 ¥151.55", "1 号存下的 7 份在新罐子里")
+    }
+
+    /// 新的一个月第一次打开：换完罐子，上个月的回顾盖在今天上面，写 12 月存下多少（和换罐子时写的一样）、提前用过几天。
+    /// 点一下收掉，这个月再打开也不出现。
+    func testTheFirstOpenOfTheMonthShowsLastMonthsRecapOnce() {
+        launch(now: "2027-01-01T09:00:00+08:00", seed: true, unsettled: 1, recap: true)
+        XCTAssertTrue(settlement.waitForExistence(timeout: 10))
+        let saved = (settlement.value as? String ?? "").components(separatedBy: "12月一共存下 ").last ?? "-"
+        settlement.tap()
+        let recap = app.descendants(matching: .any)["recap"]
+        XCTAssertTrue(recap.waitForExistence(timeout: 3))
+        XCTAssertTrue(recap.label.contains("12月"), recap.label)
+        XCTAssertTrue(recap.label.contains("存下 " + saved), "\(recap.label) \(saved)")
+        XCTAssertTrue(recap.label.contains("一天都没提前用"), recap.label)
+        recap.tap()
+        expectGone(recap, within: 2)
+        XCTAssertEqual(board.value as? String, "9 份，¥189", "收掉以后就是今天")
+
+        app.terminate()
+        launch(now: "2027-01-01T20:00:00+08:00", seed: false, recap: true)
+        XCTAssertTrue(board.waitForExistence(timeout: 10))
+        XCTAssertFalse(recap.exists, "这个月已经看过")
     }
 }
