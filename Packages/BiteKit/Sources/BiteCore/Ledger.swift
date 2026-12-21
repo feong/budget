@@ -87,26 +87,43 @@ public struct Ledger: Equatable, Codable, Sendable {
         whole - (spent[day]?.keys.count { $0 < whole } ?? 0)
     }
 
-    /// 这一天还能花多少钱，含并进最后一份的零头。提前存下了就是 0，存下的算在 `saved(since:before:)` 里。
+    /// 这一天还能花多少钱。月底那天含这个月攒的零头。提前存下了就是 0，存下的算在 `saved(since:before:)` 里。
     public func leftAmount(on day: Day) -> Decimal {
         guard let plan = plan(on: day) else { return 0 }
-        return Self.kept(usable(on: day), on: day, plan: plan)
+        return kept(usable(on: day), on: day, plan: plan)
     }
 
-    /// 那天下一份要花掉的是多少钱：平时是一份的钱，只剩最后一份时含零头。一份都不剩是 0。
+    /// 那天下一份要花掉的是多少钱：一份的钱；月底那天只剩最后一份时含这个月的零头。一份都不剩是 0。
     public func nextPortion(on day: Day) -> Decimal {
         guard let plan = plan(on: day) else { return 0 }
         let left = usable(on: day)
-        return left > 0 ? Self.kept(left, on: day, plan: plan) - Self.kept(left - 1, on: day, plan: plan) : 0
+        return left > 0 ? kept(left, on: day, plan: plan) - kept(left - 1, on: day, plan: plan) : 0
     }
 
     /// 那天还剩 `left` 份时，剩下的这几份一共多少钱。
     ///
-    /// 零头并进那天的最后一份（12-21 Feong）。「最后一份」不看是第几个位置，看是不是那天剩下的最后一份：
-    /// 还剩着份时，零头总在剩下的里面；花掉的那边，零头算在把那天花完的那一份上（见 `amount(of:)`）。
-    /// 分不出份的日子（一份都不到）整个日额就是零头，只能算存下，所以 `whole` 是 0 时也加上。
-    static func kept(_ left: Int, on day: Day, plan: Plan) -> Decimal {
-        Decimal(left) * plan.portion(on: day) + (left > 0 || plan.portions(on: day) == 0 ? plan.change(on: day) : 0)
+    /// 每份都是整数（见 `Plan.portion(on:)`），每天除不尽的零头不当天存下，攒到这个月的最后一天，
+    /// 并进那天的最后一份（12-21 Feong，见 `change(on:)`）。「最后一份」看的是那天剩下的最后一份，不是第几格：
+    /// 还剩着份时零头在剩下的里面；花掉的那边，零头算在把那天花完的那一份上（见 `amount(of:)`）。
+    /// 分不出份的日子（一份都不到）零头只能算存下，所以那天 0 份时也加上。
+    func kept(_ left: Int, on day: Day, plan: Plan) -> Decimal {
+        Decimal(left) * plan.portion(on: day) + (left > 0 || plan.portions(on: day) == 0 ? change(on: day) : 0)
+    }
+
+    /// 这一天带着多少零头：平时是 0；一种分法在一个月（发薪周期）里管的最后一天，是那些天每天除不尽的加起来（12-21 Feong）。
+    /// 新的分法都从 1 号算，所以就是月底那天。月中改了分法，旧分法那几天的零头放在它管的最后一天（改分法前一天）。
+    public func change(on day: Day) -> Decimal {
+        guard let span = stretch(containing: day), day + 1 == span.end else { return 0 }
+        return Decimal(span.end - span.start) * span.plan.change(on: day)
+    }
+
+    /// 一种分法在一个发薪周期里管的那几天，含头不含尾。这几天每天几份、一份多少钱都一样。
+    func stretch(containing day: Day) -> (plan: Plan, start: Day, end: Day)? {
+        guard let at = plans.lastIndex(where: { $0.from <= day }) else { return nil }
+        let plan = plans[at], period = plan.period(containing: day)
+        var end = period.end
+        if at + 1 < plans.count { end = min(end, plans[at + 1].from) }
+        return (plan, max(period.start, plan.from), end)
     }
 
     // MARK: 花和放回
@@ -303,7 +320,7 @@ public struct Ledger: Equatable, Codable, Sendable {
             guard let plan = self.plan(on: day) else { return }
             let kept = self.left(on: day)
             total.portions += kept
-            total.amount += Self.kept(kept, on: day, plan: plan)
+            total.amount += self.kept(kept, on: day, plan: plan)
         }
     }
 
@@ -341,15 +358,16 @@ public struct Ledger: Equatable, Codable, Sendable {
     }
 
     /// 几份一共多少钱。每份按它那天一份的钱算：跨了发薪日的两天，一份不一样大。
-    /// 把那天花完的那一份含那天的零头（见 `kept(_:on:plan:)`）。
+    /// 月底那天，把那天花完的那一份含这个月的零头（见 `kept(_:on:plan:)`）。
     public func amount(of slots: [Slot]) -> Decimal {
         slots.reduce(0) { $0 + amount(of: $1) }
     }
 
-    /// 一份多少钱：一份的钱，是把那天花完的那一份就再加上零头。
+    /// 一份多少钱：一份的钱；月底那天把那天花完的那一份再加上这个月的零头。
     public func amount(of slot: Slot) -> Decimal {
         guard let plan = plan(on: slot.day) else { return 0 }
-        return plan.portion(on: slot.day) + (finishesDay(slot) ? plan.change(on: slot.day) : 0)
+        let extra = change(on: slot.day)
+        return plan.portion(on: slot.day) + (extra != 0 && finishesDay(slot) ? extra : 0)
     }
 
     /// 这一份是不是把那天花完的那一份：那天的份都花掉了，它是最后点下去的。
@@ -401,8 +419,9 @@ public struct Ledger: Equatable, Codable, Sendable {
         day < savedEnd(today: today) && plan(on: day) != nil ? left(on: day) : nil
     }
 
-    /// 从 `start`（缺省为第一天）到昨天一共存下多少。零头并进每天的最后一份，所以那天还剩着份才含零头，
-    /// 份都花完了零头也跟着花掉了：钱和份数总对得上（12-21 Feong）。以前的日子也按这个算，账上没另记零头。
+    /// 从 `start`（缺省为第一天）到昨天一共存下多少。每份都是整数，零头攒到月底并进那天的最后一份，
+    /// 所以月底那天还剩着份才含零头，份都花完了零头也跟着花掉了：钱和份数总对得上（12-21 Feong）。
+    /// 以前的日子也按这个算，账上没另记零头。
     ///
     /// 同一种分法、同一个发薪周期里，每天几份、一份多少钱、零头多少都一样，所以一段只算一次，一天天只数还剩几份。
     /// 金额的除法很慢，每天都算的话，一年的账要算十毫秒。
@@ -415,14 +434,15 @@ public struct Ledger: Equatable, Codable, Sendable {
             var stop = min(end, plan.period(containing: day).end)
             if at + 1 < plans.count { stop = min(stop, plans[at + 1].from) }
             let whole = plan.portions(on: day)
-            var left = 0, withChange = 0
+            var left = 0, last = 0
             for number in day.number..<stop.number {
-                let kept = self.left(on: Day(number: number), of: whole)
-                left += kept
-                if kept > 0 || whole == 0 { withChange += 1 }
+                last = self.left(on: Day(number: number), of: whole)
+                left += last
             }
             portions += left
-            amount += Decimal(left) * plan.portion(on: day) + Decimal(withChange) * plan.change(on: day)
+            amount += Decimal(left) * plan.portion(on: day)
+            // 零头只在这一段的最后一天（那种分法这个月管的最后一天）才有，跟着那天剩下的份走。
+            if last > 0 || whole == 0 { amount += change(on: stop - 1) }
             day = stop
         }
         return (portions, amount)

@@ -4,9 +4,8 @@ import Testing
 
 /// 存放处的曲线图：这个月从 1 号起一共存下多少，一次花的钱整笔算在点下去的那天。
 @Suite struct MonthMoneyTests {
-    /// 12 月 6000 块分 31 天，一天约 193.55，9 份每份 21 块，零头约 4.55，并在每天的最后一份里。
+    /// 12 月 6000 块分 31 天，一天约 193.55，9 份每份 21 块，每天剩的约 4.55 攒到 31 日。
     let today = Day(2026, 12, 16)
-    private var change: Decimal { makePlan().change(on: today) }
     let utc = TimeZone(identifier: "UTC")!
 
     /// 从 12 月 1 日起记账。
@@ -63,7 +62,7 @@ import Testing
         #expect(first.spent == 63)
         #expect(same(first.net.map { $0 + 63 }, first.allowance))
         #expect(first.total == first.net)
-        #expect(first.allowance == Decimal(6000) / 31)
+        #expect(first.allowance == 189, "9 份每份 21，零头攒到月底")
     }
 
     @Test func todayHasNoSavingUntilItEnds() {
@@ -71,7 +70,7 @@ import Testing
         ledger.spend(2, today: today, at: noon(today))
         let day = month(ledger).first { $0.day == today }
         #expect(day?.spent == 42)
-        #expect(day?.left == 147 + change)
+        #expect(day?.left == 147)
         // 今天不再花的话今晚存下多少：日额减去花了的。
         #expect(same(day?.net.map { $0 + 42 }, day?.allowance))
 
@@ -87,11 +86,10 @@ import Testing
         ledger.spend(12, today: today, at: noon(today))
         let days = month(ledger)
         let now = days.first { $0.day == today }, tomorrow = days.first { $0.day == today + 1 }
-        // 今天的 9 份花完了，最后一份含今天的零头。
-        #expect(now?.spent == 252 + change)
+        #expect(now?.spent == 252)
         #expect(now?.left == 0)
         // 今天一次花得比日额多，这一天存下的是负的，累计也跟着少。
-        #expect(same(now?.net, now.map { $0.allowance - 252 - change }))
+        #expect(same(now?.net, now.map { $0.allowance - 252 }))
         #expect(now.flatMap(\.net).map { $0 < 0 } == true)
         #expect(tomorrow?.spent == nil)
         #expect(tomorrow?.ahead == 63)
@@ -151,8 +149,7 @@ import Testing
             let date = Day(2026, 12, 1) + day
             ledger.spend(12, today: date, at: noon(date))
         }
-        // 15 天花了 180 份，花完了 20 天，每天的最后一份含零头：平均一天 252 块加 20/15 个零头。
-        #expect(same(ledger.monthEndForecast(today: today, in: utc), Decimal(6000 - 252 * 31) - 31 * 20 * change / 15))
+        #expect(same(ledger.monthEndForecast(today: today, in: utc), Decimal(6000 - 252 * 31)))
     }
 
     /// 这个月第一天：还没花就不写；花了就拿今天花的当平均。

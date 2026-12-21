@@ -45,14 +45,14 @@ final class SetupTests: XCTestCase {
 
         let board = app.descendants(matching: .any)["board"]
         XCTAssertTrue(board.waitForExistence(timeout: 5))
-        XCTAssertEqual(board.value as? String, "9 份，¥193.55")
+        XCTAssertEqual(board.value as? String, "9 份，¥189")
         XCTAssertTrue(app.buttons["close-early"].waitForExistence(timeout: 2), "刚设置好、中午就能「提前存下」：点错了能撤销，不限时间")
         snapshot("5")
 
         app.launchArguments = common
         app.launch()
         XCTAssertTrue(board.waitForExistence(timeout: 10))
-        XCTAssertEqual(board.value as? String, "9 份，¥193.55")
+        XCTAssertEqual(board.value as? String, "9 份，¥189")
         board.press(forDuration: 1)
         XCTAssertTrue(app.buttons["skin-sheep"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["skin-sheep"].isSelected, "设置里挑的皮肤记进了账本")

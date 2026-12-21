@@ -22,7 +22,7 @@ final class SkinTests: XCTestCase {
 
     func testHoldingTodayOpensThePickerWithoutSpending() {
         launch(seed: true)
-        XCTAssertEqual(board.value as? String, "9 份，¥193.55")
+        XCTAssertEqual(board.value as? String, "9 份，¥189")
         // 按在一瓣上不动：抬起来的那瓣落回去，不花。
         board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).press(forDuration: 1)
         XCTAssertTrue(app.buttons["skin-orange"].waitForExistence(timeout: 5))
@@ -31,7 +31,7 @@ final class SkinTests: XCTestCase {
         XCTAssertFalse(app.buttons["picker-undo"].exists)
         app.buttons["picker-back"].tap()
         XCTAssertTrue(board.comesUp())
-        XCTAssertEqual(board.value as? String, "9 份，¥193.55")
+        XCTAssertEqual(board.value as? String, "9 份，¥189")
     }
 
     func testChoosingACardKeepsPortionsAndIsRemembered() {
@@ -47,14 +47,14 @@ final class SkinTests: XCTestCase {
         XCTAssertTrue(app.buttons["picker-undo"].comesUp())
         app.buttons["picker-back"].tap()
         XCTAssertTrue(board.comesUp())
-        XCTAssertEqual(board.value as? String, "9 份，¥193.55")
+        XCTAssertEqual(board.value as? String, "9 份，¥189")
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = "skin-cash"
         shot.lifetime = .keepAlways
         add(shot)
 
         launch(seed: false)
-        XCTAssertEqual(board.value as? String, "9 份，¥193.55")
+        XCTAssertEqual(board.value as? String, "9 份，¥189")
         board.press(forDuration: 1)
         XCTAssertTrue(app.buttons["skin-cash"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["skin-cash"].isSelected)
@@ -92,7 +92,7 @@ final class SkinTests: XCTestCase {
         XCTAssertTrue(app.buttons["picker-undo"].comesUp())
         app.buttons["picker-back"].tap()
         XCTAssertTrue(board.comesUp())
-        XCTAssertEqual(board.value as? String, "9 份，¥193.55")
+        XCTAssertEqual(board.value as? String, "9 份，¥189")
     }
 
     func testSwipingRightGoesBack() {
@@ -103,7 +103,7 @@ final class SkinTests: XCTestCase {
         let start = app.staticTexts["换个样子"].coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 260, dy: 0)))
         XCTAssertTrue(board.comesUp())
-        XCTAssertEqual(board.value as? String, "9 份，¥193.55")
+        XCTAssertEqual(board.value as? String, "9 份，¥189")
     }
 }
 

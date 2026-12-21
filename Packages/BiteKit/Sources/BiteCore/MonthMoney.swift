@@ -3,7 +3,7 @@ import Foundation
 /// 存放处曲线图上的一天：能花多少、那天花了多少、这个月到那天一共存下多少。
 public struct DayMoney: Hashable, Sendable {
     public var day: Day
-    /// 那天能花的钱（日额）。
+    /// 那天能花的钱：几份乘一份的钱，月底那天再加上这个月攒的零头（12-21 Feong）。一个月加起来就是这个月的钱。
     public var allowance: Decimal
     /// 那天点下去花掉了多少钱。一次连着用掉以后几天的份，也整笔算在点下去的这天（12-18 Feong），所以可能比日额多。
     /// 还没到的日子是 nil，曲线只画到今天。
@@ -14,7 +14,7 @@ public struct DayMoney: Hashable, Sendable {
     /// 这个月从 1 号（或者第一个分法开始那天）到这天一共存下多少，就是 `net` 一天天加起来。以后的日子是 nil。
     /// 过完的日子加起来，和存放处「这一期」写的数一样；只有一次用掉了以后几天的份时，这里先少了，那几天到了再补回来。
     public var total: Decimal?
-    /// 还没过完的今天还剩多少能花，含并进最后一份的零头。过完了、存下了或者还没到是 nil。
+    /// 还没过完的今天还剩多少能花（月底那天含零头）。过完了、存下了或者还没到是 nil。
     public var left: Decimal?
     /// 以后的日子已经被提前用掉多少。今天和以前、或者那天还没被提前动过是 nil。
     public var ahead: Decimal?
@@ -31,7 +31,7 @@ extension Ledger {
         return (first.number..<next.number).compactMap { number in
             let day = Day(number: number)
             guard let plan = plan(on: day) else { return nil }
-            let allowance = plan.dailyAmount(on: day)
+            let allowance = Decimal(plan.portions(on: day)) * plan.portion(on: day) + change(on: day)
             let spent = day <= today ? made[day] ?? 0 : nil
             let net = spent.map { allowance - $0 }
             if let net { total += net }
@@ -46,7 +46,7 @@ extension Ledger {
         Self.group(moments(from: day, before: day + 1, in: timeZone))
     }
 
-    /// `start` 到 `end`（不含）之间每天点下去一共花了多少钱。每份按它那天一份的钱算，把一天花完的那份含零头。
+    /// `start` 到 `end`（不含）之间每天点下去一共花了多少钱。每份按它那天一份的钱算，月底把那天花完的那份含零头。
     private func spentByDay(from start: Day, before end: Day, in timeZone: TimeZone) -> [Day: Decimal] {
         moments(from: start, before: end, in: timeZone).reduce(into: [:]) { total, moment in
             total[Day(moment.at, in: timeZone), default: 0] += amount(of: [moment.slot])

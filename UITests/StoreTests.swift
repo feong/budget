@@ -67,7 +67,7 @@ final class StoreTests: XCTestCase {
         app.buttons["store-close"].tap()
         XCTAssertTrue(board.comesUp())
         XCTAssertFalse(total.isHittable)
-        expect("9 份，¥193.55")
+        expect("9 份，¥189")
     }
 
     /// 曲线上点一天，曲线上面那块写那天的明细：大字是那天存下多少（还没过完的今天是还剩多少），下面小字是几点花了多少，
@@ -76,17 +76,17 @@ final class StoreTests: XCTestCase {
         launch()
         wedge(0).tap()
         wedge(1).tap()
-        expect("7 份，¥151.55")
+        expect("7 份，¥147")
         app.buttons["store"].tap()
         XCTAssertTrue(total.comesUp())
 
-        // 示例数据里 15 日中午连着花了 2 份，存下 7 份 ¥151.55（零头在最后一份里）。曲线上 12 月 31 天从左到右，15 日在 14/30 处。
+        // 示例数据里 15 日中午连着花了 2 份，存下 7 份 ¥147（零头攒到月底最后一份）。曲线上 12 月 31 天从左到右，15 日在 14/30 处。
         let chart = app.descendants(matching: .any)["month-chart"]
         XCTAssertTrue(chart.waitForExistence(timeout: 3))
         chart.coordinate(withNormalizedOffset: CGVector(dx: 14.0 / 30, dy: 0.75)).tap()
         let list = app.descendants(matching: .any)["day-purchases"]
         XCTAssertTrue(list.waitForExistence(timeout: 3))
-        XCTAssertTrue(list.staticTexts["存下 ¥151.55"].exists)
+        XCTAssertTrue(list.staticTexts["存下 ¥147"].exists)
         XCTAssertTrue(list.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH '12:00' AND label CONTAINS '¥42'")).firstMatch.exists)
         XCTAssertTrue(app.buttons["month-previous"].isHittable, "明细不挡着上面的月份")
         snapshot("day-purchases")
@@ -100,7 +100,7 @@ final class StoreTests: XCTestCase {
         chart.coordinate(withNormalizedOffset: CGVector(dx: 14.0 / 30, dy: 0.75)).tap()
         XCTAssertTrue(list.waitForExistence(timeout: 3))
         chart.coordinate(withNormalizedOffset: CGVector(dx: 15.0 / 30, dy: 0.75)).tap()
-        XCTAssertTrue(list.staticTexts["还剩 ¥151.55"].waitForExistence(timeout: 3), "今天还没过完")
+        XCTAssertTrue(list.staticTexts["还剩 ¥147"].waitForExistence(timeout: 3), "今天还没过完")
         // 每一次是一行，读出来是时刻和金额。
         XCTAssertEqual(list.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '¥42'")).count, 1, "两份合成一次")
     }
@@ -109,7 +109,7 @@ final class StoreTests: XCTestCase {
         launch()
         wedge(0).tap()
         wedge(1).tap()
-        expect("7 份，¥151.55")
+        expect("7 份，¥147")
         app.buttons["store"].tap()
         XCTAssertTrue(total.comesUp())
 
@@ -123,11 +123,11 @@ final class StoreTests: XCTestCase {
         XCTAssertTrue(list.waitForExistence(timeout: 3))
         XCTAssertTrue(list.staticTexts["累计 " + saved].exists, saved)
 
-        // 还没到的 20 日只有能花多少（6000 块分 31 天）。
+        // 还没到的 20 日只有能花多少（9 份每份 21，零头攒到 31 日）。
         chart.coordinate(withNormalizedOffset: CGVector(dx: 19.0 / 30, dy: 0.75)).tap()
         let later = chart.value as? String ?? ""
-        XCTAssertTrue(later.contains("12月20日") && later.contains("能花 ¥193.55"), later)
-        XCTAssertTrue(list.staticTexts["能花 ¥193.55"].waitForExistence(timeout: 3))
+        XCTAssertTrue(later.contains("12月20日") && later.contains("能花 ¥189"), later)
+        XCTAssertTrue(list.staticTexts["能花 ¥189"].waitForExistence(timeout: 3))
         snapshot("month-chart")
     }
 
@@ -177,7 +177,7 @@ final class StoreTests: XCTestCase {
     func testChangingTheCountOnlyAffectsUntouchedDays() {
         launch()
         wedge(0).tap()
-        expect("8 份，¥172.55")
+        expect("8 份，¥168")
 
         openSettings()
         snapshot("settings")
@@ -193,13 +193,13 @@ final class StoreTests: XCTestCase {
         XCTAssertTrue(app.buttons["settings-count"].label.contains("每天 3 份 · 一份 ¥64"), app.buttons["settings-count"].label)
         app.buttons["settings-close"].tap()
         app.buttons["store-close"].tap()
-        expect("8 份，¥172.55")
+        expect("8 份，¥168")
 
         // 花完今天，看明天：按新的分。
         for index in 1..<9 { wedge(index).tap() }
         expect("0 份，¥0")
         app.buttons["next-day"].tap()
-        expect("3 份，¥193.55")
+        expect("3 份，¥192")
     }
 
     /// 改工资时份数不变，变的是一份多少钱。中途返回什么都不改。
@@ -232,7 +232,7 @@ final class StoreTests: XCTestCase {
         XCTAssertTrue(app.buttons["settings-count"].label.contains("每天 9 份 · 一份 ¥215"), app.buttons["settings-count"].label)
         app.buttons["settings-close"].tap()
         app.buttons["store-close"].tap()
-        expect("9 份，¥1,935.48")
+        expect("9 份，¥1,935")
     }
 
     /// 设置最后一行是晚上提醒：默认关着，关着时不显示几点。打开要系统同意发通知，测试里不去点。
@@ -273,7 +273,7 @@ final class StoreTests: XCTestCase {
         XCTAssertTrue(row.label.contains("美元"), row.label)
         app.buttons["settings-close"].tap()
         app.buttons["store-close"].tap()
-        expect("9 份，$193.55")
+        expect("9 份，$189")
     }
 
     func testTheSkinCanBeChangedFromSettings() {

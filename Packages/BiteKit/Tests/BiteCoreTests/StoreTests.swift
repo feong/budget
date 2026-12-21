@@ -91,7 +91,7 @@ import Testing
         let ledger = try store.read()
         #expect(ledger.skin == .fixed(.cash))
         #expect(ledger.portions(on: today) == 9)
-        #expect(ledger.leftAmount(on: today) == 140 + ledger.plan(on: today)!.change(on: today), "零头在最后一份里")
+        #expect(ledger.leftAmount(on: today) == 140)
         #expect(ledger.savedPortions(on: today - 1, today: today) == 8)
         #expect(ledger.lastSpent(today: today) == Slot(today, 1))
         // 只是看看，不重写。

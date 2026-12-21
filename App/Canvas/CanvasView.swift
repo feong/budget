@@ -1231,7 +1231,7 @@ struct CanvasView: View {
     private func countLine(left: Int, saving: Ceremony?, ink: Color) -> some View {
         let plan = budget.ledger.plan(on: focusDay)
         let currency = plan?.currency ?? "CNY"
-        // 一份的钱。只剩最后一份时写它真正的钱（含零头），和大字一样（12-21 零头并进最后一份）。
+        // 一份的钱。月底只剩最后一份时写它真正的钱（含这个月的零头），和大字一样（12-21 Feong）。
         let next = budget.ledger.nextPortion(on: focusDay)
         let each = saving != nil || left == 0 || next <= 0 ? nil : next.money(currency)
         return Group {

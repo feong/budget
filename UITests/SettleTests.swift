@@ -39,7 +39,7 @@ final class SettleTests: XCTestCase {
         let started = Date()
         expectGone(settlement, within: Self.hold + 4)
         XCTAssertLessThan(Date().timeIntervalSince(started), Self.hold + 3)
-        XCTAssertEqual(board.value as? String, "9 份，¥193.55")
+        XCTAssertEqual(board.value as? String, "9 份，¥189")
 
         launch(seed: false)
         XCTAssertTrue(board.waitForExistence(timeout: 10))
@@ -75,7 +75,7 @@ final class SettleTests: XCTestCase {
         launch(now: "2026-12-17T09:00:00+08:00", seed: false)
         XCTAssertTrue(board.waitForExistence(timeout: 10))
         XCTAssertFalse(settlement.waitForExistence(timeout: 1.5), "昨天提前存下了，不再播")
-        XCTAssertEqual(board.value as? String, "9 份，¥193.55")
+        XCTAssertEqual(board.value as? String, "9 份，¥189")
     }
 
     func testTheNextDayDropsWhatWasLeft() {
@@ -84,7 +84,7 @@ final class SettleTests: XCTestCase {
         XCTAssertFalse(settlement.waitForExistence(timeout: 1.5), "示例数据已经结算到今天")
         wedge(0).tap()
         wedge(4).tap()
-        let spent = expectation(for: NSPredicate(format: "value == %@", "7 份，¥151.55"), evaluatedWith: board)
+        let spent = expectation(for: NSPredicate(format: "value == %@", "7 份，¥147"), evaluatedWith: board)
         XCTAssertEqual(XCTWaiter().wait(for: [spent], timeout: 4), .completed)
 
         launch(now: "2026-12-17T09:00:00+08:00", seed: false)
@@ -95,7 +95,7 @@ final class SettleTests: XCTestCase {
         shot.lifetime = .keepAlways
         add(shot)
         expectGone(settlement, within: Self.hold + 4)
-        XCTAssertEqual(board.value as? String, "9 份，¥193.55")
+        XCTAssertEqual(board.value as? String, "9 份，¥189")
     }
 
     /// 每个月一个罐子：1 号打开，12 月 31 日剩下的落进 12 月的罐子，盖好走开，1 月的空罐子进来。点一下也能跳过。
@@ -125,7 +125,7 @@ final class SettleTests: XCTestCase {
         expectGone(settlement, within: Self.hold + 5)
         app.buttons["store"].tap()
         XCTAssertTrue(app.buttons["shelf-2026-12-01"].waitForExistence(timeout: 5))
-        XCTAssertEqual(app.staticTexts["saved-month"].label, "1月存下 ¥151.55", "1 号存下的 7 份在新罐子里")
+        XCTAssertEqual(app.staticTexts["saved-month"].label, "1月存下 ¥147", "1 号存下的 7 份在新罐子里")
     }
 
     /// 新的一个月第一次打开：换完罐子，上个月的回顾盖在今天上面，写 12 月存下多少（和换罐子时写的一样）、提前用过几天。
@@ -142,7 +142,7 @@ final class SettleTests: XCTestCase {
         XCTAssertTrue(recap.label.contains("一天都没提前用"), recap.label)
         recap.tap()
         expectGone(recap, within: 2)
-        XCTAssertEqual(board.value as? String, "9 份，¥193.55", "收掉以后就是今天")
+        XCTAssertEqual(board.value as? String, "9 份，¥189", "收掉以后就是今天")
 
         app.terminate()
         launch(now: "2027-01-01T20:00:00+08:00", seed: false, recap: true)

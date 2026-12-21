@@ -60,7 +60,7 @@ struct Glance {
     /// 大字底下：还剩几份、一份多少钱；一份都不剩只写份数。
     func count(_ day: Day) -> Text {
         let left = ledger.usable(on: day)
-        let each = ledger.nextPortion(on: day) // 只剩最后一份时含零头，和大字一样
+        let each = ledger.nextPortion(on: day) // 月底只剩最后一份时含这个月的零头，和大字一样
         return left > 0 && each > 0 ? Text("reading.count \(left) \(each.money(currency))") : Text("reading.portions \(left)")
     }
 

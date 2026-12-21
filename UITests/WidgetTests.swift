@@ -60,24 +60,24 @@ final class WidgetTests: XCTestCase {
     func testTapTheBoardToSpendAndTheCornerToPutBack() throws {
         app.launchArguments = ["-ledger", "shared", "-seed", "1", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
-        expect(board, "9 份，¥193.55")
+        expect(board, "9 份，¥189")
         XCUIDevice.shared.press(.home)
         if smallWidget() == nil { addSmallWidget() }
         let widget = try XCTUnwrap(smallWidget(), "桌面上没加上小组件")
         show(widget)
         let spend = widget.buttons["花一份"]
-        expect(spend, "9 份，¥193.55", "App 换了账本，小组件没跟着重画")
+        expect(spend, "9 份，¥189", "App 换了账本，小组件没跟着重画")
 
         spend.tap()
-        expect(spend, "8 份，¥172.55", "点小组件的板子没花掉一份")
+        expect(spend, "8 份，¥168", "点小组件的板子没花掉一份")
         app.activate()
-        expect(board, "8 份，¥172.55", "App 回到前台，没读到小组件记下的那份")
+        expect(board, "8 份，¥168", "App 回到前台，没读到小组件记下的那份")
 
         XCUIDevice.shared.press(.home)
         show(widget)
         tap(widget.buttons["回退一份"])
-        expect(spend, "9 份，¥193.55", "角上的按钮没放回")
+        expect(spend, "9 份，¥189", "角上的按钮没放回")
         app.activate()
-        expect(board, "9 份，¥193.55")
+        expect(board, "9 份，¥189")
     }
 }

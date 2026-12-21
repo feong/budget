@@ -130,7 +130,7 @@ let now = Date(timeIntervalSince1970: 1_797_000_000)
         #expect(ledger.spend(Slot(today, 4), today: today, at: now) == false)
         #expect(ledger.spend(Slot(today, 9), today: today, at: now) == false)
         #expect(ledger.left(on: today) == 8)
-        #expect(ledger.leftAmount(on: today) == 168 + ledger.plan(on: today)!.change(on: today), "零头在最后一份里，还没花")
+        #expect(ledger.leftAmount(on: today) == 168)
         #expect(ledger.putBack(Slot(today, 4), today: today) == true)
         #expect(ledger.putBack(Slot(today, 4), today: today) == false)
         #expect(ledger.left(on: today) == 9)
@@ -161,8 +161,7 @@ let now = Date(timeIntervalSince1970: 1_797_000_000)
         #expect(ledger.usedAhead(on: today + 3, today: today) == nil)
         #expect(ledger.lastBorrowedDay(today: today) == today + 2)
         #expect(ledger.daysAhead(today: today) == 2, "后天只用了两份也算一天")
-        #expect(ledger.borrowedAmount(today: today) == 231 + ledger.plan(on: today + 1)!.change(on: today + 1),
-                "明天 9 份加后天 2 份，每份 21；明天用完了，最后一份含明天的零头")
+        #expect(ledger.borrowedAmount(today: today) == 231, "明天 9 份加后天 2 份，每份 21")
         // 放回后天那两份，最远就回到明天。
         ledger.putBack(Slot(today + 2, 1), today: today)
         ledger.putBack(Slot(today + 2, 0), today: today)
@@ -313,8 +312,8 @@ let now = Date(timeIntervalSince1970: 1_797_000_000)
                 var portions = 0, amount: Decimal = 0, day = max(first, start ?? first)
                 while day < end {
                     portions += ledger.left(on: day)
-                    // 零头并进最后一份：还剩着份才含零头；分不出份的日子整个日额都是零头。
-                    amount += ledger.leftAmount(on: day) + (ledger.portions(on: day) == 0 ? ledger.plan(on: day)!.change(on: day) : 0)
+                    // 零头攒到月底（那种分法这个月管的最后一天），跟着那天剩下的份走；分不出份的日子只能算存下。
+                    amount += ledger.leftAmount(on: day) + (ledger.portions(on: day) == 0 ? ledger.change(on: day) : 0)
                     day = day + 1
                 }
                 let saved = ledger.saved(since: start, before: end)
@@ -346,7 +345,8 @@ let now = Date(timeIntervalSince1970: 1_797_000_000)
         var given: Decimal = 0, used: Decimal = 0
         for offset in 0..<400 {
             let day = first + offset, plan = ledger.plan(on: day)!
-            given += plan.dailyAmount(on: day)
+            // 每天给的是几份乘一份的钱，零头攒到月底那天给（最后一段的月底还没到，那几天的零头也还没给）。
+            given += Decimal(plan.portions(on: day)) * plan.portion(on: day) + ledger.change(on: day)
             used += ledger.amount(of: ledger.spentIndexes(on: day).map { Slot(day, $0) })
             // 每天的份数一旦动过就不变，花掉的序号不会超出当天份数。
             #expect(ledger.spentIndexes(on: day).count == ledger.spent[day]?.count ?? 0)
@@ -495,7 +495,7 @@ private extension Ledger {
         #expect(ledger.borrowed(today: today) == 1)
         // 到了第二天，那天照样是存下的 7 份，和零点结算的一样。
         #expect(ledger.savedPortions(on: today, today: today + 1) == 7)
-        #expect(ledger.saved(before: today + 1).amount == each * 7 + ledger.plan(on: today)!.change(on: today))
+        #expect(ledger.saved(before: today + 1).amount == each * 7, "不是月底，没有零头")
     }
 
     /// 晚上提醒照这个排：还剩钱的日子和剩多少。提前存下的今天、被提前用光的明天不提醒。
@@ -504,13 +504,13 @@ private extension Ledger {
         let each = ledger.plan(on: today)!.portion(on: today)
         ledger.spend(2, today: today, at: now)
         #expect(ledger.leftovers(from: today, count: 3).map(\.day) == [today, today + 1, today + 2])
-        #expect(ledger.leftovers(from: today, count: 1).first?.amount == each * 7 + ledger.plan(on: today)!.change(on: today))
+        #expect(ledger.leftovers(from: today, count: 1).first?.amount == each * 7)
         ledger.closeEarly(today: today, at: now)
         ledger.spend(9, today: today, at: now)
         ledger.spend(3, today: today, at: now)
         let left = ledger.leftovers(from: today, count: 3)
         #expect(left.map(\.day) == [today + 2])
-        #expect(left.first?.amount == ledger.plan(on: today + 2)!.portion(on: today + 2) * 6 + ledger.plan(on: today + 2)!.change(on: today + 2))
+        #expect(left.first?.amount == ledger.plan(on: today + 2)!.portion(on: today + 2) * 6)
         #expect(ledger.leftovers(from: today, count: 0).isEmpty)
     }
 
@@ -564,7 +564,7 @@ private extension Ledger {
         let plan = ledger.plan(on: today)!
         let early = ledger.closedEarlySaving(since: today - 2, before: today)
         #expect(early.portions == 9)
-        #expect(early.amount == plan.portion(on: today - 1) * 9 + plan.change(on: today - 1))
+        #expect(early.amount == plan.portion(on: today - 1) * 9)
         #expect(ledger.saved(since: today - 2, before: today).portions - early.portions == 5)
         #expect(ledger.closedEarlySaving(since: today, before: today + 1).portions == 0)
     }
@@ -580,52 +580,66 @@ private extension Ledger {
     }
 }
 
-/// 每天除不尽的零头并进那天的最后一份（12-21 Feong）：没有单独的零头，存下的钱和罐子里的份数总对得上。
+/// 每份都是整数，每天除不尽的零头攒到这个月的最后一天，并进那天的最后一份（12-21 Feong）。
+/// 没有单独的零头，存下的钱和罐子里的份数总对得上。
 @Suite struct ChangeTests {
-    let today = Day(2026, 12, 16)
+    /// 12 月 6000 块 31 天，9 份每份 21，一天剩约 4.548，一个月攒下约 141。
+    let first = Day(2026, 12, 1), last = Day(2026, 12, 31)
 
-    /// 12 月一天约 193.55，9 份每份 21，零头约 4.55。
-    private var change: Decimal { makePlan().change(on: today) }
-
-    @Test func aDayThatWasAllSpentSavesNothing() {
-        var ledger = makeLedger(today: today)
-        ledger.spend(9, today: today, at: now)
-        #expect(ledger.leftAmount(on: today) == 0)
-        #expect(ledger.saved(before: today + 1).portions == 0)
-        #expect(ledger.saved(before: today + 1).amount == 0, "份花完了，零头也跟着花掉了")
-        // 留一份：存下的就是这一份，含零头。
-        var kept = makeLedger(today: today)
-        kept.spend(8, today: today, at: now)
-        #expect(kept.saved(before: today + 1).portions == 1)
-        #expect(kept.saved(before: today + 1).amount == 21 + change)
+    private func near(_ a: Decimal, _ b: Decimal) -> Bool {
+        abs(NSDecimalNumber(decimal: a - b).doubleValue) < 0.0001
     }
 
-    @Test func theLastPortionCarriesTheChange() {
-        var ledger = makeLedger(today: today)
-        #expect(ledger.nextPortion(on: today) == 21)
-        ledger.spend(8, today: today, at: now)
-        #expect(ledger.nextPortion(on: today) == 21 + change)
-        #expect(ledger.leftAmount(on: today) == 21 + change)
+    @Test func onlyTheLastDayOfTheMonthCarriesTheChange() {
+        let ledger = makeLedger(today: first)
+        #expect(ledger.change(on: Day(2026, 12, 16)) == 0)
+        #expect(ledger.leftAmount(on: Day(2026, 12, 16)) == 189)
+        #expect(ledger.nextPortion(on: Day(2026, 12, 16)) == 21)
+        #expect(near(ledger.change(on: last), 141))
+        #expect(near(ledger.leftAmount(on: last), 189 + 141))
+        // 一个月给的加起来正好是这个月的钱。
+        let month = ledger.month(of: first, today: first)
+        #expect(near(month.reduce(0) { $0 + $1.allowance }, 6000))
+    }
+
+    @Test func theLastPortionOfTheMonthIsTheBigOne() {
+        var ledger = makeLedger(today: first)
+        ledger.spend(8, today: last, at: now)
+        #expect(near(ledger.nextPortion(on: last), 21 + 141))
         // 先点的哪一格都一样：把那天花完的那一份含零头。
-        let last = ledger.spend(1, today: today, at: now.addingTimeInterval(5))
-        #expect(ledger.amount(of: last) == 21 + change)
-        #expect(ledger.amount(of: Slot(today, 0)) == 21)
-        #expect(ledger.nextPortion(on: today) == 0)
-        // 一整天花掉的就是整个日额。
-        let whole = ledger.amount(of: (0..<9).map { Slot(today, $0) }) - makePlan().dailyAmount(on: today)
-        #expect(abs(NSDecimalNumber(decimal: whole).doubleValue) < 0.000001)
+        let closing = ledger.spend(1, today: last, at: now.addingTimeInterval(5))
+        #expect(near(ledger.amount(of: closing), 21 + 141))
+        #expect(ledger.amount(of: Slot(last, 0)) == 21)
+        #expect(ledger.nextPortion(on: last) == 0)
         // 放回最后那份，零头回到剩下的里面。
-        ledger.undo(today: today)
-        #expect(ledger.amount(of: Slot(today, 0)) == 21)
-        #expect(ledger.leftAmount(on: today) == 21 + change)
+        ledger.undo(today: last)
+        #expect(ledger.amount(of: Slot(last, 0)) == 21)
+        #expect(near(ledger.leftAmount(on: last), 21 + 141))
     }
 
-    @Test func closingEarlyKeepsTheChangeOnlyWhenSomethingIsLeft() {
-        var ledger = makeLedger(today: today)
-        ledger.spend(3, today: today, at: now)
-        ledger.closeEarly(today: today, at: now)
-        #expect(ledger.closedEarlySaving(since: today, before: today + 1).amount == 21 * 6 + change)
-        #expect(ledger.saved(before: today + 1).amount == 21 * 6 + change)
+    /// 原来零头每天直接算存下：份全花完了，存放处还写着几块钱，罐子却是空的。
+    @Test func daysThatWereAllSpentSaveNothing() {
+        var ledger = makeLedger(today: first)
+        for day in 0..<31 { ledger.spend(9, today: first + day, at: now) }
+        #expect(ledger.saved(before: last + 1).portions == 0)
+        #expect(ledger.saved(before: last + 1).amount == 0)
+        // 月底留一份：存下的就是这一份，含这个月的零头。
+        var kept = makeLedger(today: first)
+        kept.spend(8, today: last, at: now)
+        #expect(kept.saved(since: last, before: last + 1).portions == 1)
+        #expect(near(kept.saved(since: last, before: last + 1).amount, 21 + 141))
+        #expect(kept.saved(before: last).amount == 189 * 30)
+    }
+
+    /// 月中改了分法：旧分法那几天的零头放在它管的最后一天，新分法的攒到月底。
+    @Test func aNewPlanMidMonthSplitsTheChange() {
+        var ledger = makeLedger(today: first)
+        let today = Day(2026, 12, 16)
+        ledger.adopt(makePlan(count: 4), today: today)
+        let old = makePlan().change(on: today), new = makePlan(count: 4).change(on: today)
+        #expect(near(ledger.change(on: today - 1), Decimal(15) * old))
+        #expect(near(ledger.change(on: last), Decimal(16) * new))
+        #expect(ledger.change(on: today) == 0)
     }
 }
 
