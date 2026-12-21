@@ -24,6 +24,7 @@
 | 5c. 玻璃罐、羊圈跟着手机动 | 完成，`JostleTests`、`FlockTests` 通过，模拟器里照写好的动作录屏逐帧看过；手感、流畅、耗电等真机确认 |
 | 5d. 草地上的羊闲着时吃草 | 完成，`GrazeTests` 通过，模拟器里录屏逐帧看过；耗电、流畅等真机确认 |
 | 6a. 桌面小组件（小号、中号） | 完成，模拟器桌面上实际加上、点过（花、放回、花完、用明天的、提前存下以后、还没设置，六种皮肤，浅色、深色、色调、透明的桌面），`WidgetTests` 通过；小组件的动画模拟器里不播，等真机确认 |
+| 6a+. 桌面小组件月视图（大号） | 写好了（12-21），没编译，等真机看 |
 | 6b. 锁屏、控制中心、操作按钮、Siri | 未开始 |
 | 7. 开源准备 | 未开始 |
 
@@ -131,7 +132,7 @@ App/
   Setup/CurrencyPicker.swift  挑货币的一页，第一次设置和设置共用
 Intents/                      App 和小组件都编译：SpendOne 花一份、PutBack 放回，都走 `LedgerStore.update`（`LedgerStore.change`）；
                               `LedgerStore.shared` 是 App Group 里那本。还不给 Siri 和快捷指令用（`isDiscoverable = false`）
-Widgets/                      桌面小组件扩展（小号、中号）：TodayWidget 是时间线，Glance 算看哪天、写什么，TodayView 画
+Widgets/                      桌面小组件扩展（小号、中号，大号是月视图）：TodayWidget 是时间线，Glance 算看哪天、写什么，TodayView 画；MonthWidget 是这个月
 UITests/                      手势和设置流程；WidgetTests 在桌面上点小组件
 Design/StyleStudy/            早期的画风样张。现在的皮肤已经换成照片，不再照它画
 ```
@@ -187,6 +188,7 @@ Design/StyleStudy/            早期的画风样张。现在的皮肤已经换�
   - 色调、透明的桌面上照片照样是彩色的（`photoAccent` 给 `.fullColor`）：按亮暗着色（`.desaturated`）的话橘子几乎是一片白，看不出花掉了哪份；`.accentedDesaturated` 更是一整块白。字和回退按钮跟着桌面的颜色。
   - 照片包（`BiteKit_BiteSkins.bundle`，11 MB）不进小组件：Xcode 会把它也拷进扩展，`project.yml` 里扩展的构建脚本拷完就删掉（把它写成脚本的输入，脚本才排在拷贝之后；写成输出会和拷贝撞），`Darkroom` 在扩展里找不到照片包时去外面的 App 里读。把 BiteKit 换成动态库试过：照片包照样拷进扩展，框架还没进 App，退回来了。现在扩展 Debug 约 2.4 MB。
   - 还没设置时显示一个整的橘子和「打开留一口，设好每月能花多少」；账本打不开时说暂时打不开，15 分钟后再读。添加小组件那一页上，没设置的人看示例（6000 分 6 份，花了 2 份，按手机地区的货币写，`Glance.sample`）。
+  - 月视图（`MonthWidget`，只有大号，12-21 Feong 要的）：顶上几月、右边今天还剩多少钱；中间这个月的日历，过去和今天的日期套圆圈，还剩多少画多少（`Ledger.ring`，和以前存放处的月历一样）；以后提前用掉的日子圆圈和日期用皮肤的主色；今天整格淡主色底；今天花完以后下一个能花的日子（`openDay`）描一圈主色的框；以后没动过的只写淡的日期。底下一行同中号（`caption`，没有就是几份、一份多少钱）。只看不点，点了打开 App；不画皮肤的照片。时间线和今天的小组件共用 `Days`，示例是 `Glance.monthSample`（从 1 号用起）。只画这个月，提前用到下个月的看底下那行字。
 
 ## 5. 构建和测试
 

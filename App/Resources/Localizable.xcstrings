@@ -1694,6 +1694,57 @@
         }
       }
     },
+    "widget.month.description": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The whole month at a glance: what’s left each day, the days spent ahead, and the next day you can spend."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整个月一眼看完：每天还剩多少、哪几天提前用掉了、下一次哪天能花。"
+          }
+        }
+      }
+    },
+    "widget.month.name": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This month"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个月"
+          }
+        }
+      }
+    },
+    "widget.month.today %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ left today"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今天还剩 %@"
+          }
+        }
+      }
+    },
     "widget.setup": {
       "extractionState": "manual",
       "localizations": {

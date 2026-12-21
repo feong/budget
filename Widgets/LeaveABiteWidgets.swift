@@ -5,5 +5,6 @@ import WidgetKit
 struct LeaveABiteWidgets: WidgetBundle {
     var body: some Widget {
         TodayWidget()
+        MonthWidget()
     }
 }

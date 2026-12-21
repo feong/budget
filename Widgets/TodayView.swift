@@ -173,7 +173,7 @@ private struct Undo: View {
 }
 
 /// 还没设置，或者账本打不开：一个整的橘子和一句话，点了打开 App。
-private struct Notice: View {
+struct Notice: View {
     var text: LocalizedStringKey
     @Environment(\.colorScheme) private var scheme
     @Environment(\.displayScale) private var displayScale

@@ -25,15 +25,18 @@ struct DayEntry: TimelineEntry {
 /// 时间线：现在一条；这一次花钱的一分钟过了再一条（「这一次花了」收起来）；回退按钮的十秒过了再一条；后面三个零点各一条，
 /// 不打开 App 也会换日。排到头了再来要新的。账本改了（App 里，或者小组件上的按钮）会马上重排。
 struct Days: TimelineProvider {
+    /// 还没设置时给人看的示例：今天的小组件看一天，月视图看一整个月。
+    var sample: @Sendable (Date) -> Ledger = { Glance.sample(at: $0) }
+
     func placeholder(in context: Context) -> DayEntry {
-        DayEntry(date: .now, ledger: Glance.sample(at: .now))
+        DayEntry(date: .now, ledger: sample(.now))
     }
 
     func getSnapshot(in context: Context, completion: @escaping (DayEntry) -> Void) {
         let now = Date.now, ledger = try? Self.read()
         // 添加小组件那一页上，还没设置的人看示例。
         if context.isPreview, ledger?.plans.isEmpty != false {
-            return completion(DayEntry(date: now, ledger: Glance.sample(at: now)))
+            return completion(DayEntry(date: now, ledger: sample(now)))
         }
         completion(DayEntry(date: now, ledger: ledger))
     }
