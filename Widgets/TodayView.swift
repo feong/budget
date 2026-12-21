@@ -32,6 +32,18 @@ private struct Small: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        TodayPanel(glance: glance)
+            .containerBackground(for: .widget) { Skins.skin(glance.plate(glance.front).skin).palette.backdrop(scheme) }
+    }
+}
+
+/// 小号的整块画面：能点的板子、还剩多少钱、一行字、右上角的回退。月视图（`MonthWidget`）的左边也用它。
+/// 背景由用的那个小组件铺。
+struct TodayPanel: View {
+    var glance: Glance
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
         let day = glance.front, plate = glance.plate(day), skin = Skins.skin(plate.skin)
         let ink = skin.palette.ink(scheme)
         GeometryReader { proxy in
@@ -60,7 +72,6 @@ private struct Small: View {
                 if glance.canUndo { Undo(glance: glance, ink: ink).padding(4) }
             }
         }
-        .containerBackground(for: .widget) { skin.palette.backdrop(scheme) }
     }
 }
 

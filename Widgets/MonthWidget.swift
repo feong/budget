@@ -3,8 +3,9 @@ import BiteSkins
 import SwiftUI
 import WidgetKit
 
-/// 桌面上的这个月（中号）：一个月的日子排成小圆点，一眼看出每天还剩多少、哪几天已经提前用掉、下一次能花是哪天（12-21 Feong 要的，
-/// 先做成大号，Feong 说不用这么大、做成长方形，改成中号）。只看不点：点哪里都打开 App。花一份、放回还是用今天的小组件。
+/// 桌面上的这个月（中号）：左边和小号小组件一样，点板子花一份、角上回退、底下写提前用了几天和哪天能花；
+/// 右边一个月的日子排成小圆点，一眼看出每天还剩多少、哪几天已经提前用掉、下一次能花是哪天（12-21 Feong 要的，
+/// 先做成大号，Feong 说不用这么大、做成长方形，又要左边能点）。点右边的日历打开 App。
 /// 时间线和今天的小组件同一条（`Days`），零点换日、改账马上重画。
 struct MonthWidget: Widget {
     var body: some WidgetConfiguration {
@@ -14,6 +15,8 @@ struct MonthWidget: Widget {
         .configurationDisplayName("widget.month.name")
         .description("widget.month.description")
         .supportedFamilies([.systemMedium])
+        // 左边的板子照片四周本来就留着白，和小号一样自己留边距。
+        .contentMarginsDisabled()
     }
 }
 
@@ -30,8 +33,7 @@ struct MonthView: View {
     }
 }
 
-/// 左边：几月、今天还剩多少钱、一行小字（提前用过写「提前 3 天 · 12月25日能花」，用主色；没有就是几份、一份多少钱）。
-/// 右边这个月每天一个圆点，一行一个星期，不写日期：
+/// 左边是 `TodayPanel`（小号那一整块）。右边这个月每天一个圆点，一行一个星期，不写日期：
 /// 过去和今天的点是个饼，还剩几成填几成（`Ledger.ring`，没花是整个圆，花完只剩淡的底）；以后提前用掉的日子用皮肤的主色；
 /// 今天底下铺一块淡的主色；今天花完以后，下一个能花的日子套一圈主色的环。以后没动过的日子只是一个淡的小点。
 private struct MonthDots: View {
@@ -41,8 +43,9 @@ private struct MonthDots: View {
     private var calendar: Calendar { .current }
 
     var body: some View {
-        let today = glance.today, ledger = glance.ledger
-        let skin = Skins.skin(ledger.skin(on: today))
+        let today = glance.today
+        // 和左边的板子同一种皮肤（花到哪一天的那块），背景才连成一片。
+        let skin = Skins.skin(glance.plate(glance.front).skin)
         let ink = skin.palette.ink(scheme), mark = skin.palette.accent
         let parts = today.parts, first = Day(parts.year, parts.month, 1)
         let length = Day.daysInMonth(year: parts.year, month: parts.month)
@@ -52,27 +55,12 @@ private struct MonthDots: View {
         // 今天花完了（或者提前存下了），下一个能花的日子。还在今天就不另外标。
         let next = glance.open.flatMap { $0 > today ? $0 : nil }
         GeometryReader { proxy in
-            let grid = min(proxy.size.width * 0.6, proxy.size.height * 7 / CGFloat(weeks))
-            let side = grid / 7, height = proxy.size.height / CGFloat(weeks)
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(today.utcDate, format: Date.FormatStyle(timeZone: .gmt).month(.wide))
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        .foregroundStyle(ink.opacity(0.55))
-                    Spacer(minLength: 0)
-                    Text(verbatim: glance.amount(today))
-                        .font(.system(size: 24, weight: .semibold, design: .rounded))
-                        .foregroundStyle(ink)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.5)
-                        .contentTransition(.numericText(value: NSDecimalNumber(decimal: ledger.leftAmount(on: today)).doubleValue))
-                    (glance.caption(today, small: true) ?? glance.count(today))
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
-                        .foregroundStyle(next == nil ? ink.opacity(0.55) : mark)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.7)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            // 左边和小号一样大的一块，右边留下的放日历，四周留出小组件平常的边距。
+            let panel = proxy.size.height, margin: CGFloat = 14
+            let room = CGSize(width: proxy.size.width - panel - margin, height: proxy.size.height - margin * 2)
+            let side = min(room.width / 7, room.height / CGFloat(weeks))
+            HStack(spacing: 0) {
+                TodayPanel(glance: glance).frame(width: panel)
                 VStack(spacing: 0) {
                     ForEach(0..<weeks, id: \.self) { week in
                         HStack(spacing: 0) {
@@ -80,17 +68,18 @@ private struct MonthDots: View {
                                 let index = week * 7 + column
                                 Group {
                                     if index < cells.count, let day = cells[index] {
-                                        dot(day, next: next, ink: ink, mark: mark, side: min(side, height))
+                                        dot(day, next: next, ink: ink, mark: mark, side: side)
                                     } else {
                                         Color.clear
                                     }
                                 }
-                                .frame(width: side, height: height)
+                                .frame(width: side, height: side)
                             }
                         }
                     }
                 }
-                .frame(width: grid)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.trailing, margin)
             }
         }
         .containerBackground(for: .widget) { skin.palette.backdrop(scheme) }
