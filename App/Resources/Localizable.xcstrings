@@ -609,6 +609,40 @@
         }
       }
     },
+    "store.forecast %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "At this pace, %@ left at month end"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "照这样花，月底还能剩 %@"
+          }
+        }
+      }
+    },
+    "store.forecast.over %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "At this pace, %@ over by month end"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "照这样花，到月底会超出 %@"
+          }
+        }
+      }
+    },
     "store.month.previous": {
       "extractionState": "manual",
       "localizations": {

@@ -115,4 +115,49 @@ import Testing
         #expect(days.first?.day == Day(2026, 12, 10))
         #expect(days.count == 22)
     }
+
+    /// 照这样花，月底还能剩多少：按过完的日子平均一天花多少往后算。
+    @Test func forecastFollowsThePaceOfFinishedDays() {
+        var ledger = fromFirst()
+        for day in 0..<15 {
+            let date = Day(2026, 12, 1) + day
+            ledger.spend(5, today: date, at: noon(date))
+        }
+        // 每天 5 份 105 块，今天还没花也按 105 算，这个月一共 31 天。
+        #expect(same(ledger.monthEndForecast(today: today, in: utc), Decimal(6000 - 105 * 31)))
+
+        // 今天花得比平均多，今天按实际的算。
+        ledger.spend(8, today: today, at: noon(today))
+        #expect(same(ledger.monthEndForecast(today: today, in: utc), Decimal(6000 - 105 * 30 - 168)))
+    }
+
+    /// 今天提前存下了，今天就不会再花，只算已经花了的。
+    @Test func forecastKnowsTodayIsClosed() {
+        var ledger = fromFirst()
+        for day in 0..<15 {
+            let date = Day(2026, 12, 1) + day
+            ledger.spend(5, today: date, at: noon(date))
+        }
+        ledger.closeEarly(today: today, at: noon(today))
+        #expect(same(ledger.monthEndForecast(today: today, in: utc), Decimal(6000 - 105 * 30)))
+    }
+
+    /// 每天都用掉以后的，照这样花月底不够，是负的。
+    @Test func forecastGoesBelowZeroWhenSpendingAhead() {
+        var ledger = fromFirst()
+        for day in 0..<15 {
+            let date = Day(2026, 12, 1) + day
+            ledger.spend(12, today: date, at: noon(date))
+        }
+        #expect(same(ledger.monthEndForecast(today: today, in: utc), Decimal(6000 - 252 * 31)))
+    }
+
+    /// 这个月第一天：还没花就不写；花了就拿今天花的当平均。
+    @Test func forecastOnTheFirstDayUsesToday() {
+        let first = Day(2026, 12, 1)
+        var ledger = fromFirst()
+        #expect(ledger.monthEndForecast(today: first, in: utc) == nil)
+        ledger.spend(3, today: first, at: noon(first))
+        #expect(same(ledger.monthEndForecast(today: first, in: utc), Decimal(6000 - 63 * 31)))
+    }
 }

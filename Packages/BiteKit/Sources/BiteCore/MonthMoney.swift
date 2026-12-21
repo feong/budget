@@ -65,3 +65,22 @@ extension Ledger {
         }
     }
 }
+
+extension Ledger {
+    /// 照这样花，这个月过完一共能存下多少（12-21 Feong，存放处顶上那一行）。负的就是到月底会超出多少，要用到下个月的。
+    /// 「照这样花」是按这个月过完的日子平均一天点下去花多少钱算：以后每天都花这么多，今天至少也花这么多（今天已经花得更多就按实际的，
+    /// 今天提前存下了就按已经花的）。一次连着用掉以后几天的，也整笔算在点下去的那天，所以提前用得多，平均就高，预估就少。
+    /// 这个月还没有过完的日子（1 号或者今天才开始记账）就拿今天花的当平均；今天也还没花，就是 nil，不写这一行。
+    public func monthEndForecast(today: Day, in timeZone: TimeZone = .current) -> Decimal? {
+        let days = month(of: today, today: today, in: timeZone)
+        guard let now = days.first(where: { $0.day == today }), let spentToday = now.spent else { return nil }
+        let past = days.filter { $0.day < today }
+        let spentBefore = past.reduce(Decimal(0)) { $0 + ($1.spent ?? 0) }
+        if past.isEmpty && spentToday == 0 { return nil }
+        let pace = past.isEmpty ? spentToday : spentBefore / Decimal(past.count)
+        let later = Decimal(days.filter { $0.day > today }.count)
+        let todayGuess = now.left == nil ? spentToday : max(spentToday, pace)
+        let allowance = days.reduce(Decimal(0)) { $0 + $1.allowance }
+        return allowance - spentBefore - todayGuess - pace * later
+    }
+}

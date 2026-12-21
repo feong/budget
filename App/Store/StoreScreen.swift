@@ -4,7 +4,7 @@ import SwiftUI
 
 /// 存放处：今天的画面往上拖，或者点底下露出的罐口进来；往下拖回去。拖的时候整页跟着手指走，手势在 `CanvasView`。
 /// 平时也一直留着，等在今天底下。
-/// 上面是一共存下多少，中间是存放处本身（这个月存下的每一份都画出来），下面是这个月一天天累计存下多少的曲线（`MonthChart`），
+/// 上面是一共存下多少，下面一行小字「照这样花，月底还能剩 ¥…」（12-21），中间是存放处本身（这个月存下的每一份都画出来），下面是这个月一天天累计存下多少的曲线（`MonthChart`），
 /// 可以左右翻月份，按住曲线看那天存下多少、几点花了多少。原来这里的小月历 12-18 去掉了（Feong：和曲线重复）。
 /// 同一个数只写一次（12-19）：一共存下多少写在最上面；罐子底下写这个月存下多少，只在有以前的月份、和上面的数不一样时才写；
 /// 原来罐子底下的「这一期」和曲线上面的「这个月存下」都去掉了。以前的月份一个月一个小罐子，排在罐子底下的架子上（`Shelf`），
@@ -36,6 +36,8 @@ struct StoreScreen: View, Equatable {
         // 罐子里装的是这个月（每个月从 1 号算）。以前的月份有存下的，罐子底下才写这个月存下多少，不然和最上面的数一样。
         let start = ledger.plan(on: today)?.period(containing: today).start ?? MonthHeader.firstDay(of: today, monthsBack: 0)
         let thisMonth = ledger.saved(since: start, before: end)
+        // 照这样花到月底还能剩多少，只看这个月，不跟着曲线翻。
+        let forecast = ledger.monthEndForecast(today: today)
         // 以前的月份一个月一个小罐子，摆在大罐子底下的架子上。
         let months = Shelf.months(of: ledger, before: start)
         let first = MonthHeader.firstDay(of: today, monthsBack: MonthHeader.shown(monthsBack, ledger: ledger, today: today))
@@ -80,6 +82,23 @@ struct StoreScreen: View, Equatable {
                         .font(.system(size: 15, weight: .medium, design: .rounded))
                         .opacity(0.55)
                         .accessibilityHidden(true)
+                    // 照这样花，月底还能剩多少（12-21 Feong）：提前用了几天时一眼看出撑不撑得到月底。算法在 `Ledger.monthEndForecast`。
+                    if let forecast {
+                        Group {
+                            if forecast < 0 {
+                                Text("store.forecast.over \((-forecast).about(currency))")
+                            } else {
+                                Text("store.forecast \(forecast.about(currency))")
+                            }
+                        }
+                        .font(.system(size: 15, weight: .medium, design: .rounded))
+                        .opacity(0.55)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .padding(.top, 2)
+                        .padding(.horizontal, 24)
+                        .accessibilityIdentifier("forecast")
+                    }
                 }
                 // 只量高度，空位在哪自己算。直接量空位的位置的话，整页挪动时每一帧量出来都不一样，罐子会跟着上下抖。
                 .onGeometryChange(for: CGRect.self) {
