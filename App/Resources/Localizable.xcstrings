@@ -1728,23 +1728,6 @@
         }
       }
     },
-    "widget.month.today %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ left today"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今天还剩 %@"
-          }
-        }
-      }
-    },
     "widget.setup": {
       "extractionState": "manual",
       "localizations": {
