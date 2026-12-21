@@ -160,14 +160,17 @@ let now = Date(timeIntervalSince1970: 1_797_000_000)
         #expect(ledger.usedAhead(on: today + 2, today: today) == 2)
         #expect(ledger.usedAhead(on: today + 3, today: today) == nil)
         #expect(ledger.lastBorrowedDay(today: today) == today + 2)
+        #expect(ledger.daysAhead(today: today) == 2, "后天只用了两份也算一天")
         // 放回后天那两份，最远就回到明天。
         ledger.putBack(Slot(today + 2, 1), today: today)
         ledger.putBack(Slot(today + 2, 0), today: today)
         #expect(ledger.usedAhead(on: today + 2, today: today) == nil)
         #expect(ledger.lastBorrowedDay(today: today) == today + 1)
+        #expect(ledger.daysAhead(today: today) == 1)
         // 到了明天，那天就不再是“提前”，而是今天。
         #expect(ledger.usedAhead(on: today + 1, today: today + 1) == nil)
         #expect(ledger.lastBorrowedDay(today: today + 1) == nil)
+        #expect(ledger.daysAhead(today: today + 1) == 0)
     }
 
     @Test func calendarRingShowsWhatIsLeft() {

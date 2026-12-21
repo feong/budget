@@ -77,18 +77,19 @@ struct Glance {
         ledger.currentPurchase(today: today, now: now).map { $0.end.addingTimeInterval(Ledger.purchaseGap) }
     }
 
-    /// 大字下面再一行提示，和 App 里一样排先后：这一次花了多少、看的是哪天、已用明天几份、已提前存下、
-    /// 再点就用明天的、花了钱就点掉一份。`small`：小号只有一行，不说「点右边」。没有提示是 nil。
+    /// 大字下面再一行提示，和 App 里一样排先后：这一次花了多少、提前用了几天、看的是哪天、已提前存下、
+    /// 再点就用明天的、花了钱就点掉一份。`small`：小号只有一行，不说「点右边」，提前用了几天不带份数。没有提示是 nil。
     func caption(_ day: Day, small: Bool) -> Text? {
-        let used = ledger.borrowed(today: today)
+        let used = ledger.borrowed(today: today), ahead = ledger.daysAhead(today: today)
         if let purchase, day <= (open ?? today) {
             return Text("purchase.now \(purchase)")
+        } else if ahead > 0, day >= today {
+            // 小号看着提前用到的那天，中号左边是今天：都写提前用了几天，和 App 里一样。
+            return small ? Text("ahead.days \(ahead)") : Text("ahead.days \(ahead)") + Text("ahead.portions \(used)")
         } else if day == today + 1 {
             return Text("day.tomorrow")
         } else if day > today {
             return Text(day.utcDate, format: Date.FormatStyle(timeZone: .gmt).month().day().weekday())
-        } else if used > 0 {
-            return ledger.spentIndexes(on: today + 1).count == used ? Text("borrowed.tomorrow \(used)") : Text("borrowed.later \(used)")
         } else if ledger.isClosedEarly(today) {
             return small ? Text("widget.closed") : Text("closed.early \(ledger.left(on: today))")
         } else if ledger.left(on: today) == 0, ledger.portions(on: today) > 0 {

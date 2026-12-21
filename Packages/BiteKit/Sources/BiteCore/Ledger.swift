@@ -164,6 +164,11 @@ public struct Ledger: Equatable, Codable, Sendable {
         return used > 0 ? used : nil
     }
 
+    /// 提前用了几天：从明天数到提前用到的最远那天，那天只用了一份也算一天。没有提前用过是 0。
+    public func daysAhead(today: Day) -> Int {
+        lastBorrowedDay(today: today).map { $0 - today } ?? 0
+    }
+
     /// 提前用到的最远一天。没有提前用过就是 nil。
     public func lastBorrowedDay(today: Day) -> Day? {
         spent.keys.filter { $0 > today && !spentIndexes(on: $0).isEmpty }.max()

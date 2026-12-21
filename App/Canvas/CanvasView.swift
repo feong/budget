@@ -1279,7 +1279,7 @@ struct CanvasView: View {
 
     @ViewBuilder private func caption(purchase: String?) -> some View {
         let ledger = budget.ledger
-        let used = ledger.borrowed(today: budget.today)
+        let used = ledger.borrowed(today: budget.today), ahead = ledger.daysAhead(today: budget.today)
         if let rollover = ceremony?.rollover, rollover.swapped {
             // 换月：换罐子的时候写上个月一共存下多少，一直到播完。
             rollover.caption
@@ -1287,7 +1287,7 @@ struct CanvasView: View {
             // 新一天收昨天剩下的时候，这几天存下几份已经写在上面一行了。
             EmptyView()
         } else if let purchase {
-            // 刚花完的这一次比“已用明天几份”“点右边”这些提示要紧，先占着这一行，过一分钟再让回去。
+            // 刚花完的这一次比“已提前用了几天”“点右边”这些提示要紧，先占着这一行，过一分钟再让回去。
             // 标记只挂在这一句上：没有这一次时那一行还占着地方，标记挂在外面的话，测试会以为它在。
             Text("purchase.now \(purchase)")
                 .accessibilityIdentifier("purchase")
@@ -1295,9 +1295,10 @@ struct CanvasView: View {
             // 换月那一段播完了，上个月一共存下多少再留几秒（花了钱就让给这一次花了多少）。
             lastMonth.caption
         } else if focus > 0, focus == openAhead {
-            // 看着最近还能花的那天（打开时镜头直接停在这里）：写清楚跳过了哪几天。
-            if focus > 1 {
-                Text("skipped.until \(Text((focusDay - 1).utcDate, format: Date.FormatStyle(timeZone: .gmt).month().day()))")
+            // 看着最近还能花的那天（打开时镜头直接停在这里）：写提前用了几天（12-21 Feong 要的，代替原来的
+            // 「今天到 12月24日 都已提前用掉」）。还一天都没提前用，写今天怎么了。
+            if ahead > 0 {
+                Text("ahead.days \(ahead)")
             } else if ledger.isClosedEarly(budget.today) {
                 Text("closed.early \(ledger.left(on: budget.today))")
             } else {
@@ -1308,11 +1309,8 @@ struct CanvasView: View {
         } else if focus > 1 {
             Text(focusDay.utcDate, format: Date.FormatStyle(timeZone: .gmt).month().day().weekday())
         } else if used > 0 {
-            if ledger.spentIndexes(on: budget.today + 1).count == used {
-                Text("borrowed.tomorrow \(used)")
-            } else {
-                Text("borrowed.later \(used)")
-            }
+            // 提前用了几天、一共几份（12-21：原来写「已用明天 2 份」「已用后面几天 12 份」）。
+            Text("ahead.days \(ahead)") + Text("ahead.portions \(used)")
         } else if ledger.isClosedEarly(budget.today) {
             Text("closed.early \(ledger.left(on: budget.today))")
         } else if ledger.left(on: budget.today) == 0, ledger.portions(on: budget.today) > 0 {
