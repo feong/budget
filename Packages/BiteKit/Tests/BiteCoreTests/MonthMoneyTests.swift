@@ -28,6 +28,28 @@ import Testing
         return abs(NSDecimalNumber(decimal: a - b).doubleValue) < 0.0001
     }
 
+    /// 点错了马上回退：这一份连同点下去的时刻一起没了，明细、曲线里都看不到，就像没花过（12-21 Feong）。
+    /// 今天花完以后点到的是以后的日子，也一样。
+    @Test func aSpendThatWasUndoneLeavesNoRecord() {
+        var ledger = fromFirst()
+        let before = month(ledger)
+        ledger.spend(9, today: today, at: noon(today))
+        let later = noon(today).addingTimeInterval(3600)
+        ledger.spend(1, today: today, at: later)
+        #expect(ledger.undo(today: today, at: later.addingTimeInterval(2)) == .spend(Slot(today + 1, 0)))
+        ledger.spend(1, today: today, at: later.addingTimeInterval(60))
+        #expect(ledger.undo(today: today, at: later.addingTimeInterval(61)) == .spend(Slot(today + 1, 0)))
+        let made = ledger.purchases(madeOn: today, in: utc)
+        #expect(made.count == 1, "只剩中午那一次")
+        #expect(made.first?.slots.count == 9)
+        #expect(ledger.purchases(on: today + 1).isEmpty)
+        #expect(ledger.spent[today + 1] == nil)
+        var spentAll = fromFirst()
+        spentAll.spend(9, today: today, at: noon(today))
+        #expect(month(ledger) == month(spentAll))
+        #expect(month(ledger) != before)
+    }
+
     @Test func coversTheWholeMonth() {
         let days = month(fromFirst())
         #expect(days.count == 31)
