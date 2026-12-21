@@ -1319,22 +1319,25 @@ struct CanvasView: View {
             // 换月那一段播完了，上个月一共存下多少再留几秒（花了钱就让给这一次花了多少）。
             lastMonth.caption
         } else if focus > 0, focus == openAhead {
-            // 看着最近还能花的那天（打开时镜头直接停在这里）：写提前用了几天（12-21 Feong 要的，代替原来的
-            // 「今天到 12月24日 都已提前用掉」）。还一天都没提前用，写今天怎么了。
+            // 看着最近还能花的那天（打开时镜头直接停在这里）：写明是哪天、这天能花，提前用过的再写提前用了几天。
+            // 12-21 Feong：只写「已提前用了 3 天」看不出到底哪天能花。
             if ahead > 0 {
-                Text("ahead.days \(ahead)")
-            } else if ledger.isClosedEarly(budget.today) {
-                Text("closed.early \(ledger.left(on: budget.today))")
+                Text("open.on \(dayName(focusDay))") + Text("ahead.after \(ahead)")
             } else {
-                Text("skipped.today")
+                Text("open.on \(dayName(focusDay))")
             }
         } else if focus == 1 {
             Text("day.tomorrow")
         } else if focus > 1 {
             Text(focusDay.utcDate, format: Date.FormatStyle(timeZone: .gmt).month().day().weekday())
         } else if used > 0 {
-            // 提前用了几天、一共几份（12-21：原来写「已用明天 2 份」「已用后面几天 12 份」）。
-            Text("ahead.days \(ahead)") + Text("ahead.portions \(used)")
+            // 提前用了几天、一共几份、哪天起能花（12-21：原来写「已用明天 2 份」「已用后面几天 12 份」）。
+            let open = Text("ahead.days \(ahead)") + Text("ahead.portions \(used)")
+            if let day = ledger.openDay(today: budget.today), day > budget.today {
+                open + Text("open.from \(dayName(day))")
+            } else {
+                open
+            }
         } else if ledger.isClosedEarly(budget.today) {
             Text("closed.early \(ledger.left(on: budget.today))")
         } else if ledger.left(on: budget.today) == 0, ledger.portions(on: budget.today) > 0 {
@@ -1343,6 +1346,11 @@ struct CanvasView: View {
             // 刚开始用、还一份都没花过：提示花了钱就点掉一份。花过一次就再也不出现。
             Text("hint.first")
         }
+    }
+
+    /// 一天怎么叫：明天，或者「12月25日」。
+    private func dayName(_ day: Day) -> Text {
+        day == budget.today + 1 ? Text("day.tomorrow.inline") : Text(day.utcDate, format: Date.FormatStyle(timeZone: .gmt).month().day())
     }
 
     // MARK: 存放处露出的一截

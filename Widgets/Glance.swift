@@ -84,8 +84,15 @@ struct Glance {
         if let purchase, day <= (open ?? today) {
             return Text("purchase.now \(purchase)")
         } else if ahead > 0, day >= today {
-            // 小号看着提前用到的那天，中号左边是今天：都写提前用了几天，和 App 里一样。
-            return small ? Text("ahead.days \(ahead)") : Text("ahead.days \(ahead)") + Text("ahead.portions \(used)")
+            // 小号看着提前用到的那天，中号左边是今天：都写提前用了几天、哪天起能花，和 App 里一样。
+            // 小号只有一行，写短的：「提前 3 天 · 12月25日能花」。
+            let from: Text? = open.flatMap { $0 > today ? dayName($0) : nil }
+            if small {
+                let short = Text("ahead.short \(ahead)")
+                return from.map { short + Text("open.short \($0)") } ?? short
+            }
+            let long = Text("ahead.days \(ahead)") + Text("ahead.portions \(used)")
+            return from.map { long + Text("open.from \($0)") } ?? long
         } else if day == today + 1 {
             return Text("day.tomorrow")
         } else if day > today {
@@ -98,6 +105,11 @@ struct Glance {
             return Text("hint.first")
         }
         return nil
+    }
+
+    /// 一天怎么叫：明天，或者「12月25日」。
+    private func dayName(_ day: Day) -> Text {
+        day == today + 1 ? Text("day.tomorrow.inline") : Text(day.utcDate, format: Date.FormatStyle(timeZone: .gmt).month().day())
     }
 
     /// 回退按钮在不在：和 App 里一样，只在刚花掉一份、刚提前存下或刚退过一步的十秒里（`Ledger.undoWindow`）。
