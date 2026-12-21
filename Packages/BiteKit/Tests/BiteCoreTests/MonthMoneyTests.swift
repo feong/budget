@@ -160,4 +160,19 @@ import Testing
         ledger.spend(3, today: first, at: noon(first))
         #expect(same(ledger.monthEndForecast(today: first, in: utc), Decimal(6000 - 63 * 31)))
     }
+
+    /// 这个月剩下的日子都提前用完了，不用估算。
+    @Test func noForecastOnceTheMonthIsUsedUp() {
+        var ledger = fromFirst()
+        for day in 0..<15 {
+            let date = Day(2026, 12, 1) + day
+            ledger.spend(5, today: date, at: noon(date))
+        }
+        // 今天起到 31 日一共 16 天，每天 9 份。少花一份还要估算，全用完就不写。
+        ledger.spend(16 * 9 - 1, today: today, at: noon(today))
+        #expect(ledger.monthEndForecast(today: today, in: utc) != nil)
+        ledger.spend(1, today: today, at: noon(today).addingTimeInterval(1))
+        #expect(ledger.openDay(today: today).map { $0 > Day(2026, 12, 31) } != false)
+        #expect(ledger.monthEndForecast(today: today, in: utc) == nil)
+    }
 }
