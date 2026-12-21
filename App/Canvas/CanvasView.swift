@@ -1080,14 +1080,20 @@ struct CanvasView: View {
         nudges[focusDay, default: 0] += 1
     }
 
-    /// 用了后面的日子，停一会儿让人看清缺口，再回到今天。
+    /// 花了一份。用的是后面的日子时，镜头就停在那天，不再自己回今天（12-21 Feong：要接着花，回了今天还得再找回来）。
+    /// 要看今天点左上角的“‹ 今天”。
     private func afterSpending(on ahead: Int) {
+        goHome?.cancel()
+    }
+
+    /// 回退了后面日子的一份：停一会儿让人看清它回来了，再回到今天。
+    private func returnLater(from ahead: Int) {
         goHome?.cancel()
         guard ahead > 0 else { return }
         goHome = Task {
             try? await Task.sleep(for: .seconds(1.8))
             guard !Task.isCancelled else { return }
-            // 隔着几天（打开时镜头停在了更远的能花的那天）就和“‹ 今天”一样快速滑回去，不然几块板子一下子跳过去。
+            // 隔着几天就和“‹ 今天”一样快速滑回去，不然几块板子一下子跳过去。
             if focus > 1, !paging, !pan.held { return slide(to: 0) }
             withAnimation(Motion.camera) { focus = 0 }
         }
@@ -1110,7 +1116,7 @@ struct CanvasView: View {
         // 账马上就改，连着点几下也不会算错；只是要换一天时画面晚一点，等镜头快到了那份再回来。
         withAnimation(far ? Motion.portion.delay(0.25) : Motion.portion) { budget.undo() }
         undone += 1
-        afterSpending(on: ahead)
+        returnLater(from: ahead)
     }
 
     // MARK: 数字

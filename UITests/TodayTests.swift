@@ -99,6 +99,7 @@ final class TodayTests: XCTestCase {
         wedge(4).tap()
         expect("8 份，¥168")
         XCTAssertEqual(purchase.label, "这一次花了 ¥210", "今天 9 份加明天 1 份")
+        app.buttons["today"].tap()
         expect("0 份，¥0", "回到今天")
         XCTAssertEqual(purchase.label, "这一次花了 ¥210")
     }
@@ -111,6 +112,7 @@ final class TodayTests: XCTestCase {
         expect("9 份，¥189", "到了明天")
         wedge(4).tap()
         expect("8 份，¥168")
+        app.buttons["today"].tap()
         expect("0 份，¥0", "回到今天")
         undo.tap()
         expect("9 份，¥189", "明天的那份回来了")
@@ -263,7 +265,6 @@ final class TodayTests: XCTestCase {
         expect("9 份，¥189", "到了明天")
         wedge(4).tap()
         expect("8 份，¥168")
-        expect("0 份，¥0", "停一会儿回到今天")
         undo.tap()
         expect("9 份，¥189", "先退明天的那份")
         expect("0 份，¥0", "又回到今天")
@@ -293,7 +294,10 @@ final class TodayTests: XCTestCase {
         expect("9 份，¥189")
         wedge(4).tap()
         expect("8 份，¥168")
-        // 停一会儿自己回到今天。
+        // 用了明天的，镜头停在明天，不自己回今天。
+        Thread.sleep(forTimeInterval: 2.5)
+        expect("8 份，¥168", "还停在明天")
+        todayButton.tap()
         expect("0 份，¥0")
         // 过了零点，明天变成今天，缺口还在。
         launch(now: "2026-12-17T09:00:00+08:00", seed: false)
@@ -319,7 +323,10 @@ final class TodayTests: XCTestCase {
         wedge(0).tap()
         wedge(1).tap()
         expect("7 份，¥147")
-        expect("0 份，¥0", "停一会儿滑回今天")
+        Thread.sleep(forTimeInterval: 2.5)
+        expect("7 份，¥147", "花完停在后天，不自己回今天")
+        todayButton.tap()
+        expect("0 份，¥0", "回到今天")
         XCTAssertTrue(openDayButton.waitForExistence(timeout: 2), "今天不能花了，右上角能去能花的那天")
         // 过一会儿再打开（这一次花了多少已经收起来了）。
         launch(now: "2026-12-16T18:00:00+08:00", seed: false)
