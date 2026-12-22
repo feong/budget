@@ -37,10 +37,11 @@ final class StoreTests: XCTestCase {
         bottom.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
         XCTAssertTrue(total.comesUp())
         XCTAssertTrue(total.label.hasSuffix("56 份"), total.label)
-        // 只有这个月：罐子里的就是上面一共存下的，不再写一遍；曲线上面也不写「这个月存下」，只淡淡写怎么看。
+        // 只有这个月：罐子里的就是上面一共存下的，不再写一遍；曲线上面也不写「这个月存下」，写的是今天的明细（默认停在今天）。
         XCTAssertFalse(app.staticTexts["saved-month"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["shelf-2026-11-01"].exists, "以前没有月份，没有架子")
-        XCTAssertTrue(app.staticTexts["按住曲线看每一天"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["day-purchases"].staticTexts["还剩 ¥189"].exists)
+        XCTAssertFalse(app.staticTexts["按住曲线看每一天"].exists)
         XCTAssertFalse(app.staticTexts["month-saved"].exists)
         XCTAssertEqual(app.staticTexts["month"].label, "2026年12月")
         XCTAssertFalse(app.buttons["month-previous"].isEnabled, "12 月以前没有账")
@@ -73,6 +74,7 @@ final class StoreTests: XCTestCase {
         for index in 0..<9 { wedge(index).tap() }
         expect("0 份，¥0")
         app.buttons["next-day"].tap()
+        expect("9 份，¥189")
         wedge(4).tap()
         expect("8 份，¥168")
         bottom.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
@@ -207,7 +209,8 @@ final class StoreTests: XCTestCase {
         XCTAssertTrue(app.buttons["settings-count"].label.contains("每天 3 份 · 一份 ¥64"), app.buttons["settings-count"].label)
         app.buttons["settings-close"].tap()
         app.buttons["store-close"].tap()
-        expect("8 份，¥168")
+        // 份数、一份多少钱照旧。今天成了旧分法管的最后一天，1 到 16 日每天除不尽的 ¥4.55 都放在今天，多出 ¥72.77（12-21）。
+        expect("8 份，¥240.77")
 
         // 花完今天，看明天：按新的分。
         for index in 1..<9 { wedge(index).tap() }
