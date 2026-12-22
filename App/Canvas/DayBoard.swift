@@ -8,6 +8,8 @@ struct DayBoard: View, Equatable {
     var skin: any Skin
     var day: Day
     var side: CGFloat
+    /// 屏幕上横着从哪到哪归正看着的这一天，两边剩下的是露出旁边几天的地方（见 `passing`）。
+    var lane: ClosedRange<CGFloat>
     var active: Bool
     /// 现在能不能花这一天的。
     var spendable: Bool
@@ -47,7 +49,7 @@ struct DayBoard: View, Equatable {
 
     /// 画布每次重算都会给一套新的回调，样子没变就不用跟着重算。账本变了它自己会知道。
     nonisolated static func == (a: DayBoard, b: DayBoard) -> Bool {
-        a.skin.id == b.skin.id && a.day == b.day && a.side == b.side && a.active == b.active
+        a.skin.id == b.skin.id && a.day == b.day && a.side == b.side && a.lane == b.lane && a.active == b.active
             && a.spendable == b.spendable && a.draft == b.draft && a.closed == b.closed && a.stow == b.stow && a.graze === b.graze
     }
 
@@ -109,7 +111,7 @@ struct DayBoard: View, Equatable {
                 switch gesture {
                 case .idle:
                     // 点在空白处什么都不发生，碰到还在的就花，碰到空位就放回。
-                    begin(Touch.target(at: start, on: skin, count: count, spent: gone))
+                    begin(passing(value.startLocation.x) ? nil : Touch.target(at: start, on: skin, count: count, spent: gone))
                     waitForLongPress()
                 case .collecting, .returning, .blocking, .ignored: break
                 }
@@ -130,6 +132,12 @@ struct DayBoard: View, Equatable {
     private func onCanvas(_ point: CGPoint) -> CGPoint {
         let scale = Board.side / max(frame.width, 1)
         return CGPoint(x: (point.x - frame.minX) * scale, y: (point.y - frame.minY) * scale)
+    }
+
+    /// 镜头还没停稳、板子正从边上过来，手指按在屏幕边上：这是在露出的那天上连点了两下，只是过来看，不花这一天的。
+    /// 停稳了就不管这一条，板子最边上的一份照样点得到。
+    private func passing(_ x: CGFloat) -> Bool {
+        abs(frame.midX - (lane.lowerBound + lane.upperBound) / 2) > 2 && !lane.contains(x)
     }
 
     private func begin(_ target: Touch?) {

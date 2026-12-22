@@ -451,7 +451,8 @@ struct CanvasView: View {
         let first = ceremony == nil ? 0 : -1, saving = (ceremony?.dropped ?? 0) > 0
         return ForEach((max(first, focus - 1 - leaping)...(focus + 2 + homing)).map { today + $0 }, id: \.self) { day in
             let ahead = day - today
-            DayBoard(skin: skin, day: day, side: side, active: ahead == focus && ahead >= 0 && !saving, spendable: spendable(day), draft: draft,
+            DayBoard(skin: skin, day: day, side: side, lane: Self.beside...max(size.width - Self.beside, Self.beside),
+                     active: ahead == focus && ahead >= 0 && !saving, spendable: spendable(day), draft: draft,
                      closed: sealed(day), stow: stow(day, side: side, in: size), graze: ahead == 0 ? pasture.graze : nil,
                      longPressed: ahead == 0 ? { pickSkin() } : nil) {
                 afterSpending(on: ahead)
@@ -467,6 +468,8 @@ struct CanvasView: View {
                     Button { if !paging { look(towards: ahead) } } label: { Color.clear.contentShape(Rectangle()) }
                         .accessibilityLabel(ahead > focus ? "board.next" : "board.back")
                         .accessibilityIdentifier(ahead > focus ? "next-day" : "previous-day")
+                        // 镜头一动就拿掉，不跟着镜头淡出：淡出的大半秒里它还盖在这一天上，刚移过来就点一份，会被它接走。
+                        .transition(.identity)
                 }
             }
             .opacity(settingUp && (ahead > 0 || draft == nil) ? 0 : 1)
@@ -477,6 +480,9 @@ struct CanvasView: View {
             .offset(x: settingUp && draft == nil ? size.width : 0)
         }
     }
+
+    /// 屏幕两边各留这么宽给露出来的旁边那天，比露出的 30 点宽一点，手指偏一点也算。只在镜头还没停稳时管用（`DayBoard.passing`）。
+    private static let beside: CGFloat = 40
 
     /// 相邻两天中心的距离。相邻的一天缩小后只露出约 30 点的边。左右拖时，拖满这么远正好换一天。
     private func step(side: CGFloat, width: CGFloat) -> CGFloat {

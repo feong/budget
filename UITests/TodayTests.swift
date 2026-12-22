@@ -327,6 +327,34 @@ final class TodayTests: XCTestCase {
         expect("8 份，¥168")
     }
 
+    /// 屏幕上的一点。先算好再点，两下之间不用等测试去找东西。
+    private func onScreen(_ point: CGPoint) -> XCUICoordinate {
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: point.x, dy: point.y))
+    }
+
+    /// 刚点到明天，镜头还没停稳就点一份，照样算数。原来盖在露出的明天上的那颗按钮跟着镜头淡出，大半秒里点哪都被它接走（12-22）。
+    func testTomorrowCanBeSpentTheMomentYouGetThere() {
+        launch()
+        for index in 0..<9 { wedge(index).tap() }
+        expect("0 份，¥0")
+        let edge = onScreen(CGPoint(x: app.frame.width - 12, y: board.frame.midY)), place = onScreen(wedge(4).screenPoint)
+        edge.tap()
+        place.tap()
+        expect("8 份，¥168")
+        XCTAssertTrue(todayButton.exists, "花的是明天的")
+    }
+
+    /// 在露出的明天上连着点，只是过去看：第二下起按下时，明天的板子正从手指底下过去，不花它的（12-22）。
+    func testTappingTheNextDayAgainAndAgainDoesNotSpendIt() {
+        launch()
+        for index in 0..<9 { wedge(index).tap() }
+        expect("0 份，¥0")
+        app.buttons["next-day"].tap(withNumberOfTaps: 4, numberOfTouches: 1)
+        XCTAssertTrue(todayButton.waitForExistence(timeout: 2), "过去了")
+        Thread.sleep(forTimeInterval: 1)
+        expect("9 份，¥189", "一份都没花")
+    }
+
     private var openDayButton: XCUIElement { app.buttons["open-day"] }
 
     /// 今天和明天都提前用光了：打开时镜头直接停在后天（最近还能花的那天）。
