@@ -39,13 +39,8 @@ struct PomegranateSkin: Skin {
     /// 每种份数里每一格占到的方框，从石榴中心量起。只算一次。
     private static let boxes: [[CGRect]] = layouts.map { points in points.indices.map { box($0, in: points) } }
 
-    /// 按哪种份数摆。照片只拍了 3 到 10 份；更少的（只有很旧的账本会有）借 3 份的前几格。
-    private static func row(_ count: Int) -> Int {
-        min(max(count, Board.counts.lowerBound), Board.counts.upperBound) - Board.counts.lowerBound
-    }
-
     private func layout(_ count: Int) -> [CGPoint] {
-        count > 0 ? Array(Self.layouts[Self.row(count)].prefix(count)) : []
+        count > 0 ? Array(Self.layouts[Board.row(count)].prefix(count)) : []
     }
 
     func spots(count: Int) -> [CGPoint] {
@@ -61,7 +56,7 @@ struct PomegranateSkin: Skin {
 
     /// 每种份数、每一格各一张：每一格的形状、受光的方向都不一样。
     func piece(_ index: Int, of count: Int) -> Photo {
-        let boxes = Self.boxes[Self.row(count)].map { $0.offsetBy(dx: center.x, dy: center.y) }, mine = boxes[index]
+        let boxes = Self.boxes[Board.row(count)].map { $0.offsetBy(dx: center.x, dy: center.y) }, mine = boxes[index]
         // 同一个文件里每格要一样大，按最大的一格来，四周再留一点给影子。
         // 对齐到石榴那张照片 5 点一格的网格上（1 点拍 3.2 像素，5 点正好 16 像素），拍的时候才能拿空石榴当底来比。
         let origin = back(count: count, scheme: .light).frame.origin

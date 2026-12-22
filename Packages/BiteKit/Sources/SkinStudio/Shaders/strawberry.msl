@@ -1,159 +1,295 @@
-// 木砧板上的草莓，从正上方看。板上按草莓的样子挖了浅槽，像小孩的木头拼图，拿走一颗就露出来。
-// 果肉透光，籽陷在小窝里；萼片薄，光能穿过去。
-// 标志位 1 是草莓，2 是木板，4 是桌面，8 是还没轮到时罩在板上的盒盖。
-#define CEILING (s.flags & 8 ? 66.0f : 46.0f)
+// 木砧板上的草莓，从正上方看。板上按每一颗的样子挖了浅槽，像小孩的木头拼图，草莓坐在里面，拿走一颗就露出来。
+// 果肉透光，籽陷在小窝里，照真草莓那样绕着果身螺旋排开；萼片长长短短，有的贴着果肩，有的翘起来。
+// 标志位 1 是草莓，2 是木板，4 是桌面，8 是还没轮到时盖在板上的格子布。
+#define CEILING (s.flags & 8 ? 100.0f : 52.0f * size(spots))
 
-constant float FOOT = -15, TIP = 8, SHOULDER = 22.5f, TALL = 23, GROOVE = -6;
-/// 果身的正中离果尖（圆角的圆心）多高。落点对着这里。
-constant float WAIST = 19;
+constant float FOOT = -18;
+/// 浅槽多深（一颗原来大小时）。
+constant float DEEP = 6;
 
-// 参数：a、b 木板的半宽半高，c、d 中心，e 圆角，f 是 1 时带把手；g 是 1 时果子随便翻滚，h 是 1 时换胡桃木。
-static float3 seat(int i, constant Shot &s, constant float4 *spots) {
-    return s.g > 0 ? float3(spots[i].xy, FOOT + SHOULDER + 2) : float3(spots[i].x, spots[i].y - WAIST - 1, GROOVE + SHOULDER + 0.6f);
+// 参数：a、b 木板的半宽半高，c、d 中心，e 圆角，f 是 1 时带把手；g 是 1 时果子随便翻滚，h 是 1 时换胡桃木（布换黑红格）。
+// 落点的 w 是一颗画成原来的几倍，几颗都一样；没给就是 1。
+static float size(constant float4 *spots) { return spots[0].w > 0 ? spots[0].w : 1; }
+
+// MARK: 草莓
+
+/// 第几颗长什么样：果尖、果肩的半径，中间多长，往哪边歪。+y 是蒂，原点是果尖那个圆的圆心。
+struct Form { float tip, shoulder, tall, bend, odd, lean, upright, nose, cheek, widest, waist; };
+static Form form(int id) {
+    float4 r = float4(hash33(float3(id * 2.71f + 0.7f, 4.1f, 7.9f)), hash11(id * 3.9f + 2.2f));
+    Form f;
+    f.tip = mix(7.4f, 10.4f, r.x);
+    f.shoulder = mix(21.2f, 22.6f, r.y);
+    f.tall = mix(22.5f, 27.0f, r.z);
+    f.bend = (r.w - 0.5f) * 5;
+    f.odd = id * 17.3f;
+    // 果身是一头小一头大的圆角锥。果皮上的位置用“从果尖沿着皮走了多远”来量，籽才会平平地贴在皮上。
+    f.lean = (f.tip - f.shoulder) / f.tall;
+    f.upright = sqrt(1 - f.lean * f.lean);
+    float open = atan2(f.upright, -f.lean);
+    f.nose = f.tip * open;                       // 圆圆的果尖这一段多长
+    f.cheek = f.nose + f.upright * f.tall;       // 走完斜着的一段
+    f.widest = PI - open;                        // 果肩从这个角度开始（从正上方量起）
+    f.waist = (f.tall + f.shoulder - f.tip) * 0.5f;
+    return f;
 }
 
-/// 每一颗自己的胖瘦、歪斜。+y 是蒂，往看的人这边抬起来一点。
-static float3 pose(float3 p, int i, constant Shot &s) {
+/// 这一颗往蒂那头抬起多少、在画面里歪多少。
+static float2 tilt(int id) {
+    float2 r = hash22(float2(id * 1.7f, 2.9f)) * 2 - 1;
+    return float2(0.32f + r.y * 0.06f, r.x * 0.15f);
+}
+
+/// 从场景里的一点换到第 `i` 颗自己的坐标（原来大小）。
+static float3 berry(float3 p, int i, Form f, constant Shot &s, constant float4 *spots) {
+    int id = i + s.variant;
+    p = (p - float3(spots[i].xy, 0)) / size(spots);
     if (s.g > 0) {
         // 罐子里的：躺着、歪着、蒂朝哪边都有。第一颗还是端正的。
+        p.z -= FOOT + f.shoulder + 2;
         float3 r = hash33(float3(s.variant * 3.7f, 5.3f, 1.9f)) * 2 - 1;
         if (s.variant > 0) { p.xy = turn(p.xy, r.x * 2.6f); p.yz = turn(p.yz, r.y * 0.9f); }
-        p.y += WAIST;
+        p.y += f.waist;
         p.xz = turn(p.xz, r.z * PI);
         return p;
     }
-    float2 r = hash22(float2(i * 1.7f + s.variant * 3.1f, 2.9f)) * 2 - 1;
-    p.xy = turn(p.xy, r.x * 0.10f);
-    p.yz = turn(p.yz, -0.30f + r.y * 0.06f);
-    p.xz = turn(p.xz, hash11(i * 2.3f + s.variant * 1.9f) * 6.28f);
+    float2 a = tilt(id);
+    p.xy = turn(p.xy, a.y);
+    // 果肩的底正好落在槽底，果尖低下去。
+    p.y += f.waist * cos(a.x) + 1;
+    p.z -= f.shoulder - DEEP - f.tall * sin(a.x);
+    p.yz = turn(p.yz, -a.x);
+    return p;
+}
+/// 绕自己的轴转一转，籽和萼片才不是颗颗一样。
+static float3 spun(float3 p, int id) {
+    p.xz = turn(p.xz, hash11(id * 2.3f + 0.4f) * 6.28f);
     return p;
 }
 
-// 果身是一头小一头大的圆角锥。果皮上的位置用"从果尖沿着皮走了多远"来量，籽才会一粒粒平平地贴在皮上。
-constant float LEAN = (TIP - SHOULDER) / TALL;
-constant float UPRIGHT = 0.77624f;                  // sqrt(1 - LEAN * LEAN)
-constant float NOSE = TIP * 0.88868f;               // 圆圆的果尖这一段多长
-constant float CHEEK = NOSE + UPRIGHT * TALL;       // 走完斜着的一段
-constant float WIDEST = 2.25291f;                   // 果肩从这个角度开始（从正上方量起）
-
 struct Peel { float off, along; };
 /// 离果皮多远，以及从果尖沿着皮走了多远。
-static Peel peel(float3 p) {
+static Peel peel(float3 p, Form f) {
     float2 q = float2(length(p.xz), p.y);
-    float k = dot(q, float2(-LEAN, UPRIGHT));
-    if (k < 0) return { length(q) - TIP, TIP * atan2(q.x, -q.y) };
-    if (k > UPRIGHT * TALL) return { length(q - float2(0, TALL)) - SHOULDER, CHEEK + SHOULDER * (WIDEST - atan2(q.x, q.y - TALL)) };
-    return { dot(q, float2(UPRIGHT, LEAN)) - TIP, NOSE + k };
+    float k = dot(q, float2(-f.lean, f.upright));
+    if (k < 0) return { length(q) - f.tip, f.tip * atan2(q.x, -q.y) };
+    if (k > f.upright * f.tall) return { length(q - float2(0, f.tall)) - f.shoulder, f.cheek + f.shoulder * (f.widest - atan2(q.x, q.y - f.tall)) };
+    return { dot(q, float2(f.upright, f.lean)) - f.tip, f.nose + k };
 }
 /// 沿着皮走了这么远的地方，果身有多粗。
-static float girth(float along) {
-    if (along < NOSE) return TIP * sin(along / TIP);
-    if (along > CHEEK) return SHOULDER * sin(WIDEST - (along - CHEEK) / SHOULDER);
-    return mix(TIP, SHOULDER, (along - NOSE) / (CHEEK - NOSE)) * UPRIGHT;
+static float girth(Form f, float along) {
+    if (along < f.nose) return f.tip * sin(along / f.tip);
+    if (along > f.cheek) return f.shoulder * sin(f.widest - (along - f.cheek) / f.shoulder);
+    return mix(f.tip, f.shoulder, (along - f.nose) / (f.cheek - f.nose)) * f.upright;
+}
+/// 从果尖到这里的果皮有多大一片（除以 2π）。
+static float covered(Form f, float along) {
+    float tip = f.tip * f.tip;
+    if (along < f.nose) return tip * (1 - cos(along / f.tip));
+    float a = tip * (1 - cos(f.nose / f.tip)), low = f.tip * f.upright, high = f.shoulder * f.upright, side = f.cheek - f.nose;
+    if (along < f.cheek) { float t = along - f.nose; return a + (low + (high - low) * t / side * 0.5f) * t; }
+    a += (low + high) * 0.5f * side;
+    return a + f.shoulder * f.shoulder * (cos(f.widest - (along - f.cheek) / f.shoulder) - cos(f.widest));
 }
 
-struct Seeds { float far; float2 at; };
-/// 离最近的一粒籽多远（籽长 4、宽 2.6）。一圈圈错开排。
-static Seeds seeds(float3 p, float along) {
-    const float row = 9.4f, first = 4.2f;
-    Seeds best = { 1e3f, 0 };
-    float base = round((along - first) / row), phi = atan2(p.x, p.z);
-    for (int k = -1; k <= 1; k++) {
-        float r = base + k, here = first + r * row;
-        if (r < 0 || here > CHEEK + SHOULDER * 1.45f) continue;
-        float wide = girth(here), n = max(3.0f, round(2 * PI * wide / 10.4f)), each = 2 * PI / n, half_ = fract(r * 0.5f);
-        float slot = round(phi / each - half_) + half_;
-        // 绕了一整圈又回到同一粒。
-        float id = slot >= n * 0.5f ? slot - n : slot;
-        float2 nudge = (hash22(float2(id, r)) - 0.5f) * float2(1.6f, 1.4f);
-        float2 at = float2((phi - slot * each) * wide + nudge.x, along - here + nudge.y);
+static float wrap(float a) { return a - 2 * PI * round(a / (2 * PI)); }
+
+struct Seeds { float far; float2 at; float id; };
+/// 离最近的一粒籽多远。籽像向日葵那样排：每粒比上一粒转过一个黄金角，每粒占的果皮一样大。
+/// 这样的点阵在哪里都由两个相邻的斐波那契数隔开，照这里有多粗挑出是哪两个，只看四粒就够了。
+static Seeds seeds(float3 p, float along, Form f) {
+    const float each = 6.3f, golden = 2.39996323f;
+    Seeds best = { 1e3f, float2(1e3f), 0 };
+    if (along > f.cheek + f.shoulder * 1.5f) return best;
+    float r = max(girth(f, along), 1.2f);
+    float zone = max(2.0f, floor(log(14.04963f * r * r / each) / 0.96242365f));
+    float n0 = round(pow(1.61803399f, zone) / 2.23606798f), n1 = round(pow(1.61803399f, zone + 1) / 2.23606798f);
+    float2 b0 = float2(wrap(n0 * golden), n0 * each), b1 = float2(wrap(n1 * golden), n1 * each);
+    float2 q = float2(atan2(p.x, p.z), covered(f, along) - 0.5f * each);
+    float2 m = floor(float2(q.x * b1.y - b1.x * q.y, b0.x * q.y - q.x * b0.y) / (b0.x * b1.y - b1.x * b0.y));
+    for (int k = 0; k < 4; k++) {
+        float2 c = m + float2(k & 1, k >> 1);
+        float id = c.x * n0 + c.y * n1;
+        if (id < 0) continue;
+        float2 d = q - c.x * b0 - c.y * b1, nudge = (hash22(float2(id, f.odd + 1.7f)) - 0.5f) * float2(1.7f, 1.9f);
+        float2 at = float2(d.x * r, d.y / r) + nudge;
         float far = length(at);
-        if (far < best.far) best = { far, at };
+        if (far < best.far) best = { far, at, id };
     }
     return best;
 }
+/// 籽有多大：半宽、半长。
+constant float2 SEED = float2(0.86f, 1.40f);
 
-static float fruit(float3 p) {
-    Peel skin = peel(p);
+/// 果身歪一点、有几处缓缓的起伏，不是车出来的。
+static float3 bent(float3 p, Form f) { return float3(p.x + f.bend * sin(p.y * 0.055f), p.y, p.z); }
+
+static float fruit(float3 p, Form f) {
+    p = bent(p, f);
+    Peel skin = peel(p, f);
     float d = skin.off;
-    if (d > 8) return d - 3;
-    d -= 1.6f * smoothstep(-6.0f, 8.0f, p.y) * (1 - smoothstep(10.0f, 30.0f, p.y));
+    if (d > 8) return d - 4;
+    // 腰上鼓一点，从果尖到果肩是一条弧线，不是直的。
+    float mid = (p.y - f.tall * 0.42f) / 21;
+    d -= 2.3f * exp(-mid * mid);
+    d -= (noise3(p * 0.062f + f.odd) - 0.5f) * 2.0f;
     float near = 1 - smoothstep(2.0f, 4.0f, abs(d));
     if (near > 0) {
-        Seeds s = seeds(p, skin.along);
-        d += near * 1.25f * exp(-dot(s.at / float2(2.7f, 3.3f), s.at / float2(2.7f, 3.3f)));
-        d -= near * 1.05f * (1 - smoothstep(0.35f, 1.0f, length(s.at / float2(1.25f, 1.95f))));
-        // 小窝的坡比较陡，步子迈小一点。
-        d *= 1 - 0.25f * near;
+        Seeds k = seeds(p, skin.along, f);
+        // 籽陷在小窝里，窝和窝之间的果肉鼓着。
+        float2 u = k.at / float2(1.95f, 2.45f);
+        d += near * 1.0f * exp(-dot(u, u));
+        d -= near * 0.72f * (1 - smoothstep(0.30f, 1.0f, length(k.at / SEED)));
+        d += near * 0.12f * (noise3(p * 0.9f + f.odd) - 0.5f);
+        d *= 1 - 0.28f * near;
     }
     return d;
 }
 
-/// 蒂上的一圈萼片，贴着果肩散开，尖上翘起来；中间一截梗。`along` 是沿叶子走了多远，`off` 是离叶脉多远。
-static float leaves(float3 p, thread float &along, thread float &off) {
-    const float count = 9, each = 2 * PI / count;
+/// 蒂上的一圈萼片，长长短短，有的贴着果肩，有的翘起来；中间一截梗。`along` 是沿叶子走了多远，`off` 是离叶脉多远，`who` 是第几片。
+static float leaves(float3 p, Form f, thread float &along, thread float &off, thread float &who) {
+    const float count = 11, each = 2 * PI / count;
     float best = 1e3f;
     float phi = atan2(p.x, p.z), base = round(phi / each);
     for (int k = -1; k <= 1; k++) {
-        float id = base + k, odd = hash11(id < 0 ? id + count + 3.3f : id >= count ? id - count + 3.3f : id + 3.3f);
-        float2 q = turn(p.zx, -(id + (odd - 0.5f) * 0.4f) * each);
-        float reach = mix(16.0f, 21.0f, odd), s = q.x;
-        float t = saturate(s / reach), lift = 0.9f + (odd * 4.5f + 2.2f) * t * t * t;
-        float top = TALL + sqrt(max(SHOULDER * SHOULDER - min(s, 19.0f) * min(s, 19.0f), 1.0f)) + lift;
-        float wide = 4.9f * pow(sin(PI * pow(saturate((s + 2.5f) / (reach + 2.5f)), 0.78f)), 0.75f);
-        float bowl = (q.y * q.y) * 0.035f - 0.55f * exp(-q.y * q.y / 0.35f);
-        float3 w = float3(abs(q.y) - wide, abs(p.y - top - bowl) - 0.30f, s - reach);
-        float d = (length(max(w, 0.0f)) + min(max(w.x, max(w.y, w.z)), 0.0f) - 0.35f) * 0.62f;
-        if (d < best) { best = d; along = t; off = q.y; }
+        float id = base + k, turned = id < 0 ? id + count : id >= count ? id - count : id;
+        float3 odd = hash33(float3(turned * 1.31f + 0.6f, f.odd, 3.3f));
+        float2 q = turn(p.zx, -(id + (odd.x - 0.5f) * 0.55f) * each);
+        float reach = mix(13.5f, 22.5f, odd.y), s = q.x, t = saturate(s / reach);
+        // 叶尖翘多高：多数贴着，有几片立起来。
+        float lift = 0.8f + mix(1.5f, 9.5f, odd.z * odd.z) * t * t * t;
+        float round_ = min(s, 19.5f), top = f.tall + sqrt(max(f.shoulder * f.shoulder - round_ * round_, 1.0f)) + lift;
+        // 叶子中段最宽，到尖上收得很细。
+        float wide = mix(3.7f, 4.9f, odd.x) * pow(sin(PI * pow(saturate((s + 3.0f) / (reach + 3.0f)), 0.72f)), 0.85f);
+        // 顺着叶脉折一道，叶边有一点波浪。
+        float bowl = abs(q.y) * 0.16f + 0.35f * sin(s * 0.75f + odd.y * 9) * smoothstep(0.5f, 4.0f, abs(q.y)) - 0.35f * exp(-q.y * q.y / 0.30f);
+        float3 w = float3(abs(q.y) - wide, abs(p.y - top - bowl) - 0.26f, s - reach);
+        float d = (length(max(w, 0.0f)) + min(max(w.x, max(w.y, w.z)), 0.0f) - 0.30f) * 0.58f;
+        if (d < best) { best = d; along = t; off = q.y; who = turned; }
     }
-    float top = TALL + SHOULDER;
-    float stem = capsule(p, float3(0, top - 1, 0), float3(2.4f, top + 7.5f, 1.5f), 1.35f);
-    if (stem < best) { along = 0; off = 2; }
+    float top = f.tall + f.shoulder;
+    float stem = capsule(p, float3(0, top - 1, 0), float3(2.6f, top + 8.0f, 1.6f), 1.45f);
+    if (stem < best) { along = 0; off = 2; who = -1; }
     return smin(best, stem, 1.6f);
 }
 
-static float plank(float3 p, constant Shot &s, constant float4 *spots) {
-    float2 mid = float2(s.c, s.d), half_ = float2(s.a, s.b);
-    float flat_ = box2(p.xy - mid, half_, s.e);
-    if (s.f > 0) {
-        float2 q = p.xy - mid - float2(half_.x + 4, 0);
-        flat_ = smin(flat_, box2(q, float2(21, 16), 15.5f), 16);
-        flat_ = max(flat_, -(length(q - float2(8, 0)) - 6));
-    }
-    float d = slab(flat_, p.z, FOOT, 0, 4.5f);
-    if (d > 4) return d;
-    for (int i = 0; i < s.count; i++) {
-        float2 q = p.xy - spots[i].xy + float2(0, WAIST + 4);
-        float shape = roundcone(float3(q.x, q.y, 0), TIP + 1.6f, SHOULDER + 1.4f, TALL - 0.5f);
-        d = smax(d, -slab(shape, p.z, GROOVE, 40, 5), 1.6f);
-    }
-    if (abs(d) < 1) d += timber(p, 2).dent;
-    return d;
-}
-
 static float fruits(float3 p, constant Shot &s, constant float4 *spots, thread int &mine, thread bool &green) {
-    float best = 1e5f;
+    float best = 1e5f, k = size(spots);
     for (int i = 0; i < s.count; i++) {
-        float3 q = p - seat(i, s, spots);
-        float far = length(q - float3(0, s.g > 0 ? 0 : WAIST, 0)) - 42;
-        if (far > 5) { best = min(best, far); continue; }
-        q = pose(q, i, s);
-        float along = 0, off = 0, red = fruit(q), leaf = leaves(q, along, off);
-        if (min(red, leaf) < best) { best = min(red, leaf); mine = i; green = leaf < red; }
+        Form f = form(i + s.variant);
+        float3 q = berry(p, i, f, s, spots);
+        float far = length(q - float3(0, f.waist, 0)) - 42;
+        if (far > 5) { best = min(best, far * k); continue; }
+        q = spun(q, i + s.variant);
+        float along = 0, off = 0, who = 0, red = fruit(q, f), leaf = leaves(q, f, along, off, who);
+        if (min(red, leaf) * k < best) { best = min(red, leaf) * k; mine = i; green = leaf < red; }
     }
     return best;
 }
 
-constant float BOX = 52;
-/// 盒盖：同样木头的一只浅盒，扣在板上把草莓罩住，把手露在外面。顶面靠左挖一道指槽。
-static float box(float3 p, constant Shot &s) {
-    float2 c = p.xy - float2(s.c, s.d), half_ = float2(s.a, s.b);
-    float d = slab(box2(c, half_, s.e), p.z, 0.4f, BOX, 6);
-    if (d > 4) return d;
-    // 指槽用胶囊挖：它的距离是准的，光线不会冲进木头里。
-    d = smax(d, -capsule(float3(c.x + half_.x - 24, c.y, p.z - BOX - 4.2f), float3(0, -9, 0), float3(0, 9, 0), 6.8f), 2);
-    if (abs(d) < 1) d += timber(p, 6).dent;
+// MARK: 木板
+
+/// 一整块板的木纹：树心在板底下斜着穿过去，剖面上正中是一道道尖拱，两边慢慢变直。
+struct Grain { float ring, fibre, fleck, tone; };
+static Grain grain(float3 p, constant Shot &s) {
+    float2 c = p.xy - float2(s.c, s.d);
+    float bend = (noise3(float3(c.x / 130, c.y / 70, 2.3f)) - 0.5f) * 34 + (noise3(float3(c.x / 46, c.y / 20, 7.7f)) - 0.5f) * 5;
+    float y = c.y - 18 + bend, deep = 30 - c.x * 0.15f - p.z * 1.0f;
+    float r = sqrt(y * y * 0.85f + deep * deep) / 6.4f;
+    // 有的年头长得快，有的慢。
+    r += (noise3(float3(r * 0.45f, 3.1f, 0.5f)) - 0.5f) * 1.7f;
+    float lap = fract(r), year = hash11(floor(r) + 11.3f);
+    float ring = pow(lap, 2.2f) * (1 - smoothstep(0.88f, 1.0f, lap)) * mix(0.35f, 1.0f, year);
+    float fibre = noise3(float3(c.x / 34, (c.y + bend * 0.7f) / 0.8f, p.z / 0.8f)) * 0.6f + noise3(float3(c.x / 11, (c.y + bend * 0.7f) / 0.45f, p.z)) * 0.4f;
+    Cells pore = cells(float2(c.x / 8.0f, (c.y + bend * 0.7f + p.z * 0.4f) / 1.05f), 0.9f);
+    float fleck = (1 - smoothstep(0.08f, 0.26f, pore.near)) * step(0.66f, hash12(pore.id));
+    float tone = noise3(float3(c.x / 90, c.y / 26, 5.5f)) - 0.5f;
+    return { ring, fibre - 0.5f, fleck, tone };
+}
+
+/// 木板从正上方看的轮廓。把手在上边正中，打一个穿绳的孔。
+static float outline(float2 p, constant Shot &s) {
+    float2 c = p - float2(s.c, s.d);
+    float d = box2(c, float2(s.a, s.b), s.e);
+    if (s.f <= 0) return d;
+    float2 q = c - float2(0, s.b + 14);
+    d = smin(d, box2(q, float2(30, 30), 24), 22);
+    return max(d, -(length(q - float2(0, 9)) - 7.5f));
+}
+
+static float plank(float3 p, constant Shot &s, constant float4 *spots) {
+    float d = slab(outline(p.xy, s), p.z, FOOT, 0, 5);
+    if (d > 6) return d;
+    float k = size(spots);
+    for (int i = 0; i < s.count; i++) {
+        // 槽就是从正上方看这一颗的样子，比它大一圈：平底，边是直的，槽口磨圆一点。
+        Form f = form(i + s.variant);
+        float2 a = tilt(i + s.variant), q = turn((p.xy - spots[i].xy) / k, a.y);
+        q.y += f.waist * cos(a.x) + 1;
+        float shape = roundcone(float3(q, 0), f.tip + 1.5f, f.shoulder + 1.5f, f.tall * cos(a.x));
+        d = smax(d, -slab(shape * k, p.z, -DEEP * k, 60, 4), 1.8f);
+    }
+    if (abs(d) < 1) { Grain g = grain(p, s); d += g.fleck * 0.07f - g.fibre * 0.07f; }
     return d;
+}
+
+// MARK: 格子布
+
+/// 布随手盖上去，比木板歪一点。换到布自己的坐标：原点在正中。
+static float2 onCloth(float2 p, constant Shot &s) { return turn(p - float2(s.c, s.d), 0.055f); }
+constant float2 HEM = float2(154, 137);
+/// 离布边多远，里面是正的。边不是笔直的。
+static float hem(float2 c) { return -box2(c, HEM, 9) + (noise3(float3(c / 19, 1.7f)) - 0.5f) * 2.4f; }
+
+/// 布在这里有多高：搭在一颗颗草莓上，中间微微塌下去；到边上垂到桌面，垂下来的地方有褶子；叠过的折痕还看得见。
+static float drape(float2 p, constant Shot &s, constant float4 *spots) {
+    float2 c = onCloth(p, s);
+    float k = size(spots), top = 0;
+    for (int i = 0; i < s.count; i++) {
+        float r = length(p - spots[i].xy - float2(0, 5) * k) / k;
+        // 顶上圆，往外越来越直。几颗之间取柔和的最大值。
+        top += exp((40.5f * k - 0.78f * k * (sqrt(r * r + 150) - 12.2f)) / 5.0f);
+    }
+    top = log(max(top, 1e-9f)) * 5.0f;
+    float e = hem(c);
+    float2 round_ = normalize(c / HEM + 1e-4f);
+    float pleat = noise3(float3(round_ * 6.5f, 4.4f)) + 0.45f * noise3(float3(round_ * 14, 9.1f)) - 0.72f;
+    float fall = -9 + 1.22f * e + pleat * 17 * smoothstep(52.0f, 4.0f, e);
+    float h = smin(top, fall, 20);
+    // 洗过、叠过的布：几道软软的皱，和叠成四折留下的折痕。
+    h += (fbm(float3(c * float2(0.021f, 0.030f), 6.2f), 3) - 0.5f) * 7;
+    float2 fold = c - float2(5, -7);
+    h += 1.3f * (exp(-fold.x * fold.x / 2.6f) + exp(-fold.y * fold.y / 2.6f)) * smoothstep(0.0f, 26.0f, e);
+    // 再低也低不过底下的木板和桌面。
+    return smax(h, mix(1.6f, FOOT + 1.6f, smoothstep(-2.0f, 10.0f, outline(p, s))), 5);
+}
+
+static float cloth(float3 p, constant Shot &s, constant float4 *spots) {
+    float2 c = onCloth(p.xy, s);
+    float out = box2(c, HEM, 9);
+    if (out > 6) return out - 3;
+    if (p.z > 92) return p.z - 88;
+    // 布以下当作是实心的，反正看不见。坡陡，步子迈小一点；边上垂下去的地方最陡，再小一点。
+    return max((p.z - drape(p.xy, s, spots)) * mix(0.30f, 0.46f, smoothstep(6.0f, 34.0f, -out)), -hem(c));
+}
+
+/// 布上的颜色：红白两色的线织成格子，经线纬线一上一下，两种颜色交叉的地方就是中间色。
+static float3 weave(float2 c, bool night) {
+    float3 plain = night ? hex(0x2C272B) : hex(0xF6F0E6), dyed = night ? hex(0x9E1E2A) : hex(0xC41F2D);
+    float e = hem(c);
+    // 垂下去的地方看着短，布其实没短：越靠边，格子越密。
+    float2 side = max(HEM - abs(c), 0.0f), at = c + sign(c) * max(38 - side, 0.0f) * 0.55f;
+    at += (float2(noise3(float3(c / 44, 2.2f)), noise3(float3(c / 44, 8.8f))) - 0.5f) * 5;
+    const float yarn = 1.05f, check = 21;
+    float2 line = floor(at / yarn), in_ = fract(at / yarn) - 0.5f, stripe = step(0.5f, fract((line + 0.5f) * yarn / (check * 2) + 0.25f));
+    bool over = fmod(abs(line.x + line.y), 2.0f) < 1;
+    float dye = over ? stripe.x : stripe.y, across = over ? in_.x : in_.y, along = over ? in_.y : in_.x, id = over ? line.x : line.y + 700;
+    float3 color = mix(plain, dyed, dye);
+    // 每根线有粗有细，线与线之间暗一点。
+    color *= (0.90f + 0.16f * hash11(id * 0.37f + 2.9f)) * (1 - 0.34f * across * across * 4) * (1 - 0.14f * along * along * 4);
+    // 布边折进去缝了一道。
+    float stitch = smoothstep(0.55f, 0.25f, abs(e - 7.5f)) * step(0.35f, fract((abs(c.x) > abs(c.y) * HEM.x / HEM.y ? c.y : c.x) / 4.2f));
+    return mix(color * (1 - 0.22f * smoothstep(1.4f, 0.4f, abs(e - 7.5f))), plain * 0.95f, stitch * 0.8f);
 }
 
 static float scene(float3 p, constant Shot &s, constant float4 *spots) {
@@ -162,50 +298,67 @@ static float scene(float3 p, constant Shot &s, constant float4 *spots) {
     if (s.flags & 1) d = min(d, fruits(p, s, spots, mine, green));
     if (s.flags & 2) d = min(d, plank(p, s, spots));
     if (s.flags & 4) d = min(d, p.z - FOOT);
-    if (s.flags & 8) d = min(d, box(p, s));
+    if (s.flags & 8) d = min(d, cloth(p, s, spots));
     return d;
 }
 
 static Matter look(float3 p, float3 n, constant Shot &s, constant float4 *spots) {
     Matter m;
     int mine = 0; bool green = false;
-    float berry = s.flags & 1 ? fruits(p, s, spots, mine, green) : 1e5f, board = s.flags & 2 ? plank(p, s, spots) : 1e5f;
-    float lid = s.flags & 8 ? box(p, s) : 1e5f;
-    if (s.flags & 4 && p.z - FOOT < min(min(berry, board), lid)) { m.layer = 3; m.color = 0.8f; m.spec = 0; return m; }
-    if (berry < min(board, lid)) {
-        float3 q = pose(p - seat(mine, s, spots), mine, s);
+    float berry_ = s.flags & 1 ? fruits(p, s, spots, mine, green) : 1e5f, board = s.flags & 2 ? plank(p, s, spots) : 1e5f;
+    float cover = s.flags & 8 ? cloth(p, s, spots) : 1e5f;
+    if (s.flags & 4 && p.z - FOOT < min(min(berry_, board), cover)) { m.layer = 3; m.color = 0.8f; m.spec = 0; return m; }
+    if (berry_ < min(board, cover)) {
+        int id = mine + s.variant;
+        Form f = form(id);
+        float3 q = spun(berry(p, mine, f, s, spots), id);
         m.layer = 1;
         if (green) {
-            float along = 0, off = 0;
-            leaves(q, along, off);
-            m.color = mix(hex(0x6DAE42), hex(0x458F2E), smoothstep(0.1f, 0.9f, along) * 0.8f);
-            m.color = mix(m.color, hex(0x9CCB62), exp(-off * off / 0.25f) * 0.5f * step(0.02f, along));
-            m.rough = 0.42f;
-            m.sheen = float3(0.25f, 0.35f, 0.10f);
+            float along = 0, off = 0, who = 0;
+            leaves(q, f, along, off, who);
+            float tone = hash11(who * 3.1f + f.odd);
+            m.color = mix(hex(0x5E8F2F), hex(0x3C7423), smoothstep(0.0f, 0.7f, along) * (0.5f + tone * 0.5f));
+            m.color = mix(m.color, hex(0x86AE4C), exp(-off * off / 0.22f) * 0.55f * step(0.02f, along) + smoothstep(0.75f, 1.0f, along) * 0.35f);
+            if (who < 0) m.color = hex(0x7C9E45);
+            m.rough = 0.50f;
+            m.sheen = float3(0.16f, 0.22f, 0.08f);
             return m;
         }
-        Seeds k = seeds(q, peel(q).along);
-        if (length(k.at / float2(1.25f, 1.95f)) < 0.92f) {
-            m.color = mix(hex(0xF6CE63), hex(0xD99A2E), hash11(k.at.x + q.y));
-            m.rough = 0.34f;
+        float3 b = bent(q, f);
+        float along = peel(b, f).along;
+        Seeds k = seeds(b, along, f);
+        if (length(k.at / SEED) < 0.90f) {
+            float tone = hash12(float2(k.id, f.odd));
+            m.color = mix(mix(hex(0xE9BE58), hex(0xC98F36), tone), hex(0xB9A347), step(0.8f, tone));
+            m.rough = 0.36f;
             return m;
         }
         m.kind = FLESH;
-        float ripe = smoothstep(TALL + 22.0f, TALL + 8.0f, q.y + (noise3(q * 0.18f) - 0.5f) * 8);
-        m.color = mix(hex(0xFF7458), hex(0xE00F1C), ripe);
-        m.color = mix(m.color, hex(0xC90C1C), smoothstep(8.0f, -8.0f, q.y) * 0.6f);
-        m.reach = float3(6.5f, 1.3f, 1.1f);
+        // 蒂底下一圈发白，往下很快全红；果尖最深。
+        float up = b.y - f.tall + (noise3(b * 0.16f + f.odd) - 0.5f) * 9;
+        m.color = mix(hex(0xA80812), hex(0xD63520), smoothstep(6.0f, 16.0f, up));
+        m.color = mix(m.color, hex(0xF0B98C), smoothstep(14.0f, 21.0f, up));
+        m.color = mix(m.color, hex(0x8C0610), smoothstep(8.0f, -8.0f, b.y) * 0.8f);
+        m.reach = float3(2.2f, 0.6f, 0.5f);
         m.rough = 0.15f;
-        m.spec = 0.05f;
+        m.spec = 0.045f;
+        m.graze = 0.35f;
         return m;
     }
-    // 盒盖和木板是同样的木头，换一段纹，算在会拿走的那一层。
-    if (lid < board) m.layer = 1;
-    Timber w = timber(p, lid < board ? 6 : 2);
-    float3 pale = s.h > 0 ? hex(0x8A5B3A) : hex(0xF1D3A6), deep = s.h > 0 ? hex(0x54311D) : hex(0xCF9A5E);
-    m.color = mix(pale, deep, w.ring);
-    m.color = mix(m.color, deep * 0.62f, w.fleck * 0.55f);
-    m.rough = 0.40f;
+    if (cover < board) {
+        m.layer = 1;
+        m.color = weave(onCloth(p.xy, s), s.h > 0);
+        m.rough = 0.85f;
+        m.spec = 0.02f;
+        m.sheen = float3(0.20f);
+        return m;
+    }
+    Grain g = grain(p, s);
+    bool walnut = s.h > 0;
+    float3 pale = walnut ? hex(0x6F4830) : hex(0xEDCDA2), deep = walnut ? hex(0x351E12) : hex(0xC08E59);
+    m.color = mix(pale, deep, saturate(g.ring * 0.78f + 0.10f - g.fibre * 0.34f + g.tone * 0.30f));
+    m.color = mix(m.color, deep * 0.55f, g.fleck * 0.45f);
+    m.rough = 0.42f;
     m.spec = 0.035f;
     return m;
 }

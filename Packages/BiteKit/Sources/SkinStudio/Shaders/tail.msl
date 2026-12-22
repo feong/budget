@@ -341,13 +341,13 @@ static float3 follow(float3 o, float3 d, thread uint &seed, thread int &layer, E
 
         float a = max(m.rough * m.rough, 0.0008f);
         float3 zero = mix(float3(m.spec), m.color, m.metal);
-        float3 edge = zero + (max(float3(1 - m.rough), zero) - zero) * pow(1 - c, 5.0f);
+        float3 edge = zero + (max(float3(1 - m.rough), zero) - zero) * m.graze * pow(1 - c, 5.0f);
         float odds = m.metal >= 1 ? 1 : clamp(top3(edge), 0.05f, 0.95f);
         if (roll(seed) < odds) {
             float3 h = facet(-d, n, a, seed), r = reflect(d, h), before = power;
             float out = dot(r, n);
             if (out <= 0) break;
-            power *= (zero + (1 - zero) * pow(1 - saturate(dot(r, h)), 5.0f)) / odds * smith(out, a);
+            power *= (zero + (1 - zero) * m.graze * pow(1 - saturate(dot(r, h)), 5.0f)) / odds * smith(out, a);
             if (m.metal < 1) power = min(power, 8.0f);
             o = p + n * SKIN;
             withKey = true;
@@ -358,7 +358,7 @@ static float3 follow(float3 o, float3 d, thread uint &seed, thread int &layer, E
                 if (top3(b.glow) > 0) {
                     float3 k = normalize(b.d - d);
                     float nl = dot(n, b.d), nv = max(c, 0.02f), nh = saturate(dot(n, k)), q = nh * nh * (a * a - 1) + 1;
-                    float3 bright = zero + (1 - zero) * pow(1 - saturate(dot(b.d, k)), 5.0f);
+                    float3 bright = zero + (1 - zero) * m.graze * pow(1 - saturate(dot(b.d, k)), 5.0f);
                     light += min(before * bright / odds * (a * a / (PI * q * q)) * smith(nl, a) * smith(nv, a) / (4 * nv) * b.glow, 10.0f);
                 }
             }
@@ -385,10 +385,12 @@ static float3 follow(float3 o, float3 d, thread uint &seed, thread int &layer, E
 
 // MARK: 一轮
 
-/// 每个像素射出几条光线，按第一眼看到的东西分开累加：会花掉的一份、容器、桌面。
+/// 每个像素射出几条光线，按第一眼看到的东西分开累加：会花掉的一份、容器、桌面。`wanted` 是 0 的像素不拍（见 `Stage.expose`）。
 kernel void expose(uint2 at [[thread_position_in_grid]], constant Shot &s [[buffer(0)]], constant float4 *spots [[buffer(1)]],
-                   device float4 *portion [[buffer(2)]], device float4 *holder [[buffer(3)]], device float4 *table [[buffer(4)]]) {
+                   device float4 *portion [[buffer(2)]], device float4 *holder [[buffer(3)]], device float4 *table [[buffer(4)]],
+                   device const uchar *wanted [[buffer(5)]]) {
     uint index = at.y * s.width + at.x;
+    if (!wanted[index]) return;
     uint seed = index * 1973u + s.pass * 92837111u + 689287499u;
     scramble(seed);
     seed ^= at.x * 73856093u ^ at.y * 19349663u;

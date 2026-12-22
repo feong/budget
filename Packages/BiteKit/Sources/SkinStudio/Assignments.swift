@@ -19,6 +19,10 @@ import SwiftUI
     private let scale = Double(Board.photoDensity)
     /// 上一个拍好的空橘子（空石榴），同一种份数的每一瓣（每一格）都拿它当底。
     private var empty: (file: String, film: Negative)?
+    /// 草地上每只羊平时的底片：头挪开的几格从它搬身子。
+    private var calms: [Int: Film] = [:]
+    /// 没有羊的草地。每只羊都拍在正中，底下是同一块，拍一次就够。
+    private var lawn: Negative?
     private var desks: [Float: Float] = [:]
 
     init(stage: Stage, care: Double) {
@@ -35,10 +39,12 @@ import SwiftUI
         static let piece: UInt32 = 1, holder: UInt32 = 2, desk: UInt32 = 4, cover: UInt32 = 8
     }
 
-    /// 画布坐标换成场景里的坐标：原点在画布正中，y 往上。
-    private func place(_ points: [CGPoint]) -> [SIMD4<Float>] {
-        points.map { SIMD4(Float($0.x - Board.side / 2), Float(Board.side / 2 - $0.y), 0, 0) }
+    /// 画布坐标换成场景里的坐标：原点在画布正中，y 往上。`size` 是一份画成原来的几倍（`Skin.scale`），一个个分开摆的几种场景用。
+    private func place(_ points: [CGPoint], size: CGFloat = 0) -> [SIMD4<Float>] {
+        points.map { SIMD4(Float($0.x - Board.side / 2), Float(Board.side / 2 - $0.y), 0, Float(size)) }
     }
+    /// 一种份数的每一份：在哪、多大。
+    private func laid(_ skin: any Skin, _ count: Int) -> [SIMD4<Float>] { place(skin.spots(count: count), size: skin.scale(count: count)) }
     private let middle = CGPoint(x: Board.side / 2, y: Board.side / 2)
 
     private func take(_ scene: String, _ frame: CGRect, _ flags: UInt32, _ shot: Shot, _ spots: [SIMD4<Float>] = [],
@@ -47,6 +53,15 @@ import SwiftUI
         shot.flags = flags
         return try stage.shoot(scene, frame: frame, scale: scale ?? self.scale, samples: max(4, Int(samples * care)), shot: shot, spots: spots,
                                steady: steady)
+    }
+
+    /// 只曝光，每轮放一遍。`base` 是同一个取景、只有一小块不一样的另一张（见 `Stage.expose`）。
+    private func expose(_ scene: String, _ frame: CGRect, _ flags: UInt32, _ shot: Shot, _ spots: [SIMD4<Float>], samples: Double,
+                        like base: Film? = nil) throws -> Film {
+        var shot = shot
+        shot.flags = flags
+        return try stage.expose(scene, frame: frame, scale: scale, samples: max(4, Int(samples * care)), shot: shot, spots: spots,
+                                steady: true, like: base)
     }
 
     /// 没有东西挡着时，桌面有多亮。只和镜头的仰角有关。
@@ -152,40 +167,48 @@ import SwiftUI
         return photo.moved(by: CGSize(width: center.x - photo.subject.midX, height: center.y - photo.subject.midY))
     }
 
-    /// 一颗颗坐在坑里的。
+    /// 一颗颗坐在坑里的。几种份数共用一张，按最常用的大小拍（`Photo.natural`），份数少的画大些、份数多的画小些，坑也跟着大小变。
     private func fruits(_ skin: any Skin, _ scene: String) -> Assignment {
         let most = Board.counts.upperBound
         return Assignment(file: skin.piece(0, of: most).cell.file, cells: (0..<most).map { index in
-            var shot = slab(CGRect(x: 20, y: 20, width: 300, height: 300), corner: 30)
+            let photo = skin.piece(index, of: most)
+            var shot = slab(CGRect(x: 0, y: 0, width: 340, height: 340), corner: 30)
             shot.count = 1
             shot.variant = Int32(index)
-            return piece(scene, centered(skin.piece(index, of: most)), shot, place([middle]))
+            return piece(scene, centered(photo.natural), shot, place([middle], size: skin.scale(count: most) / photo.zoom))
         })
+    }
+
+    /// 一只碟子、一块木板：每种份数的坑都不一样，浅色、深色各一张。
+    private func holders(_ skin: any Skin, _ scene: String, _ shot: @escaping (CGRect) -> Shot) -> [Assignment] {
+        Board.counts.flatMap { count in
+            [ColorScheme.light, .dark].map { scheme in
+                let back = skin.back(count: count, scheme: scheme)
+                var shot = shot(back.subject)
+                shot.count = Int32(count)
+                shot.h = scheme == .dark ? 1 : 0
+                return holder(scene, back, shot, laid(skin, count))
+            }
+        }
+    }
+
+    /// 盖在上面的盖子、布，和它投下的影子。几份都是同一只，浅色、深色各一张。
+    private func covers(_ skin: any Skin, _ scene: String, _ shot: @escaping (CGRect) -> Shot) -> [Assignment] {
+        let count = 6
+        return [ColorScheme.light, .dark].compactMap { scheme in
+            guard let cover = skin.cover(count: count, scheme: scheme)?.photo else { return nil }
+            var shot = shot(skin.back(count: count, scheme: scheme).subject)
+            shot.count = Int32(count)
+            shot.h = scheme == .dark ? 1 : 0
+            return Assignment(file: cover.cell.file, cells: [piece(scene, cover, shot, laid(skin, count),
+                                                                   flags: Part.holder | Part.desk, adding: Part.cover, samples: 128)])
+        }
     }
 
     private var blueberry: [Assignment] {
         let skin = Skins.skin(.blueberry)
-        let dishes = Board.counts.flatMap { count in
-            [ColorScheme.light, .dark].map { scheme in
-                let dish = skin.back(count: count, scheme: scheme)
-                var shot = slab(dish.subject, corner: 40)
-                shot.count = Int32(count)
-                shot.h = scheme == .dark ? 1 : 0
-                return holder("blueberry", dish, shot, place(skin.spots(count: count)))
-            }
-        }
-        // 扣在碟子上的盖，和它投下的影子。
-        let lids = Board.counts.flatMap { count in
-            [ColorScheme.light, .dark].compactMap { scheme -> Assignment? in
-                guard let lid = skin.cover(count: count, scheme: scheme)?.photo else { return nil }
-                var shot = slab(skin.back(count: count, scheme: scheme).subject, corner: 40)
-                shot.count = Int32(count)
-                shot.h = scheme == .dark ? 1 : 0
-                return Assignment(file: lid.cell.file, cells: [piece("blueberry", lid, shot, place(skin.spots(count: count)),
-                                                                   flags: Part.holder | Part.desk, adding: Part.cover, samples: 128)])
-            }
-        }
-        return dishes + lids + [fruits(skin, "blueberry"), tokens(skin, "blueberry", reach: 25.5) { index in
+        func shot(_ dish: CGRect) -> Shot { slab(dish, corner: dish.width / 2) }
+        return holders(skin, "blueberry", shot) + covers(skin, "blueberry", shot) + [fruits(skin, "blueberry"), tokens(skin, "blueberry", reach: 25.5) { index in
             var shot = Shot()
             shot.count = 1
             shot.variant = Int32(index)
@@ -196,29 +219,12 @@ import SwiftUI
 
     private var strawberry: [Assignment] {
         let skin = Skins.skin(.strawberry)
-        let boards = Board.counts.flatMap { count in
-            [ColorScheme.light, .dark].map { scheme in
-                let board = skin.back(count: count, scheme: scheme)
-                var shot = slab(board.subject, corner: 30)
-                shot.count = Int32(count)
-                shot.f = 1
-                shot.h = scheme == .dark ? 1 : 0
-                return holder("strawberry", board, shot, place(skin.spots(count: count)))
-            }
+        func shot(_ board: CGRect) -> Shot {
+            var shot = slab(board, corner: 34)
+            shot.f = 1
+            return shot
         }
-        // 罩在板上的盒盖，和它投下的影子。
-        let lids = Board.counts.flatMap { count in
-            [ColorScheme.light, .dark].compactMap { scheme -> Assignment? in
-                guard let lid = skin.cover(count: count, scheme: scheme)?.photo else { return nil }
-                var shot = slab(skin.back(count: count, scheme: scheme).subject, corner: 30)
-                shot.count = Int32(count)
-                shot.f = 1
-                shot.h = scheme == .dark ? 1 : 0
-                return Assignment(file: lid.cell.file, cells: [piece("strawberry", lid, shot, place(skin.spots(count: count)),
-                                                                   flags: Part.holder | Part.desk, adding: Part.cover, samples: 128)])
-            }
-        }
-        return boards + lids + [fruits(skin, "strawberry"), tokens(skin, "strawberry", reach: 31) { index in
+        return holders(skin, "strawberry", shot) + covers(skin, "strawberry", shot) + [fruits(skin, "strawberry"), tokens(skin, "strawberry", reach: 31) { index in
             var shot = Shot()
             shot.count = 1
             shot.variant = Int32(index)
@@ -307,34 +313,53 @@ import SwiftUI
         let backFence: UInt32 = 8
         let meadows = Board.counts.map { count in
             let back = skin.back(count: count, scheme: .light)
-            var shot = meadow(back.subject, corner: 46, gaps: Float((back.subject.width / 47).rounded()), inset: 16)
+            var shot = meadow(back.subject, corner: 46, gaps: 6, inset: 18)
             shot.count = Int32(count)
-            return holder("sheep", back, shot, place(skin.spots(count: count)), flags: Part.holder | backFence)
+            return holder("sheep", back, shot, laid(skin, count), flags: Part.holder | backFence)
         }
-        var field = meadow(CGRect(x: 10, y: 60, width: 320, height: 220), corner: 40, gaps: 5, inset: 16)
-        field.count = 1
+        let field: Shot = {
+            var shot = meadow(CGRect(x: 10, y: 60, width: 320, height: 220), corner: 40, gaps: 5, inset: 16)
+            shot.count = 1
+            return shot
+        }()
         let most = Board.counts.upperBound
-        let flock = Assignment(file: skin.piece(0, of: most).cell.file, cells: (0..<most).map { index in
+        // 草地上的每一只：平时那张（`sheep`），和闲着时头一格一格挪到另一头的 8 格（`sheep-head-`）。同一个场景，只挪头。
+        // 每轮只放一遍（`steady`），每个像素的随机数只看像素和第几遍，碰不到头的光线每一格都一样，所以头的几格只拍头那边，
+        // 身子从平时那张的底片搬过来，一点不变，淡入淡出时羊毛不会闪。两样要一起重拍。
+        func pose(_ index: Int, head: Float, like still: Film? = nil) throws -> Film {
+            let (frame, spots) = view(index)
             var shot = field
             shot.variant = Int32(index)
-            return piece("sheep", centered(skin.piece(index, of: most)), shot, place([middle]), samples: 192, steady: true)
+            shot.h = head
+            return try expose("sheep", frame, Part.holder | Part.piece, shot, spots, samples: 192, like: still)
+        }
+        func view(_ index: Int) -> (frame: CGRect, spots: [SIMD4<Float>]) {
+            let photo = skin.piece(index, of: most)
+            return (centered(photo.natural).frame, place([middle], size: skin.scale(count: most) / photo.zoom))
+        }
+        func calm(_ index: Int) throws -> Film {
+            if let ready = calms[index] { return ready }
+            let film = try pose(index, head: 0)
+            calms[index] = film
+            return film
+        }
+        func finished(_ film: Film) throws -> Print {
+            let (frame, spots) = view(0)
+            let grass = try lawn ?? take("sheep", frame, Part.holder, field, spots, samples: 192, steady: true)
+            lawn = grass
+            return Print.piece(try stage.develop(film), over: grass, rough: true)
+        }
+        let flock = Assignment(file: skin.piece(0, of: most).cell.file, cells: (0..<most).map { index in
+            { try finished(try calm(index)) }
         })
-        // 闲着时头一格一格挪到另一头：和平时那张同一个场景，只挪头。没有羊的那张草地每一格都一样，拍一次。
-        // 和平时那张一样每轮只放一遍（`steady`），每个像素的随机数只看像素和第几遍，碰不到头的光线每一格都一样，
-        // 身子一点不变，淡入淡出时羊毛不会闪。平时那张（`sheep`）要和这些一起重拍。
         let heads = (0..<most).compactMap { index -> Assignment? in
             guard let head = skin.head(index, of: most) else { return nil }
-            let photo = centered(skin.piece(index, of: most))
-            var grass: Negative?
             return Assignment(file: head.frames[0].file, cells: head.frames.indices.map { step in
                 { [self] in
-                    var shot = field
-                    shot.variant = Int32(index)
-                    shot.h = Float(step + 1) / Float(head.frames.count)
-                    let with = try take("sheep", photo.frame, Part.holder | Part.piece, shot, place([middle]), samples: 192, steady: true)
-                    let without = try grass ?? take("sheep", photo.frame, Part.holder, shot, place([middle]), samples: 192, steady: true)
-                    grass = without
-                    return Print.piece(with, over: without, rough: true)
+                    let film = try pose(index, head: Float(step + 1) / Float(head.frames.count), like: try calm(index))
+                    // 这只拍完了，平时那张的底片不用再留着占地方。
+                    if step == head.frames.count - 1 { calms[index] = nil }
+                    return try finished(film)
                 }
             })
         }

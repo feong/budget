@@ -88,7 +88,7 @@ targets:
         # 下面删照片的那一步要改扩展里的东西。照片是 Xcode 自己拷进来的，不能写成这一步的输出，只好不关在沙盒里。
         ENABLE_USER_SCRIPT_SANDBOXING: NO
     postBuildScripts:
-      # 照片在外面的 App 里已经有一份，小组件读那份（BiteSkins 里的 Darkroom.folder），扩展里不再放，省下 11 MB。
+      # 照片在外面的 App 里已经有一份，小组件读那份（BiteSkins 里的 Darkroom.folder），扩展里不再放，省下 13.5 MB。
       # 写成输入，这一步才排在 Xcode 把照片拷进来以后，不然两边一起动，删到一半又拷进来。
       - name: Use the app's photos
         script: rm -rf "${TARGET_BUILD_DIR}/${WRAPPER_NAME}/BiteKit_BiteSkins.bundle"

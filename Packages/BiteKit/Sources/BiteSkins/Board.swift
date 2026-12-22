@@ -7,6 +7,8 @@ public struct Board: View {
     public static let side: CGFloat = 340
     /// 一天最少、最多几份。照片按这些份数拍。
     package nonisolated static let counts = Plan.portionRange
+    /// 各种份数的摆法从 3 份到 10 份排成一列，`count` 份用第几种。照片只拍了这些；更少的（只有很旧的账本会有）借 3 份的前几个位置。
+    nonisolated static func row(_ count: Int) -> Int { min(max(count, counts.lowerBound), counts.upperBound) - counts.lowerBound }
 
     var skin: any Skin
     var count: Int
@@ -61,8 +63,7 @@ public struct Board: View {
             }
             if let front = skin.front(count: laid) { PhotoView(photo: front) }
             if let cover, let photo = cover.photo {
-                PhotoView(photo: photo)
-                    .modifier(Unveil(progress: open, opening: cover.opening, subject: photo.subject, still: reduceMotion))
+                Unveil(photo: photo, progress: open, opening: cover.opening, still: reduceMotion)
                     .transaction(value: closed) { $0.animation = Cover.motion(cover.opening, still: reduceMotion) }
             }
         }
@@ -201,6 +202,27 @@ extension Cover {
         }
     }
 
+    /// 拿起来时跟着盖子走的影子：照盖子的轮廓模糊开。
+    static let shade = Cell.Part.shade(blur: 36, strength: 0.34)
+    /// 拿起来时盖子拆成的几层，各按原样的几成读。
+    static func detail(_ part: Cell.Part) -> Double {
+        switch part {
+        case .whole, .bare: 1
+        case .cast: 0.5
+        case .shade: 0.25
+        }
+    }
+
+    /// 拿起来的盖子拆成的三层。先拆好，开始动的那一下才不会卡住。
+    var layers: [Cell] {
+        guard let photo, case .lift = opening else { return [] }
+        return [.bare, .cast, Self.shade].map { part in
+            var cell = photo.cell
+            cell.part = part
+            return cell
+        }
+    }
+
     /// 打开要多久，好排在后面的动画等它。
     public var duration: Double {
         switch opening {
@@ -218,50 +240,69 @@ extension Cover {
 }
 
 /// 盖子打开到几成：0 盖着，1 打开了，打开了就不画。打开和盖回去是同一段动画的正反两个方向，随时能掉头。
-private struct Unveil: ViewModifier, Animatable {
+private struct Unveil: View, Animatable {
+    var photo: Photo
     var progress: Double
     var opening: Cover.Opening
-    /// 盖子本身在画布上占的地方。
-    var subject: CGRect
     /// 减弱动态效果：不动，只是淡掉。
     var still: Bool
+    @Environment(\.colorScheme) private var scheme
 
     nonisolated var animatableData: Double {
         get { progress }
         set { progress = newValue }
     }
 
-    func body(content: Content) -> some View {
+    var body: some View {
         let p = min(max(progress, 0), 1)
-        if p < 0.999 {
-            if still {
-                content.opacity(1 - p)
-            } else {
-                switch opening {
-                case .lift(let exit): lifted(content, p, exit)
-                case .flip: flipped(content, p)
-                case .dawn: content
-                }
+        // 盖着时画整张照片，动起来才拆开。换的那一下不淡入淡出。
+        if p <= 0 || still {
+            if p < 0.999 { PhotoView(photo: photo).opacity(1 - p).transition(.identity) }
+        } else if p < 0.999 {
+            switch opening {
+            case .lift(let exit): lifted(p, exit).transition(.identity)
+            case .flip: flipped(p).transition(.identity)
+            case .dawn: EmptyView()
             }
         }
     }
 
+    /// 盖子本身在画布上占的地方。
+    private var subject: CGRect { photo.subject }
     private var middle: UnitPoint { UnitPoint(x: subject.midX / Board.side, y: subject.midY / Board.side) }
 
     /// 先往上拿起来一点（放大、离开底下），再往旁边拿走，越走越快，走远了才淡掉。
-    private func lifted(_ content: Content, _ p: Double, _ exit: Exit) -> some View {
+    /// 照片里拍下的影子贴着底下的东西，不跟着走：盖子一离开就散了。跟着走的是另做的一层，拿得越高，往右下离得越远、越淡。
+    private func lifted(_ p: Double, _ exit: Exit) -> some View {
         let rise = smooth(p / 0.3), away = pow(smooth((p - 0.12) / 0.88), 1.5)
-        return content
-            .scaleEffect(1 + 0.05 * rise + (exit.scale - 1) * away, anchor: middle)
-            .rotationEffect(exit.turn * away, anchor: middle)
-            .offset(x: exit.offset.width * away - 3 * rise, y: exit.offset.height * away - 5 * rise)
-            .opacity(1 - smooth((p - 0.5) / 0.45))
+        let seen = 1 - smooth((p - 0.7) / 0.28), apart = smooth(p / 0.25)
+        let high = 10 * rise + 70 * away
+        func carried(_ part: Cell.Part) -> some View {
+            layer(part)
+                .scaleEffect(1 + 0.05 * rise + (exit.scale - 1) * away, anchor: middle)
+                .rotationEffect(exit.turn * away, anchor: middle)
+                .offset(x: exit.offset.width * away - 3 * rise, y: exit.offset.height * away - 5 * rise)
+        }
+        return ZStack {
+            layer(.cast).opacity(1 - apart)
+            // 影子的颜色是照片里取的，带着东西自己的颜色，比深色的底还亮，看着像在发光；深色模式染成黑的。
+            carried(Cover.shade).colorMultiply(scheme == .dark ? .black : .white)
+                .offset(x: high * 0.55, y: high).opacity(apart * seen * (1 - 0.6 * away))
+            carried(.bare).opacity(seen)
+        }
+    }
+
+    /// 盖子拆开的一层。影子本来就是糊的，读小的就够。
+    private func layer(_ part: Cell.Part) -> some View {
+        var photo = photo
+        photo.cell.part = part
+        return PhotoView(photo: photo).environment(\.photoScale, Cover.detail(part))
     }
 
     /// 绕着上沿翻起来：下沿朝看的人抬起、越翻越暗，翻过去就看不见了。
-    private func flipped(_ content: Content, _ p: Double) -> some View {
+    private func flipped(_ p: Double) -> some View {
         let angle = 96 * p
-        return content
+        return PhotoView(photo: photo)
             .brightness(-0.28 * sin(angle * .pi / 180))
             // 透视别太重：重了，翻起一点时下沿凑近镜头，整片看着比皮夹还长。
             .rotation3DEffect(.degrees(angle), axis: (x: 1, y: 0, z: 0), anchor: UnitPoint(x: middle.x, y: subject.minY / Board.side),

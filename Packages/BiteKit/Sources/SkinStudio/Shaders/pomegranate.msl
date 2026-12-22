@@ -248,6 +248,7 @@ static Matter look(float3 p, float3 n, constant Shot &s, constant float4 *spots)
         m.color = mix(m.color, hex(0xF0A552), smoothstep(0.66f, 0.82f, speck) * 0.35f);
         m.rough = 0.32f;
         m.spec = 0.05f;
+        m.graze = 0.3f;
         return m;
     }
     if (seed < rind) {

@@ -12,6 +12,8 @@ public protocol Skin: Sendable {
 
     /// 每一份的中心。数组长度必须等于 `count`。
     func spots(count: Int) -> [CGPoint]
+    /// 一份画成着色器里原来大小的几倍。一个个分开摆的（蓝莓、草莓、羊）份数少时画大些，好摆满画布；别的都是 1。
+    func scale(count: Int) -> CGFloat
     /// 手指滑过时，离一份的中心多近才算经过了它。
     func reach(count: Int) -> CGFloat
     /// 手指点在这里是碰到了第几份：在就花掉，空着（在 `spent` 里）就放回。点在空白处返回 nil，什么都不发生。
@@ -49,6 +51,7 @@ public protocol Skin: Sendable {
 public extension Skin {
     var hub: Hub? { nil }
     var drawsUp: Bool { false }
+    func scale(count: Int) -> CGFloat { 1 }
     /// 默认：最近的一份，离得不太远。一个个分开的皮肤（蓝莓、草莓、羊）用这个；连成一整块的（橘子、石榴、钱包）各自按外形判断。
     func slot(at point: CGPoint, count: Int, spent: Set<Int>) -> Int? {
         nearest(to: point, count: count, within: reach(count: count) * 1.6)

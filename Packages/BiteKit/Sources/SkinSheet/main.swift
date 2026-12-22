@@ -3,7 +3,7 @@ import BiteCore
 import BiteSkins
 import SwiftUI
 
-/// 把皮肤导出成图片：`swift run SkinSheet <输出文件夹> [放大几倍]`；`swift run SkinSheet icon <输出文件夹>` 画 App 图标。
+/// 把皮肤导出成图片：`swift run SkinSheet <输出文件夹> [放大几倍] [只要哪几种皮肤…]`；`swift run SkinSheet icon <输出文件夹>` 画 App 图标。
 struct Sheet: View {
     var skin: any Skin
     var scheme: ColorScheme
@@ -92,8 +92,9 @@ if words.first == "icon" {
 }
 let folder = URL(fileURLWithPath: words.first ?? "sheets", isDirectory: true)
 let zoom = words.dropFirst().first.flatMap(Double.init) ?? 1
+let wanted = words.dropFirst(2).compactMap(SkinID.init)
 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-for id in SkinID.allCases {
+for id in wanted.isEmpty ? SkinID.allCases : wanted {
     for (scheme, name) in [(ColorScheme.light, "light"), (.dark, "dark")] {
         try write(Sheet(skin: Skins.skin(id), scheme: scheme), scale: zoom, to: folder.appending(path: "\(id.rawValue)-\(name).png"))
     }

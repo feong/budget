@@ -44,11 +44,14 @@ public struct Photo: Hashable, Sendable {
     package var subject: CGRect
     /// 整张照片占的地方，比东西本身多出来的是影子。
     package var frame: CGRect
+    /// 画出来是拍的时候的几倍。几种份数共用一张照片的（蓝莓、草莓、羊），份数少的画大些，份数多的画小些。
+    package var zoom: CGFloat
 
-    package init(_ cell: Cell, of subject: CGRect, frame: CGRect) {
+    package init(_ cell: Cell, of subject: CGRect, frame: CGRect, zoom: CGFloat = 1) {
         self.cell = cell
         self.subject = subject
         self.frame = frame
+        self.zoom = zoom
     }
 
     /// 东西四边各多留一点，给影子。光从左上来，所以右边和下面留得多。
@@ -57,9 +60,25 @@ public struct Photo: Hashable, Sendable {
                                                    width: subject.width + left + right, height: subject.height + top + bottom))
     }
 
+    /// 几种份数共用的一份：`box` 是它在着色器里原来的大小，`margin` 是四边给影子多留的，画的时候都放大到 `scale` 倍；照片是按 `shot` 倍拍的。
+    init(_ cell: Cell, at center: CGPoint, box: CGSize, margin: EdgeInsets, scale: CGFloat, shot: CGFloat) {
+        self.init(cell, of: CGRect(around: center, width: box.width * scale, height: box.height * scale),
+                  left: margin.leading * scale, top: margin.top * scale, right: margin.trailing * scale, bottom: margin.bottom * scale)
+        zoom = scale / shot
+    }
+
+    /// 拍的时候的大小，东西的中心不动。
+    package var natural: Photo {
+        func grown(_ rect: CGRect) -> CGRect {
+            CGRect(x: subject.midX + (rect.minX - subject.midX) / zoom, y: subject.midY + (rect.minY - subject.midY) / zoom,
+                   width: rect.width / zoom, height: rect.height / zoom)
+        }
+        return Photo(cell, of: grown(subject), frame: grown(frame))
+    }
+
     /// 挪到别处。
     package func moved(by offset: CGSize) -> Photo {
-        Photo(cell, of: subject.offsetBy(dx: offset.width, dy: offset.height), frame: frame.offsetBy(dx: offset.width, dy: offset.height))
+        Photo(cell, of: subject.offsetBy(dx: offset.width, dy: offset.height), frame: frame.offsetBy(dx: offset.width, dy: offset.height), zoom: zoom)
     }
 }
 
@@ -74,7 +93,7 @@ struct PhotoView: View {
     var photo: Photo
 
     var body: some View {
-        Shown(cell: photo.cell)
+        Shown(cell: photo.cell, zoom: photo.zoom)
             .frame(width: photo.frame.width, height: photo.frame.height)
             .position(x: photo.frame.midX, y: photo.frame.midY)
     }
@@ -83,11 +102,13 @@ struct PhotoView: View {
 /// 照片本身，撑满给它的地方。
 struct Shown: View {
     var cell: Cell
+    /// 画出来是拍的时候的几倍（`Photo.zoom`）。
+    var zoom: CGFloat = 1
     @Environment(\.photoScale) private var scale
     @Environment(\.photoAccent) private var accent
 
     var body: some View {
-        if let image = Darkroom.photo(cell, scale: scale) {
+        if let image = Darkroom.photo(cell, scale: Board.photoScale(scale, zoom: zoom)) {
             Image(decorative: image, scale: 1).resizable().interpolation(.high)
                 .widgetAccentedRenderingMode(accent)
         }
@@ -111,6 +132,11 @@ public extension Board {
         let needed = Double(size * displayScale / side / photoDensity)
         return min((needed * 20).rounded(.up) / 20, 1)
     }
+
+    /// 画得比拍的时候大的要多读一点，画得小的少读一点。按原样读的（App 里）不管，用读好的那一份。
+    internal static func photoScale(_ scale: Double, zoom: CGFloat) -> Double {
+        scale < 1 && zoom != 1 ? min((scale * Double(zoom) * 20 - 0.001).rounded(.up) / 20, 1) : scale
+    }
 }
 
 /// 照片只从文件里读一次，之后留在内存里。内存紧张时系统会自己清掉，下次用到再读。
@@ -123,7 +149,7 @@ package enum Darkroom {
     /// 最暗是第几档。每一档比前一档少一成多的光。
     static let deepest = 3
 
-    /// 照片放在哪。小组件扩展里不另放一份（`project.yml` 里构建完就删掉），读外面 App 里的那份，省下 11 MB。
+    /// 照片放在哪。小组件扩展里不另放一份（`project.yml` 里构建完就删掉），读外面 App 里的那份，省下 13.5 MB。
     private static let folder: Bundle? = {
         let main = Bundle.main.bundleURL, name = "BiteKit_BiteSkins.bundle"
         guard main.pathExtension == "appex", !FileManager.default.fileExists(atPath: main.appending(path: name).path) else { return .module }
@@ -332,13 +358,19 @@ public extension Skins {
     /// 先把一种皮肤要用的照片读好，等画面用到时就不会卡一下。`store`：连存放处的一起读。`covers`：连还没轮到的日子盖着的一起读。
     /// 几个文件同时读。
     static func load(_ skin: any Skin, counts: [Int], scheme: ColorScheme, store: Bool, covers: Bool = false) {
-        var cells = store ? skin.store.photos.map(\.cell) + [skin.token(0)] : []
+        var cells = store ? skin.store.photos.map(\.cell) + [skin.token(0)] : [], layers: [Cell] = []
         for count in Set(counts) where Board.counts.contains(count) {
             cells += [skin.back(count: count, scheme: scheme), skin.piece(0, of: count), skin.front(count: count)].compactMap { $0?.cell }
-            if covers, let cover = skin.cover(count: count, scheme: scheme)?.photo { cells.append(cover.cell) }
+            if covers, let cover = skin.cover(count: count, scheme: scheme) {
+                cells += [cover.photo?.cell].compactMap { $0 }
+                layers += cover.layers
+            }
         }
         let files = Array(Set(cells))
         DispatchQueue.concurrentPerform(iterations: files.count) { _ = Darkroom.photo(files[$0]) }
+        // 几种份数的盖子常是同一张，只拆一次。
+        let lids = Array(Set(layers))
+        DispatchQueue.concurrentPerform(iterations: lids.count) { _ = Darkroom.photo(lids[$0], scale: Cover.detail(lids[$0].part)) }
         guard store else { return }
         let variants = 0..<skin.token(0).count
         switch skin.store {

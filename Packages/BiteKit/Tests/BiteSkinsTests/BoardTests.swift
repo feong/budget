@@ -115,6 +115,52 @@ import Testing
         }
     }
 
+    /// 照片的大小和皮肤里写的对得上。改了摆法、大小，忘了重拍，照片就会被拉长、压扁。
+    @Test(arguments: SkinID.allCases, Board.counts) func photosFitTheirPlaces(id: SkinID, count: Int) throws {
+        let skin = Skins.skin(id)
+        var photos = (0..<count).map { skin.piece($0, of: count) } + [skin.front(count: count)].compactMap { $0 }
+        for scheme in [ColorScheme.light, .dark] {
+            photos += [skin.back(count: count, scheme: scheme), skin.cover(count: count, scheme: scheme)?.photo].compactMap { $0 }
+        }
+        for photo in photos {
+            let image = try #require(Darkroom.photo(photo.cell)), taken = photo.natural.frame
+            #expect(abs(CGFloat(image.width) - taken.width * Board.photoDensity) <= 1.5, "\(photo.cell)")
+            #expect(abs(CGFloat(image.height) - taken.height * Board.photoDensity) <= 1.5, "\(photo.cell)")
+        }
+    }
+
+    /// 一个个分开摆的：每一份都在碟子、木板、草地里面，谁也不压着谁。
+    @Test(arguments: [SkinID.blueberry, .strawberry, .sheep], Board.counts) func portionsSitApartInsideTheirHolder(id: SkinID, count: Int) {
+        let skin = Skins.skin(id), holder = skin.back(count: count, scheme: .light).subject
+        let bodies = (0..<count).map { skin.piece($0, of: count).subject }
+        for (index, body) in bodies.enumerated() {
+            #expect(holder.contains(body), "\(index)")
+            if id == .blueberry {
+                // 碟子是圆的，还要给碟沿留一点。
+                #expect(hypot(body.midX - holder.midX, body.midY - holder.midY) + body.width / 2 <= holder.width / 2 - 12, "\(index)")
+            }
+            for other in bodies[(index + 1)...] {
+                // 方框的角上是空的，挨着的可以重一点。
+                let shared = body.intersection(other)
+                #expect(shared.isNull || shared.width * shared.height < body.width * body.height * 0.08, "\(index)")
+            }
+        }
+    }
+
+    /// 拿起来的盖子拆成三层：影子留在底下，盖子本身叠上去，要和盖着时的整张照片一样，开始动的那一下才看不出换过。
+    @Test(arguments: [SkinID.orange, .blueberry, .strawberry, .pomegranate], [ColorScheme.light, .dark])
+    func aLiftedCoverStartsFromTheSamePicture(id: SkinID, scheme: ColorScheme) throws {
+        let cover = try #require(Skins.skin(id).cover(count: 6, scheme: scheme)), photo = try #require(cover.photo)
+        #expect(cover.layers.map(\.part) == [.bare, .cast, Cover.shade])
+        let parts = try cover.layers.map { try #require(Darkroom.photo($0, scale: Cover.detail($0.part))) }
+        let whole = glance(try #require(Darkroom.photo(photo.cell)), side: 48), bare = glance(parts[0], side: 48), cast = glance(parts[1], side: 48)
+        for at in stride(from: 0, to: whole.count, by: 4) {
+            for channel in at..<at + 4 {
+                #expect(abs(bare[channel] + cast[channel] * (1 - bare[at + 3]) - whole[channel]) < 0.1, "\(at) \(channel)")
+            }
+        }
+    }
+
     /// 小组件里板子画得小，照片只读那么大：大小是原样的那几成，一个文件里并排的几格照样一格一格分得开，
     /// 透明的地方照样透明，缩到一样大看和原样一样。
     @Test(arguments: SkinID.allCases) func photosCanBeReadSmallForWidgets(id: SkinID) throws {
@@ -147,6 +193,12 @@ import Testing
         #expect(Board.photoScale(size: Board.side * 2, displayScale: 3) == 1)
         #expect(Board.photoScale(size: 110, displayScale: 3) == 0.35)
         #expect(Board.photoScale(size: 136, displayScale: 2) == 0.25)
+        // 画得比拍的时候大的多读一点，画得小的少读一点；读原样的一直读原样。
+        #expect(Board.photoScale(0.35, zoom: 1) == 0.35)
+        #expect(Board.photoScale(0.35, zoom: 1.2) == 0.45)
+        #expect(Board.photoScale(0.35, zoom: 0.75) == 0.3)
+        #expect(Board.photoScale(0.9, zoom: 1.2) == 1)
+        #expect(Board.photoScale(1, zoom: 0.75) == 1)
     }
 
     /// 还没轮到的日子盖得严：这一天的每一份都在盖子底下；盖子不比板子本身占得更大（皮夹本来就比画布高一点）。

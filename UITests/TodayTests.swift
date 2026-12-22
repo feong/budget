@@ -183,8 +183,8 @@ final class TodayTests: XCTestCase {
     /// 除了钞票，每种皮肤：同一个地方点一下花掉，再点一下放回，点得偏一点也一样。
     func testTappingTheSamePlaceTwicePutsItBack() {
         // 都是第 2 份上偏离中心的一点，板子上的比例。
-        for (skin, dx, dy) in [("sheep", 0.36, 0.53), ("blueberry", 0.33, 0.46),
-                               ("strawberry", 0.29, 0.48), ("pomegranate", 0.40, 0.36), ("orange", 0.80, 0.22)] {
+        for (skin, dx, dy) in [("sheep", 0.47, 0.39), ("blueberry", 0.73, 0.33),
+                               ("strawberry", 0.45, 0.30), ("pomegranate", 0.40, 0.36), ("orange", 0.80, 0.22)] {
             launch(skin: skin)
             let place = board.coordinate(withNormalizedOffset: CGVector(dx: dx, dy: dy))
             place.tap()

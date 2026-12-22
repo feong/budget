@@ -1,34 +1,33 @@
 import SwiftUI
 
-/// 五个一排，像小朋友数数那样五个五个地摆。
-///
-/// 只有一排时居中；多于一排时每排从左边起，第二排对着第一排，一眼就能数出"五个加几个"。
+/// 一排排摆，每排居中；上下两排差一份的正好错开，像水果店里码水果。不管几份都摆满差不多大的一块地方，份数少的每一份画得大些。
 struct Rows: Sendable {
-    static let perRow = 5
+    /// 一种份数怎么摆。
+    struct Setting: Sendable {
+        /// 从上到下，每排几份。
+        var rows: [Int]
+        /// 一份画成原来的几倍。
+        var scale: CGFloat
+        /// 同一排相邻两份、上下两排，中心隔多远。
+        var across: CGFloat, down: CGFloat
+    }
 
-    /// 相邻两个中心的横向、纵向间距。
-    var pitch: CGSize
+    /// 3 到 10 份各一种（`Board.row`）。
+    var settings: [Setting]
     /// 整组的中心。画布边长是 `Board.side`（340）。
-    var center = CGPoint(x: 170, y: 170)
+    var center: CGPoint
 
+    func scale(count: Int) -> CGFloat { settings[Board.row(count)].scale }
+
+    /// 从左到右、从上到下，每一份的中心。
     func spots(count: Int) -> [CGPoint] {
-        let rows = Self.rows(count)
-        let across = rows > 1 ? Self.perRow : count
-        return (0..<count).map { index in
-            let row = index / Self.perRow, column = index % Self.perRow
-            return CGPoint(x: center.x + (CGFloat(column) - CGFloat(across - 1) / 2) * pitch.width,
-                           y: center.y + (CGFloat(row) - CGFloat(rows - 1) / 2) * pitch.height)
+        let setting = settings[Board.row(count)]
+        var spots: [CGPoint] = [], y = center.y - CGFloat(setting.rows.count - 1) / 2 * setting.down
+        for wide in setting.rows {
+            let left = center.x - CGFloat(wide - 1) / 2 * setting.across
+            spots += (0..<wide).map { CGPoint(x: left + CGFloat($0) * setting.across, y: y) }
+            y += setting.down
         }
+        return Array(spots.prefix(max(count, 0)))
     }
-
-    /// 刚好把所有中心围住、再往外留出 `margin` 的方框，用来画垫在下面的盘子、草地。
-    func bounds(count: Int, margin: CGSize) -> CGRect {
-        let rows = Self.rows(max(count, 1))
-        let across = rows > 1 ? Self.perRow : max(count, 1)
-        let width = CGFloat(across - 1) * pitch.width + margin.width * 2
-        let height = CGFloat(rows - 1) * pitch.height + margin.height * 2
-        return CGRect(x: center.x - width / 2, y: center.y - height / 2, width: width, height: height)
-    }
-
-    static func rows(_ count: Int) -> Int { (count + perRow - 1) / perRow }
 }

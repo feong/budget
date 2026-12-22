@@ -143,6 +143,8 @@ struct Matter {
     float rough = 0.5f;
     /// 正对着看时表面反射几成。
     float spec = 0.04f;
+    /// 斜着看时多出来的反光留几成。影棚四周都是亮的，圆的东西边上会罩一圈灰白，颜色深的果子要压下去。
+    float graze = 1;
     float metal = 0;
     /// CLEAR：折射率、每点吸收多少、里面有多浑。
     float ior = 1.4f;

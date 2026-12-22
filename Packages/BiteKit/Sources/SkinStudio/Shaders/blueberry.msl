@@ -1,117 +1,188 @@
-// 一碟蓝莓，从正上方看。碟子是带芝麻点的白釉瓷，每颗有自己的小坑，釉在坑底积得厚一点，颜色偏青。
-// 果皮上一层果霜，被手碰过的地方露出底下的深蓝；顶上一圈五瓣的小冠。
-// 标志位 1 是果子，2 是碟子，4 是桌面，8 是还没轮到时扣在碟子上的盖。
-#define CEILING (s.flags & 8 ? 66.0f : 44.0f)
+// 一碟蓝莓，从正上方看。圆碟是带芝麻点的白釉，碟沿描一道蓝边，每颗有自己的小坑，釉在坑底积得厚一点，颜色偏青。
+// 果皮深靛蓝，蒙着一层果霜，被手碰过的地方露出底下的深色；顶上是五角星一样的小冠，中间凹下去。
+// 标志位 1 是果子，2 是碟子，4 是桌面，8 是还没轮到时扣在碟子上的盖，盖钮是一颗瓷的蓝莓。
+#define CEILING (s.flags & 8 ? 124.0f : 44.0f * size(spots))
 
-constant float FOOT = -18, BERRY = 24.5f, WELL = 30, WELL_AT = 16.6f;
+constant float FOOT = -26, BERRY = 24.5f, WELL = 30, WELL_AT = 20;
 
-// 参数：a、b 碟子的半宽半高，c、d 中心，e 圆角；g 是 1 时果子随便翻滚，h 是 1 时换黑陶碟。
-static float3 seat(int i, constant Shot &s, constant float4 *spots) {
-    return float3(spots[i].xy, s.g > 0 ? FOOT + BERRY : WELL_AT - WELL + BERRY * 0.94f);
-}
+// 参数：a 碟子的半径，c、d 中心；g 是 1 时果子随便翻滚，h 是 1 时换黑釉碟。落点的 w 是一颗画成原来的几倍，没给就是 1。
+static float size(constant float4 *spots) { return spots[0].w > 0 ? spots[0].w : 1; }
 
-/// 转到这一颗自己的方向：小冠不都正对着看的人，各歪各的。
-static float3 pose(float3 p, int i, constant Shot &s) {
+// MARK: 蓝莓
+
+/// 小冠朝哪边歪。不都正对着看的人，也不歪到看不见。
+constant float2 LEAN[10] = { {0.42f, 0.22f}, {-0.50f, 0.16f}, {0.16f, -0.42f}, {0.56f, 0.34f}, {-0.22f, 0.50f},
+                             {-0.10f, 0.14f}, {-0.46f, -0.34f}, {0.60f, -0.12f}, {0.10f, 0.36f}, {0.30f, -0.50f} };
+
+/// 从场景里的一点换到第 `i` 颗自己的坐标（原来大小）：原点是果心，小冠朝 +z。
+static float3 berry(float3 p, int i, constant Shot &s, constant float4 *spots) {
+    int id = i + s.variant;
+    p = (p - float3(spots[i].xy, 0)) / size(spots);
+    p.z -= s.g > 0 ? FOOT + BERRY : WELL_AT - WELL + BERRY * 0.94f;
     if (s.g > 0) {
         float3 r = hash33(float3(s.variant * 2.9f, 3.3f, 6.1f)) * 2 - 1;
-        p.xz = turn(p.xz, r.x * 1.5f);
-        p.yz = turn(p.yz, r.y * 1.5f);
+        p.xz = turn(p.xz, r.x * 1.3f);
+        p.yz = turn(p.yz, r.y * 1.3f);
+    } else {
+        p.xz = turn(p.xz, LEAN[id % 10].x);
+        p.yz = turn(p.yz, LEAN[id % 10].y);
     }
-    float2 lean = hash22(float2(i + s.variant * 3.7f, 4.2f)) * 2 - 1;
-    p.xz = turn(p.xz, lean.x * 0.55f);
-    p.yz = turn(p.yz, lean.y * 0.45f - 0.10f);
-    p.xy = turn(p.xy, hash11(i * 5.1f + s.variant * 2.3f) * 6.28f);
+    p.xy = turn(p.xy, hash11(id * 5.1f + 1.1f) * 6.28f);
     return p;
 }
 
-static float berry(float3 p) {
-    float d = ellipsoid(p, float3(BERRY, BERRY, BERRY * 0.93f));
-    if (d > 14) return d - 8;
-    float r = length(p.xy), top = BERRY * 0.93f;
-    // 顶上先凹下去一点，再立起一圈小冠。
-    d = smax(d, -(length(p - float3(0, 0, top + 4.6f)) - 8.4f), 3.0f);
-    float lobe = saturate(0.5f + 0.5f * cos(atan2(p.y, p.x) * 5));
-    float tall = 2.2f + 4.4f * pow(lobe, 0.8f);
-    float2 q = float2(r, p.z - top + 1.8f), a = float2(6.4f, 0), b = a + normalize(float2(0.62f, 0.78f)) * tall;
-    float wall = length(q - a - (b - a) * saturate(dot(q - a, b - a) / dot(b - a, b - a))) - mix(0.65f, 1.0f, lobe);
-    return smin(d, wall * 0.8f, 2.0f);
+/// 小冠是一个五角星形的凹口：这个方向上离果顶正中多远（x），是角尖的几成（y）。角是尖的，两个角中间收进来，
+/// 五个角长短不一，也不匀着分，不像盖的章。
+static float2 star(float2 p, float odd) {
+    float a = atan2(p.y, p.x) * 5 / (2 * PI);
+    a += 0.38f * (noise3(float3(p / max(length(p), 0.01f) * 1.3f, odd)) - 0.5f);
+    float id = round(a), long_ = mix(3.0f, 5.0f, hash11((id < -2 ? id + 5 : id > 2 ? id - 5 : id) * 1.7f + odd + 4.1f));
+    float up = pow(1 - abs(a - id) * 2, 1.35f);
+    return float2(5.6f + long_ * up, up);
 }
+
+/// 一颗蓝莓：扁一点的球，顶上凹下去一个五角星，星的边立起薄薄一圈，角上高一点、往外翻。`odd` 让每颗都不一样。
+static float fruit(float3 p, float odd) {
+    float d = ellipsoid(p, float3(BERRY, BERRY, BERRY * 0.90f));
+    if (d > 14) return d - 8;
+    float top = BERRY * 0.90f;
+    d -= (noise3(p * 0.055f + odd) - 0.5f) * 1.6f;
+    if (p.z < top - 9) return d;
+    float2 crown = star(p.xy, odd);
+    float r = length(p.xy), f = (r - crown.x) * 0.66f, up = crown.y;
+    // 往里挖：边是斜的，底是平的。
+    float cut = max(f + 0.9f + 0.28f * (top + 1 - p.z), top - 3.6f + 0.02f * r * r - p.z);
+    d = smax(d, -cut, 1.4f);
+    float lip = length(float2(f - 0.5f * up, (p.z - (top + 0.4f - 0.0225f * r * r + 2.3f * up)) * 0.75f)) - mix(1.15f, 0.65f, up);
+    d = smin(d, lip, 1.7f);
+    // 花柱留下的一点。
+    return smin(d, length((p - float3(0, 0, top - 3.7f)) * float3(1, 1, 1.6f)) - 1.1f, 0.9f);
+}
+
+static float fruits(float3 p, constant Shot &s, constant float4 *spots, thread int &mine) {
+    float d = 1e5f, k = size(spots);
+    for (int i = 0; i < s.count; i++) {
+        float3 q = berry(p, i, s, spots);
+        float far = length(q) - BERRY - 8, one = far > 6 ? far : fruit(q, (i + s.variant) * 7.3f);
+        if (one * k < d) { d = one * k; mine = i; }
+    }
+    return d;
+}
+
+/// 果皮：果霜有厚有薄，慢慢过渡，几处蹭淡了，露出底下的深色。
+static void skin(float3 q, float odd, thread Matter &m) {
+    float3 o = q + odd * 4.3f;
+    float bloom = 0.66f + (fbm(o * 0.052f, 3) - 0.5f) * 1.15f - 0.34f * smoothstep(0.54f, 0.80f, fbm(o * float3(0.09f, 0.09f, 0.15f) + 40, 4));
+    // 霜是一粒粒的，细看不匀。
+    bloom *= 0.80f + 0.26f * noise3(o * 0.9f) + 0.14f * noise3(o * 2.7f);
+    // 皮上散着几粒针尖大的小点。
+    bloom *= 1 - 0.55f * smoothstep(0.16f, 0.08f, pits(o / 3.4f, 0.95f));
+    bloom = saturate(bloom);
+    float r = length(q.xy), f = r - star(q.xy, odd).x, high = q.z - BERRY * 0.90f;
+    float near = smoothstep(-7.0f, -4.0f, high), inside = smoothstep(0.2f, -1.4f, f) * near, lip = smoothstep(2.0f, 0.4f, abs(f)) * near;
+    m.color = mix(hex(0x0B0D30), hex(0x525F90), bloom);
+    // 小冠的边干了，发紫发褐；凹口里面深，正中又蒙一点霜。
+    m.color = mix(m.color, mix(hex(0x59618A), hex(0x3B2B45), saturate((r - 6.0f) / 3.6f)), lip * 0.7f);
+    m.color = mix(m.color, mix(hex(0x474C74), hex(0x15122B), smoothstep(1.2f, 4.6f, r)), inside * 0.9f);
+    m.rough = mix(0.20f, 0.37f, bloom);
+    m.spec = 0.05f;
+    m.graze = 0.35f;
+    m.sheen = float3(0.10f, 0.14f, 0.26f) * bloom;
+}
+
+// MARK: 碟子和盖
 
 static float dish(float3 p, constant Shot &s, constant float4 *spots) {
-    float2 half_ = float2(s.a, s.b);
-    float rim = 8;
-    float d = slab(box2(p.xy - float2(s.c, s.d), half_, s.e), p.z, FOOT, 4, 4);
-    // 往外收进去一点，像圈足上面鼓出来的碟身。
-    float basin = slab(box2(p.xy - float2(s.c, s.d), half_ - rim, s.e - rim), p.z, 0, 60, 3);
-    d = smax(d, -basin, 4);
-    for (int i = 0; i < s.count; i++) {
-        d = smax(d, -(length(p - float3(spots[i].xy, WELL_AT)) - WELL), 4);
-    }
+    float r = length(p.xy - float2(s.c, s.d));
+    // 碟沿往外翻一点，最高的地方是圆的。
+    float d = slab(r - s.a, p.z, FOOT, 6, 5);
+    if (d > 6) return d;
+    d = smax(d, -slab(r - s.a + 10, p.z, 0, 80, 5), 5);
+    float k = size(spots);
+    for (int i = 0; i < s.count; i++) d = smax(d, -(length(p - float3(spots[i].xy, WELL_AT * k)) - WELL * k), 3);
     return d;
 }
 
-static float fruits(float3 p, constant Shot &s, constant float4 *spots) {
-    float d = 1e5f;
-    for (int i = 0; i < s.count; i++) {
-        float3 q = p - seat(i, s, spots);
-        float far = length(q) - BERRY - 8;
-        d = min(d, far > 6 ? far : berry(pose(q, i, s)));
+constant float LID = 58, KNOB = 1.25f;
+/// 换到盖钮自己的坐标：一颗蓝莓，小冠朝上，稍稍歪一点。
+static float3 knobbed(float3 p, constant Shot &s) {
+    float3 q = (p - float3(s.c, s.d, LID + 2)) / KNOB - float3(0, 0, BERRY * 0.84f);
+    q.xz = turn(q.xz, 0.14f);
+    q.yz = turn(q.yz, 0.22f);
+    q.xy = turn(q.xy, 0.3f);
+    return q;
+}
+/// 盖：和碟子同样的釉，比碟子大一圈，肩是圆的，靠边压着一道浅沟，正中一颗瓷的蓝莓当盖钮。`part` 是 1 时是盖钮。
+static float lid(float3 p, constant Shot &s, thread int &part) {
+    float2 c = p.xy - float2(s.c, s.d);
+    float r = length(c), d = slab(r - s.a - 3, p.z, 2, LID, 26);
+    part = 0;
+    if (p.z > LID - 12) {
+        d = smax(d, -(length(float2(r - 96, p.z - LID - 3.4f)) - 5), 2);
+        // 盖钮底下垫着一小圈座。
+        d = smin(d, slab(r - 18, p.z, LID - 4, LID + 5, 4), 6);
+        float knob = fruit(knobbed(p, s), 3.1f) * KNOB;
+        if (knob < d) part = 1;
+        d = min(d, knob);
     }
     return d;
-}
-
-constant float LID = 40;
-/// 盖：和碟子同样的釉，一只圆角方盒倒扣在碟子上，比碟子大一圈；肩是圆的，顶面几乎平，正中一个小钮。
-static float lid(float3 p, constant Shot &s) {
-    float2 c = p.xy - float2(s.c, s.d), half_ = float2(s.a, s.b) + 2;
-    float edge = box2(c, half_, s.e + 2);
-    // 顶面几乎是平的，和碟子一样：斜面大了，整片会映出柔光箱，像一块磨砂板。只在圆肩上亮一道。
-    float rise = LID + 1.5f * smoothstep(0.0f, min(half_.x, half_.y) * 0.9f, -edge);
-    float d = max(slab(edge, p.z, 3, LID + 1.5f, 13), (p.z - rise) * 0.8f);
-    float knob = slab(length(c) - 10.5f, p.z, rise - 2, rise + 8, 4.5f);
-    return smin(d, knob, 4);
 }
 
 static float scene(float3 p, constant Shot &s, constant float4 *spots) {
     float d = 1e5f;
-    if (s.flags & 1) d = min(d, fruits(p, s, spots));
+    int mine = 0;
+    if (s.flags & 1) d = min(d, fruits(p, s, spots, mine));
     if (s.flags & 2) d = min(d, dish(p, s, spots));
     if (s.flags & 4) d = min(d, p.z - FOOT);
-    if (s.flags & 8) d = min(d, lid(p, s));
+    if (s.flags & 8) d = min(d, lid(p, s, mine));
     return d;
+}
+
+/// 手描的一道蓝边：正中在离圆心 `at` 的地方，宽窄、浓淡有一点变化。
+static float stroke(float2 c, float at, float wide) {
+    float angle = atan2(c.y, c.x), r = length(c);
+    float2 around = float2(cos(angle), sin(angle));
+    float wobble = (noise3(float3(around * 2.3f, at)) - 0.5f) * 1.1f, thick = wide * (0.82f + 0.36f * noise3(float3(around * 4.3f, at + 9)));
+    float line = smoothstep(thick * 0.5f + 0.35f, thick * 0.5f - 0.35f, abs(r - at - wobble));
+    return line * (0.88f + 0.12f * noise3(float3(around * 26, r * 0.9f)));
 }
 
 static Matter look(float3 p, float3 n, constant Shot &s, constant float4 *spots) {
     Matter m;
-    float fruit = s.flags & 1 ? fruits(p, s, spots) : 1e5f, plate = s.flags & 2 ? dish(p, s, spots) : 1e5f, cover = s.flags & 8 ? lid(p, s) : 1e5f;
-    if (s.flags & 4 && p.z - FOOT < min(min(fruit, plate), cover)) { m.layer = 3; m.color = 0.8f; m.spec = 0; return m; }
-    if (fruit < min(plate, cover)) {
-        int mine = 0;
-        for (int i = 1; i < s.count; i++) if (length(p - seat(i, s, spots)) < length(p - seat(mine, s, spots))) mine = i;
-        float3 q = pose(p - seat(mine, s, spots), mine, s), odd = float3(mine * 31.7f + s.variant * 53.1f);
-        float bloom = smoothstep(0.22f, 0.74f, fbm(q * 0.075f + odd, 5) + 0.05f);
-        bloom *= 0.74f + 0.30f * noise3(q * 0.9f + odd) + 0.14f * noise3(q * 3.1f + odd);
-        float r = length(q.xy), high = q.z - BERRY * 0.93f;
-        float crown = smoothstep(11.5f, 8.0f, r) * smoothstep(-4.5f, -1.0f, high), pit = smoothstep(7.5f, 4.0f, r) * smoothstep(-9.0f, -4.0f, high);
+    int mine = 0, part = 0;
+    float berry_ = s.flags & 1 ? fruits(p, s, spots, mine) : 1e5f, plate = s.flags & 2 ? dish(p, s, spots) : 1e5f;
+    float cover = s.flags & 8 ? lid(p, s, part) : 1e5f;
+    if (s.flags & 4 && p.z - FOOT < min(min(berry_, plate), cover)) { m.layer = 3; m.color = 0.8f; m.spec = 0; return m; }
+    if (berry_ < min(plate, cover)) {
         m.layer = 1;
-        m.color = mix(hex(0x1D2350), hex(0x7488BC), saturate(bloom));
-        m.color = mix(m.color, hex(0x56639A), crown * 0.7f);
-        m.color = mix(m.color, hex(0x2A2450), pit);
-        m.rough = mix(0.36f, 0.62f, bloom);
-        m.spec = 0.045f;
-        m.sheen = float3(0.20f, 0.24f, 0.40f) * bloom;
+        skin(berry(p, mine, s, spots), (mine + s.variant) * 7.3f, m);
         return m;
     }
-    // 盖子和碟子是同样的釉，只是算在会拿走的那一层。
-    if (cover < plate) m.layer = 1;
-    float pool = smoothstep(0.0f, -12.0f, p.z);
     bool night = s.h > 0;
-    m.color = night ? mix(hex(0x3A3F4C), hex(0x232834), pool) : mix(hex(0xF8F6F1), hex(0xD9E5EC), pool);
+    float2 c = p.xy - float2(s.c, s.d);
+    // 盖子和碟子是同样的釉，只是算在会拿走的那一层。
+    if (cover < plate) {
+        m.layer = 1;
+        if (part == 1) {
+            // 盖钮是上了蓝釉的瓷，凹下去的地方釉积得深。
+            float3 q = knobbed(p, s);
+            m.color = mix(night ? hex(0x4560AE) : hex(0x2E4690), hex(0x121A46), smoothstep(0.5f, -1.5f, length(q.xy) - star(q.xy, 3.1f).x) * step(10.0f, q.z));
+            m.rough = 0.16f;
+            m.spec = 0.05f;
+            m.graze = 0.6f;
+            return m;
+        }
+    }
+    float pool = smoothstep(0.0f, -13.0f, p.z);
+    m.color = night ? mix(hex(0x3A3F4C), hex(0x232834), pool) : mix(hex(0xF8F6F1), hex(0xD5E3EC), pool);
     // 芝麻点：大小不一，稀稀落落。
     Cells k = cells(p.xy / 7.5f, 1);
-    float size = hash12(k.id + 9.1f), dot_ = (1 - smoothstep(0.6f, 1.0f, k.near / max(0.015f, (size - 0.45f) * 0.17f))) * step(0.45f, size);
+    float dot_size = hash12(k.id + 9.1f), dot_ = (1 - smoothstep(0.6f, 1.0f, k.near / max(0.015f, (dot_size - 0.45f) * 0.17f))) * step(0.45f, dot_size);
     m.color = mix(m.color, night ? hex(0x8790A6) : hex(0x8C7A66), dot_ * (night ? 0.5f : 0.75f));
-    m.rough = 0.13f;
+    // 碟沿描一道蓝边；盖子上靠边一道宽的，沟里一道细的。
+    float line = cover < plate ? max(stroke(c, s.a - 14, 7), stroke(c, 96, 2.6f)) : stroke(c, s.a - 5, 4.2f) * step(1.0f, p.z);
+    m.color = mix(m.color, night ? hex(0x8FA3D8) : hex(0x35539E), line * (night ? 0.75f : 0.88f));
+    m.rough = cover < plate ? 0.24f : 0.14f;
     m.spec = 0.045f;
     return m;
 }
