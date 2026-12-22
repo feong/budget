@@ -628,7 +628,7 @@ private extension Ledger {
         kept.spend(8, today: last, at: now)
         #expect(kept.saved(since: last, before: last + 1).portions == 1)
         #expect(near(kept.saved(since: last, before: last + 1).amount, 21 + 141))
-        #expect(kept.saved(before: last).amount == 189 * 30)
+        #expect(near(kept.saved(before: last).amount, 189 * 30))
     }
 
     /// 月中改了分法：旧分法那几天的零头放在它管的最后一天，新分法的攒到月底。

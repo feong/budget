@@ -62,7 +62,8 @@ import Testing
         // 16 日点错了 17 日的第 4 份，随手点了第 1 格那个空位（14 日用掉的）放回。
         let tap = noon(today).addingTimeInterval(3600)
         #expect(ledger.spend(1, today: today, at: tap) == [Slot(today + 1, 3)])
-        #expect(ledger.putBack(Slot(today + 1, 0), today: today))
+        let returned = ledger.putBack(Slot(today + 1, 0), today: today)
+        #expect(returned)
         #expect(ledger.spentIndexes(on: today + 1) == [1, 2, 3], "回来的是点的那格")
         #expect(ledger.spent[today + 1]?[3] == old, "点错的那格接过 14 日的时刻")
         #expect(ledger.purchases(madeOn: today, in: utc).isEmpty, "16 日像没花过")
