@@ -143,13 +143,26 @@ public extension Board {
 package enum Darkroom {
     private final class Shelf: @unchecked Sendable {
         // NSCache 本身可以在几个线程里同时用。
-        let photos = NSCache<NSString, CGImage>()
+        private let photos = NSCache<NSString, CGImage>()
+
+        /// 小组件里用时只记得住最近几张：系统给它的内存很少，「每天随机」时时间线上几天的皮肤各不相同，全留着就超了。
+        init(widget: Bool) {
+            if widget { photos.totalCostLimit = 6_000_000 }
+        }
+
+        subscript(key: NSString) -> CGImage? {
+            get { photos.object(forKey: key) }
+            set {
+                guard let newValue else { return photos.removeObject(forKey: key) }
+                photos.setObject(newValue, forKey: key, cost: newValue.bytesPerRow * newValue.height)
+            }
+        }
     }
-    private static let shelf = Shelf()
+    private static let shelf = Shelf(widget: Bundle.main.bundleURL.pathExtension == "appex")
     /// 最暗是第几档。每一档比前一档少一成多的光。
     static let deepest = 3
 
-    /// 照片放在哪。小组件扩展里不另放一份（`project.yml` 里构建完就删掉），读外面 App 里的那份，省下 13.5 MB。
+    /// 照片放在哪。小组件扩展里不另放一份（`project.yml` 里构建完就删掉），读外面 App 里的那份，省下 20 MB。
     private static let folder: Bundle? = {
         let main = Bundle.main.bundleURL, name = "BiteKit_BiteSkins.bundle"
         guard main.pathExtension == "appex", !FileManager.default.fileExists(atPath: main.appending(path: name).path) else { return .module }
@@ -161,11 +174,11 @@ package enum Darkroom {
     package static func photo(_ cell: Cell, scale: Double = 1) -> CGImage? {
         let scale = min(max(scale, 0.05), 1)
         let key = Self.key(cell, scale)
-        if let ready = shelf.photos.object(forKey: key) { return ready }
+        if let ready = shelf[key] { return ready }
         if cell.dim > 0 || cell.part != .whole {
             // 暗几档的从同一样不暗的画出来，东西本身、影子从整张照片分出来。
             let made = cell.dim > 0 ? dimmed(cell, scale) : parted(cell, scale)
-            if let made { shelf.photos.setObject(made, forKey: key) }
+            if let made { shelf[key] = made }
             return made
         }
         guard let file = folder?.url(forResource: cell.file, withExtension: "heic"),
@@ -174,6 +187,7 @@ package enum Darkroom {
         else { return nil }
         // 现在就解码，画成屏幕直接能用的格式，上屏时不用再转。一条里的每一格都留下来，后面几份就不用再读文件了。
         let width = whole.width / cell.count
+        var wanted: CGImage?
         for index in 0..<cell.count {
             guard let canvas = CGContext(data: nil, width: width, height: whole.height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                          bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
@@ -181,9 +195,11 @@ package enum Darkroom {
             canvas.setBlendMode(.copy)
             canvas.draw(whole, in: CGRect(x: -index * width, y: 0, width: whole.width, height: whole.height))
             guard let one = canvas.makeImage() else { return nil }
-            shelf.photos.setObject(one, forKey: Self.key(Cell(cell.file, index, of: cell.count), scale))
+            shelf[Self.key(Cell(cell.file, index, of: cell.count), scale)] = one
+            if index == cell.index { wanted = one }
         }
-        return shelf.photos.object(forKey: key)
+        // 不从架子上再拿：小组件里架子小，刚放上去的可能已经被挤掉了。
+        return wanted
     }
 
     /// 读出整张照片。不到原样大小的，让解码器直接给小的：先解出原样再缩，小组件一下子就要多占好几 MB。
@@ -207,7 +223,7 @@ package enum Darkroom {
 
     /// 一时用不上的先扔掉（草地上的羊动完了，头的那几格），下次用到再读。
     package static func forget(_ cells: [Cell]) {
-        for cell in cells { shelf.photos.removeObject(forKey: key(cell, 1)) }
+        for cell in cells { shelf[key(cell, 1)] = nil }
     }
 
     private static func key(_ cell: Cell, _ scale: Double) -> NSString {
@@ -260,8 +276,16 @@ package enum Darkroom {
             }
             let soft = blurred(outline, width: width, height: height, sigma: blur * scale)
             let tint = seen > 0 ? (red / seen, green / seen, blue / seen) : (0, 0, 0)
+            // 影子糊开的比照片四周留的边还宽时（拿起来的盖子），越靠照片的边越淡，不然会在那里切出一条直线。
+            func fade(_ length: Int) -> [Double] {
+                (0..<length).map { place in
+                    let t = min((Double(min(place, length - 1 - place)) + 0.5) / max(1.2 * blur * scale, 1), 1)
+                    return t * t * (3 - 2 * t)
+                }
+            }
+            let across = fade(width), down = fade(height)
             each { pixel, at in
-                let alpha = min(Int((Double(soft[at]) * strength).rounded()), 255)
+                let alpha = min(Int((Double(soft[at]) * strength * across[at % width] * down[at / width]).rounded()), 255)
                 bytes[pixel] = UInt8(tint.2 * alpha / 255)
                 bytes[pixel + 1] = UInt8(tint.1 * alpha / 255)
                 bytes[pixel + 2] = UInt8(tint.0 * alpha / 255)
@@ -383,6 +407,10 @@ public extension Skins {
         case .pen:
             // 羊圈里的羊走起来身子一颠一颠，影子留在草地上，也分开画。
             let parts = variants.flatMap { [skin.token($0, part: .bare), skin.token($0, part: .cast)] }
+            DispatchQueue.concurrentPerform(iterations: parts.count) { _ = Darkroom.photo(parts[$0]) }
+        case .pond:
+            // 池塘里的鱼游到哪边影子都在右下方，也分开画。
+            let parts = variants.flatMap { [skin.token($0, part: .bare), skin.token($0, part: skin.shade.part)] }
             DispatchQueue.concurrentPerform(iterations: parts.count) { _ = Darkroom.photo(parts[$0]) }
         case .safe:
             break

@@ -26,7 +26,7 @@ public struct Board: View {
 
     /// `closed`：还没轮到这一天，盖着（整个的橘子、合上的皮夹、夜里的羊）。变成 false 时打开，变回 true 时盖回去。
     /// `stow`：零点结算时，剩下的几份收进存放处。
-    /// `graze`：草地上的羊闲着时自己吃草、抬头（只有 App 里今天的板子有，小组件里的不动）。
+    /// `graze`：草地上的羊闲着时自己吃草、抬头，盆里的鱼摆尾（只有 App 里今天的板子有，小组件里的不动）。
     public init(skin: any Skin, count: Int, spent: Set<Int>, held: Set<Int> = [], size: CGFloat, closed: Bool = false, stow: Stow? = nil,
                 graze: Graze? = nil) {
         self.skin = skin
@@ -47,21 +47,47 @@ public struct Board: View {
         let open = opened ?? (closed ? 0 : 1)
         // 剩下的按先后排好，一份接一份收走。
         let kept = (0..<count).filter { !spent.contains($0) }
+        // 花苞绽开时，花瓣和花心跟着一起张开。
+        let bloom: CGPoint? = if case .bloom(let center, _)? = cover?.opening { center } else { nil }
         ZStack {
-            PhotoView(photo: skin.back(count: laid, scheme: scheme))
-            ForEach(0..<count, id: \.self) { index in
-                let piece = skin.piece(index, of: count)
-                Piece(photo: piece, head: graze == nil ? nil : skin.head(index, of: count), spot: graze?.spot(index))
-                    .modifier(Departure(
-                        gone: spent.contains(index),
-                        held: held.contains(index),
-                        exit: reduceMotion ? Exit(offset: .zero) : skin.exit(index, of: count),
-                        lift: skin.lift(index, of: count),
-                        anchor: UnitPoint(x: spots[index].x / Self.side, y: spots[index].y / Self.side)
-                    ))
-                    .modifier(stowing(index, at: spots[index], piece: piece, order: kept.firstIndex(of: index), of: kept.count))
+            let back = skin.back(count: laid, scheme: scheme)
+            PhotoView(photo: back)
+            if let bloom, let cover, let photo = cover.photo, !reduceMotion {
+                Bud(photo: photo, progress: open, center: bloom)
+                    .transaction(value: closed) { $0.animation = Cover.motion(cover.opening, still: false) }
             }
-            if let front = skin.front(count: laid) { PhotoView(photo: front) }
+            if graze != nil, !reduceMotion, count > 0, skin.swim(0, of: count) != nil {
+                // 鱼花掉、放回时水面荡开的涟漪，在鱼底下，荡不出水面。
+                ZStack {
+                    ForEach(0..<count, id: \.self) { index in
+                        Ripple(stirred: spent.contains(index), center: spots[index], reach: (skin.swim(index, of: count)?.length ?? 0) * 0.62)
+                    }
+                }
+                .clipShape(Path(ellipseIn: back.subject.insetBy(dx: 13, dy: 13)))
+            }
+            // 几份自己一层：鱼沉下去时只到别的鱼底下，不到盆底下。
+            ZStack {
+                ForEach(0..<count, id: \.self) { index in
+                    let piece = skin.piece(index, of: count)
+                    Piece(photo: piece, head: graze == nil ? nil : skin.head(index, of: count), swim: graze == nil ? nil : skin.swim(index, of: count),
+                          spot: graze?.spot(index))
+                        .modifier(Departure(
+                            gone: spent.contains(index),
+                            held: held.contains(index),
+                            exit: reduceMotion ? Exit(offset: .zero) : skin.exit(index, of: count),
+                            entry: reduceMotion ? nil : skin.entry(index, of: count),
+                            lift: skin.lift(index, of: count),
+                            anchor: UnitPoint(x: spots[index].x / Self.side, y: spots[index].y / Self.side)
+                        ))
+                        .modifier(stowing(index, at: spots[index], piece: piece, order: kept.firstIndex(of: index), of: kept.count))
+                        .unfolding(from: bloom, progress: open, late: Double(index) / Double(max(count, 1)), still: reduceMotion, closed: closed)
+                        .modifier(Dive(gone: spent.contains(index), swims: skin.swim(index, of: count) != nil))
+                }
+            }
+            if let front = skin.front(count: laid) {
+                // 花蕊一直是那么大，花苞缩到它那么小时才露出来。
+                PhotoView(photo: front).unfolding(from: bloom, progress: open, late: nil, still: reduceMotion, closed: closed)
+            }
             if let cover, let photo = cover.photo {
                 Unveil(photo: photo, progress: open, opening: cover.opening, still: reduceMotion)
                     .transaction(value: closed) { $0.animation = Cover.motion(cover.opening, still: reduceMotion) }
@@ -86,14 +112,21 @@ public struct Board: View {
     }
 }
 
-/// 一份的照片。闲着会动的（草地上的羊）头挪到哪就换成哪一格（`Skin.head`），挪到两格中间时两张叠着淡入淡出。
-/// 只有这一份读 `spot`：头动的时候只重画这一只。
+/// 一份的照片。闲着会动的（草地上的羊）头挪到哪就换成哪一格（`Skin.head`），挪到两格中间时两张叠着淡入淡出；
+/// 盆里的鱼摆尾时把照片顺着脊背弯过来（`Swimming`）。只有这一份读 `spot`：动的时候只重画这一只。
 struct Piece: View {
     var photo: Photo
     var head: Head?
+    var swim: Swim?
     var spot: Graze.Spot?
 
     var body: some View {
+        // 外面这一层一直在，里面怎么换画法都不影响加在它身上的动画。少了它，鱼一摆尾就换成另一个画面，
+        // 花掉时的游走、淡出（`Departure`）会从终点开始，看着是一下就没了。
+        ZStack { drawn }
+    }
+
+    @ViewBuilder private var drawn: some View {
         if let head, let spot, spot.reach > 0 {
             let steps = head.frames.count, at = min(spot.reach, 1) * Double(steps)
             let lower = min(Int(at), steps - 1), mix = at - Double(lower)
@@ -105,8 +138,12 @@ struct Piece: View {
             .compositingGroup()
             .frame(width: photo.frame.width, height: photo.frame.height)
             .position(x: photo.frame.midX, y: photo.frame.midY)
+            .transition(.identity)
+        } else if let swim, let spot, !spot.stroke.still {
+            // 换画法不淡入淡出：换的那一刻两种画出来是一样的。
+            Swimming(photo: photo, swim: swim, stroke: spot.stroke).transition(.identity)
         } else {
-            PhotoView(photo: photo)
+            PhotoView(photo: photo).transition(.identity)
         }
     }
 }
@@ -199,8 +236,13 @@ extension Cover {
         case .lift: return .timingCurve(0.45, 0, 0.25, 1, duration: 0.85)
         case .flip: return .timingCurve(0.4, 0, 0.3, 1, duration: 0.75)
         case .dawn: return .easeInOut(duration: 1.1)
+        case .bloom: return blooming(still: false)
+        case .tear: return .timingCurve(0.4, 0, 0.35, 1, duration: 1.0)
         }
     }
+
+    /// 花苞、花瓣、花蕊各自用，要一起动。
+    static func blooming(still: Bool) -> Animation { still ? .easeOut(duration: 0.35) : .timingCurve(0.35, 0, 0.35, 1, duration: 1.15) }
 
     /// 拿起来时跟着盖子走的影子：照盖子的轮廓模糊开。
     static let shade = Cell.Part.shade(blur: 36, strength: 0.34)
@@ -213,13 +255,18 @@ extension Cover {
         }
     }
 
-    /// 拿起来的盖子拆成的三层。先拆好，开始动的那一下才不会卡住。
+    /// 打开时另外要用的照片：拿起来的盖子、撕开的包装纸拆成的三层，花苞拧着的那一团。先备好，开始动的那一下才不会卡住。
     var layers: [Cell] {
-        guard let photo, case .lift = opening else { return [] }
-        return [.bare, .cast, Self.shade].map { part in
-            var cell = photo.cell
-            cell.part = part
-            return cell
+        guard let photo else { return [] }
+        switch opening {
+        case .lift, .tear:
+            return [.bare, .cast, Self.shade].map { part in
+                var cell = photo.cell
+                cell.part = part
+                return cell
+            }
+        case .bloom(_, let core): return [core.cell]
+        case .flip, .dawn: return []
         }
     }
 
@@ -229,6 +276,8 @@ extension Cover {
         case .lift: 0.85
         case .flip: 0.75
         case .dawn: 1.1
+        case .bloom: 1.15
+        case .tear: 1.0
         }
     }
 
@@ -262,6 +311,8 @@ private struct Unveil: View, Animatable {
             switch opening {
             case .lift(let exit): lifted(p, exit).transition(.identity)
             case .flip: flipped(p).transition(.identity)
+            case .bloom(let center, let core): Bud(photo: core, progress: p, center: center, above: true).transition(.identity)
+            case .tear: torn(p).transition(.identity)
             case .dawn: EmptyView()
             }
         }
@@ -311,6 +362,136 @@ private struct Unveil: View, Animatable {
     }
 }
 
+private extension Unveil {
+    /// 撕开：正中一道毛边从上往下裂到底，左右两半绕着底边往两边倒，上头先张开，再各自拿走、淡掉。
+    func torn(_ p: Double) -> some View {
+        let rip = smooth(p / 0.16), open = smooth((p - 0.07) / 0.45), away = pow(smooth((p - 0.28) / 0.72), 1.4), seen = 1 - smooth((p - 0.66) / 0.3)
+        let foot = UnitPoint(x: middle.x, y: subject.maxY / Board.side)
+        return ZStack {
+            layer(.cast).opacity(1 - smooth(p / 0.3))
+            ForEach([-1.0, 1.0], id: \.self) { side in
+                half(side, high: 7 * open + 40 * away, rip: rip)
+                    .rotationEffect(.degrees(side * (6 * open + 26 * away)), anchor: foot)
+                    .offset(x: side * (3 * open + 190 * away), y: -4 * open + 46 * away)
+                    .opacity(seen)
+            }
+        }
+    }
+
+    /// 撕下来的半边，连同它离开底下以后散开的影子。撕口露出一道白的纸芯，`rip` 是从上往下裂到了几成。
+    private func half(_ side: Double, high: Double, rip: Double) -> some View {
+        let shape = Tear(side: side, subject: subject)
+        return ZStack {
+            layer(Cover.shade).colorMultiply(scheme == .dark ? .black : .white).mask { shape.blur(radius: 7) }
+                .offset(x: high * 0.5, y: high * 0.9).opacity(min(high / 8, 1) * (1 - high / 90))
+            layer(.bare).mask { shape }
+            Tear.Core(subject: subject).trim(from: 0, to: rip).stroke(Color(hex: 0xF4EEE4), style: StrokeStyle(lineWidth: 5.5, lineJoin: .round))
+                .mask { shape }
+        }
+    }
+}
+
+/// 撕口：从上到下一道歪歪扭扭的毛边，左右两半正好合得上。
+private struct Tear: Shape {
+    /// -1 是左半边，1 是右半边。
+    var side: Double
+    /// 被撕开的那张纸。
+    var subject: CGRect
+
+    nonisolated func path(in rect: CGRect) -> Path {
+        let line = Self.line(through: subject, from: subject.minY - 60, to: subject.maxY + 100), far = side * 400
+        return Path { path in
+            path.addLines(line)
+            path.addLine(to: CGPoint(x: line[line.count - 1].x + far, y: line[line.count - 1].y))
+            path.addLine(to: CGPoint(x: line[0].x + far, y: line[0].y))
+            path.closeSubpath()
+        }
+    }
+
+    /// 毛边上的点，几点一个。大的弯加上小的毛刺，每次都一样。
+    nonisolated static func line(through subject: CGRect, from top: CGFloat, to bottom: CGFloat) -> [CGPoint] {
+        stride(from: top, through: bottom, by: 3.5).enumerated().map { step, y in
+            let jag = sin(Double(step) * 12.9898 + 4.1) * 43_758.5453, bur = (jag - jag.rounded(.down) - 0.5) * 3.4
+            return CGPoint(x: subject.midX + 7 * sin(y / 31) + 4 * sin(y / 13 + 2) + bur, y: y)
+        }
+    }
+
+    /// 白的纸芯只有纸才有，两头露出来的金箔上没有。
+    struct Core: Shape {
+        var subject: CGRect
+
+        nonisolated func path(in rect: CGRect) -> Path {
+            Path { $0.addLines(Tear.line(through: subject, from: subject.minY - 60, to: subject.maxY + 100)
+                .filter { $0.y > subject.minY + 31 && $0.y < subject.maxY - 31 }) }
+        }
+    }
+}
+
+/// 绽开中的花苞：拧着往花心缩，一直是实的，缩到花蕊那么大才淡掉。真花也是外层的先散开，正中的一团越来越小。
+/// 画两次，动得一模一样：花瓣底下那次是整个的，花瓣伸出来就把托着它的萼盖住了；花瓣上面那次（`above`）只有拧着的那一团，影子落在花瓣上。
+private struct Bud: View, Animatable {
+    var photo: Photo
+    var progress: Double
+    var center: CGPoint
+    var above = false
+
+    nonisolated var animatableData: Double {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        let p = min(max(progress, 0), 1)
+        if p > 0, p < 0.999 {
+            let t = smooth(p / 0.85), at = UnitPoint(x: center.x / Board.side, y: center.y / Board.side)
+            PhotoView(photo: photo)
+                .scaleEffect(1 - 0.78 * t, anchor: at)
+                .rotationEffect(.degrees(120 * t), anchor: at)
+                // 转完再加影子，影子才一直朝右下。刚开始动时还贴着萼，没有这层影子。
+                .shadow(color: .black.opacity(above ? 0.34 * smooth(p / 0.3) : 0), radius: 7, x: 4, y: 7)
+                .opacity(1 - smooth((p - 0.64) / 0.2))
+                .transition(.identity)
+        }
+    }
+}
+
+/// 花苞绽开时的一片花瓣：盖着时收在花苞底下，看不见；打开时绕着花心转着伸出来，一片比一片晚一点点。
+/// 盖回去是同一段倒着走。
+private struct Unfold: ViewModifier, Animatable {
+    var progress: Double
+    var center: UnitPoint
+    /// 比第一片晚多少，0…1。花蕊给 nil：不动，等花苞让开。
+    var late: Double?
+    /// 减弱动态效果：不动，只是淡入。
+    var still: Bool
+
+    nonisolated var animatableData: Double {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let p = min(max(progress, 0), 1), t = still ? 1 : late.map { smooth((p - 0.04 - 0.16 * $0) / 0.72) } ?? 1
+        content
+            // 收着的时候比花苞拧着的那一团小一点，一点都不露出来，所以不用淡入。
+            .scaleEffect(0.66 + 0.34 * t, anchor: center)
+            .rotationEffect(.degrees(-60 * (1 - t)), anchor: center)
+            .opacity(still ? p : p > 0 ? 1 : 0)
+    }
+}
+
+private extension View {
+    /// 盖着的是花苞时（`center` 是花心）跟着它张开；别的皮肤什么都不加。
+    @ViewBuilder func unfolding(from center: CGPoint?, progress: Double, late: Double?, still: Bool, closed: Bool) -> some View {
+        if let center {
+            modifier(Unfold(progress: progress, center: UnitPoint(x: center.x / Board.side, y: center.y / Board.side), late: late, still: still))
+                .transaction(value: closed) { $0.animation = Cover.blooming(still: still) }
+        } else {
+            self
+        }
+    }
+}
+
 /// 照在整块板上的光：没轮到的日子是夜里（`night`），轮到时天亮。没有夜里的皮肤一直是白天。
 /// 浅色模式下天亮时先泛一点暖。
 private struct Daylight: ViewModifier, Animatable {
@@ -346,10 +527,16 @@ private struct Departure: ViewModifier {
     var gone: Bool
     var held: Bool
     var exit: Exit
+    /// 放回时从哪里来，nil 是从走的那头退回来。
+    var entry: Exit?
     var lift: CGSize
     var anchor: UnitPoint
 
+    /// 已经走没影了，挪到回来时出发的地方等着。还没走完就放回的，照原路退回来。
+    @State private var waiting = false
+
     func body(content: Content) -> some View {
+        let exit = waiting ? entry ?? exit : exit
         content
             .background {
                 // 照片里拍的是贴着底的影子；拿起来了，底下再多一层散开的。只有拿着的才有，其余的不用白算。
@@ -361,6 +548,29 @@ private struct Departure: ViewModifier {
             .rotationEffect(gone ? exit.turn : .zero, anchor: anchor)
             .offset(gone ? exit.offset : held ? lift : .zero)
             .opacity(gone ? 0 : 1)
+            .task(id: gone && entry != nil) {
+                guard gone, entry != nil else { return waiting = false }
+                try? await Task.sleep(for: .seconds(0.9))
+                if !Task.isCancelled { waiting = true }
+            }
+    }
+}
+
+/// 鱼走的时候沉下去，回来的时候浮上来，路上都从别的鱼底下过，停稳了才回到原来的次序。别的皮肤不管。
+private struct Dive: ViewModifier {
+    var gone: Bool
+    var swims: Bool
+
+    @State private var under = false
+
+    func body(content: Content) -> some View {
+        content
+            .zIndex(swims && (gone || under) ? -1 : 0)
+            .task(id: gone) {
+                guard swims, gone != under else { return }
+                if !gone { try? await Task.sleep(for: .seconds(0.6)) }
+                if !Task.isCancelled { under = gone }
+            }
     }
 }
 

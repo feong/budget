@@ -2,11 +2,12 @@ import BiteSkins
 import CoreMotion
 import QuartzCore
 
-/// 存放处里的东西跟着手机动：一帧一帧读手机怎么斜、怎么晃，交给 `Jostle` 去算玻璃罐里的东西滚到哪、羊圈里的羊走到哪。
+/// 存放处里的东西跟着手机动：一帧一帧读手机怎么斜、怎么晃，交给 `Jostle` 去算玻璃罐里的东西滚到哪、羊圈里的羊走到哪、
+/// 池塘里的鱼游到哪。
 ///
 /// 只在看着存放处的时候读手机（`begin`）。离开存放处、退到后台（`end`）就不再读，
 /// 罐子里的东西照竖着拿的样子落稳了、羊都站住了，屏幕刷新也不再叫。都停稳了就只偶尔看一眼手机动没动，几乎不花电；
-/// 羊圈里隔一会儿有一只自己走两步，走的时候才一帧一帧地算。
+/// 羊圈里隔一会儿有一只自己走两步，走的时候才一帧一帧地算；池塘里的鱼刚进来看时一直在游，过一阵大多歇下来。
 @MainActor
 final class Tilt: NSObject {
     let jostle = Jostle()
@@ -31,7 +32,7 @@ final class Tilt: NSObject {
             return run()
         }
         #endif
-        // 模拟器里读不到手机，当作竖着拿着不动：罐子里的不会滚，羊照样隔一会儿自己走两步。
+        // 模拟器里读不到手机，当作竖着拿着不动：罐子里的不会滚，羊照样隔一会儿自己走两步，鱼照样游。
         guard motion.isDeviceMotionAvailable else { return run() }
         if !motion.isDeviceMotionActive {
             motion.deviceMotionUpdateInterval = 1.0 / 100
@@ -40,7 +41,7 @@ final class Tilt: NSObject {
         run()
     }
 
-    /// 不看存放处了：不再读手机，罐子里的东西竖着落稳了、羊站住了就停。
+    /// 不看存放处了：不再读手机，罐子里的东西竖着落稳了、羊站住了、鱼停下了就停。
     func end() {
         guard listening else { return }
         listening = false
@@ -67,10 +68,11 @@ final class Tilt: NSObject {
     }
 
     /// 滚着的时候跟着屏幕刷新一帧一帧地算（要到 120Hz，Info.plist 里得有 `CADisableMinimumFrameDurationOnPhone`）；
-    /// 停稳了只要一秒看二十来次手机动没动。
+    /// 羊和鱼走得慢，60 次就够（`Jostle.pace`）。停稳了只要一秒看二十来次手机动没动。
     private func pace() {
+        let pace = Float(jostle.pace)
         let range = jostle.resting ? CAFrameRateRange(minimum: 10, maximum: 30, preferred: 20)
-                                   : CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+                                   : CAFrameRateRange(minimum: min(pace, 60), maximum: pace, preferred: pace)
         if link?.preferredFrameRateRange != range { link?.preferredFrameRateRange = range }
     }
 
@@ -96,7 +98,7 @@ final class Tilt: NSObject {
     ///
     /// 手机自己晃的那一下也算在里面：手机往右一甩，里面的东西就往左撞。CoreMotion 给的 `gravity + userAcceleration`
     /// 正好是罐子里觉得的重力（自由落体时是 0）。手稳不住的那一点点晃不算，不然停着的东西会一直轻轻抖。
-    /// `shake` 是 `pull` 里晃的那一下（放大以后的），羊圈要把斜和晃分开。
+    /// `shake` 是 `pull` 里晃的那一下（放大以后的），羊圈和池塘要把斜和晃分开。
     private func feeling(at time: Double) -> (pull: CGVector, press: Double, shake: CGVector)? {
         #if DEBUG
         if script.on {

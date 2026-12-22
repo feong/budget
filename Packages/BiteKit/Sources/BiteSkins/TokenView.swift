@@ -3,7 +3,7 @@ import SwiftUI
 /// 单独一份，画满边长 `size` 的方框，影子往外多出来一点。存放处里的每一份、挑皮肤的按钮都用它。
 public struct TokenView: View {
     /// 照片比东西本身宽多少，多出来的是影子。
-    package static let margin: CGFloat = 1.3
+    package nonisolated static let margin: CGFloat = 1.3
 
     var skin: any Skin
     var size: CGFloat

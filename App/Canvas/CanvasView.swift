@@ -115,13 +115,13 @@ struct CanvasView: View {
         var count: Int
     }
 
-    /// 正看着今天，今天是草地上的羊时，羊闲着自己吃草、抬头。在别处、看着别的日子、退到后台、打开了“减弱动态效果”、
+    /// 正看着今天，今天是草地上的羊时，羊闲着自己吃草、抬头；是盆里的鱼时，鱼摆尾。在别处、看着别的日子、退到后台、打开了“减弱动态效果”、
     /// 今天还盖着（夜里）、正在挑皮肤、正在播新一天的那一段时是 nil。
     private var grazing: Lot? {
         guard screen == .today, phase != .background, !reduceMotion, !picking, ceremony == nil, focus == 0,
               !budget.needsSetup, !budget.unreadable, !sealed(budget.today) else { return nil }
         let count = budget.ledger.portions(on: budget.today)
-        guard count > 0, skin.head(0, of: count) != nil else { return nil }
+        guard count > 0, skin.head(0, of: count) != nil || skin.swim(0, of: count) != nil else { return nil }
         return Lot(skin: skin.id, count: count)
     }
 
@@ -390,7 +390,7 @@ struct CanvasView: View {
         .task(id: [skin.id.rawValue, "\(scheme)", "\(phase == .background)"] + counts.map(String.init)) {
             if phase != .background { await warmUp() }
         }
-        .task(id: picking) { if picking { await warmUpStores() } }
+        .task(id: picking) { if picking { await warmUpCards() } }
         .task(id: ceremony == nil && !budget.needsSetup) { await setUpPages() }
         .task(id: budget.today) { await debugMidnight() }
         .alert("problem.title", isPresented: $budget.saveFailed) {
@@ -400,21 +400,26 @@ struct CanvasView: View {
         }
     }
 
-    /// 在后台把照片读好：先读正在用的皮肤，歇一下再读别的，长按换皮肤时一排卡片才能马上出来。
+    /// 在后台把照片读好：先读正在用的皮肤，歇一下再读卡片上挨着它的几种，长按换皮肤时一排卡片才能马上出来。
+    /// 远的等卡片打开了再读（`warmUpCards`）：皮肤多，全读好要多占几十 MB。
     private func warmUp() async {
-        let mine = skin, counts = counts, scheme = scheme
+        let mine = skin, choice = draftSkin ?? budget.ledger.skin, counts = counts, scheme = scheme
         await Task.detached(priority: .userInitiated) { Skins.load(mine, counts: counts, scheme: scheme, store: true, covers: true) }.value
         try? await Task.sleep(for: .seconds(1))
-        for id in SkinID.allCases where id != mine.id && !Task.isCancelled {
+        // 「每天随机」时连明天轮到的一起读，开着 App 过零点，换上的那一下不卡。
+        for id in [choice.skin(on: budget.today + 1)] + SkinPicker.nearest(to: choice).prefix(4) where id != mine.id && !Task.isCancelled {
             await Task.detached(priority: .utility) { Skins.load(Skins.skin(id), counts: [counts[0]], scheme: scheme, store: false) }.value
         }
     }
 
-    /// 卡片一打开，就在后台把每种皮肤的存放处也读好。平时不读，省内存；等点了卡片再读的话，换的那一下会卡住。
-    private func warmUpStores() async {
-        let count = counts[0], scheme = scheme
-        for id in SkinID.allCases where !Task.isCancelled {
-            await Task.detached(priority: .userInitiated) { Skins.load(Skins.skin(id), counts: [count], scheme: scheme, store: true) }.value
+    /// 卡片一打开，就在后台从近到远把每种皮肤的板子读好，再读它们的存放处。平时不读，省内存；
+    /// 等滑到了、点了卡片再读的话，那一下会卡住。
+    private func warmUpCards() async {
+        let near = SkinPicker.nearest(to: draftSkin ?? budget.ledger.skin), count = counts[0], scheme = scheme
+        for store in [false, true] {
+            for id in near where !Task.isCancelled {
+                await Task.detached(priority: .userInitiated) { Skins.load(Skins.skin(id), counts: [count], scheme: scheme, store: store) }.value
+            }
         }
     }
 
@@ -1447,17 +1452,21 @@ struct CanvasView: View {
         // 羊圈里原来的羊还在它们走到的地方，新来的落到码好的位置上。
         // 换月时（12-19）：上个月的罐子盖好往左边走开，这个月的从右边进来（减弱动态效果时原地淡掉、淡入）。
         // 落进来的几份和掀开的盖子只在接东西的那个罐子上。
+        // 盖子还没盖好罐子就走开了：`geometryGroup` 让两段位移各算各的。少了它，SwiftUI 把罐子的位移并进盖子自己正在走的那一段，
+        // 盖子（荷叶）会比罐子先跑出去一截。
         let rollover = ceremony?.rollover, intoOld = rollover?.intoOld == true
         let travel = size.width / Haul.peek, slides = rollover != nil && !reduceMotion
         return ZStack {
             if let rollover {
                 StoreView(skin: skin, portions: rollover.old, open: lidOpen && intoOld && !reduceMotion, arrival: intoOld ? landing : nil)
+                    .geometryGroup()
                     .offset(x: slides ? -swap * travel : 0)
                     .opacity(reduceMotion ? 1 - swap : 1)
                     .transition(.opacity)
             }
             StoreView(skin: skin, portions: rollover == nil ? ceremony.map { max($0.after, $0.dropped) } ?? stored : ceremony?.after ?? stored,
                       open: lidOpen && !intoOld && !reduceMotion, arrival: intoOld ? nil : landing, jostle: tilt.jostle)
+                .geometryGroup()
                 .offset(x: slides ? (1 - swap) * travel : 0)
                 .opacity(rollover != nil && reduceMotion ? swap : 1)
         }

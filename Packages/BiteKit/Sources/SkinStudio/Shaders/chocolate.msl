@@ -1,0 +1,211 @@
+// 一板巧克力，从正上方看。一块块斜着边的方块，面上凸起一个橘子印；底下垫着拆开摊平的金箔，皱过，还压着每一块的印子。
+// 标志位 1 是巧克力，2 是金箔，4 是桌面，8 是还没拆的包装：一张印着烫金花纹的纸，两头露出折好的金箔。
+// spots 是每一块的中心（xy）和半宽、半高（zw），一共 count 块；variant 是只要第几块（从 1 数），0 是全都要。
+// 参数：a、b 整板的半宽、半高，c、d 它的中心，e 是金箔比巧克力大出多少。g 是 1 时单独一块躺在桌上（存放处里用的）。
+#define CEILING (s.flags & 8 ? 40.0f : 34.0f)
+#define STRIDE 0.7f
+
+constant float TABLE = -5, FACE = 14, SHOULDER = 9.2f;
+
+// MARK: 橘子印
+
+/// 压出来的橘子：一圈细线里面八瓣，少一瓣。和皮夹上的一样。返回凸起几成。`p` 按半径 18 画。
+static float crest(float2 p, float soft) {
+    float r = length(p);
+    if (r > 19) return 0;
+    float ring = 1 - smoothstep(0.8f - soft, 0.8f + soft, abs(r - 16.0f));
+    float a = atan2(p.x, p.y), each = PI / 4, id = floor(a / each);
+    float2 q = r * float2(cos(a - (id + 0.5f) * each), sin(a - (id + 0.5f) * each));
+    float edge = max(abs(q.y) * cos(each / 2) - (q.x - 2.4f) * sin(each / 2), r - 12.4f);
+    float wedge = id == 0 ? 0 : 1 - smoothstep(-soft * 1.4f, soft * 0.6f, edge);
+    return max(ring, wedge);
+}
+
+// MARK: 巧克力
+
+/// 一块：底下是直的，肩上一圈斜边，顶是平的，顶上凸着橘子印（`plain` 不要）。`q` 从这一块的中心量起。
+static float block(float3 q, float2 half_, float odd, bool plain) {
+    float edge = box2(q.xy, half_ - 0.35f, 3.2f);
+    if (edge > 12) return edge - 1;
+    // 肩上的斜边很缓：斜到二十度，正好把左上的灯照进眼睛里，朝左上的两条亮，朝右下的两条暗。
+    float slope = min(min(half_.x, half_.y) * (plain ? 0.40f : 0.25f), 12.0f), rise = (FACE - SHOULDER) / slope, lean = 1 / sqrt(1 + rise * rise);
+    // 两个面差不多朝一个方向，只能用 `smax` 接：`roundmax` 是照直角算的，会量远了，光冲进里面去。
+    float top = smax(q.z - FACE, (q.z - SHOULDER + edge * rise) * lean, 1.2f);
+    float d = max(roundmax(edge, top, 1.8f), -q.z);
+    // 面上的花纹离得远时不算，慢慢加进来：加得太急，光一步迈过头，就会留下黑洞。
+    if (d > 10) return d - 1;
+    float near = 1 - smoothstep(1.0f, 10.0f, abs(d));
+    // 顶上的印，按这一块的大小放大。边是斜的，也接得住光。
+    float k = (min(half_.x, half_.y) - slope) / 22;
+    if (q.z > SHOULDER && !plain) d -= near * 1.25f * crest(q.xy / k, 0.95f / k);
+    // 模子里倒出来的，面上不是死平的；零星几个小气泡。
+    d -= near * (0.6f * (noise3(float3(q.xy / 24, odd)) - 0.5f) + 0.10f * (noise3(float3(q.xy / 5, odd + 4)) - 0.5f));
+    Cells c = cells(q.xy / 13 + odd * 3.7f, 0.95f);
+    float bubble = hash12(c.id + odd);
+    if (bubble > 0.88f) d += near * 0.45f * (1 - smoothstep(0.0f, 0.04f + 0.05f * (bubble - 0.88f) / 0.12f, c.near));
+    return d;
+}
+
+/// 单独一块躺在桌上（存放处里的）：小方块，随便翻到一个方向。
+static float3 loose(float3 p, constant Shot &s) {
+    float3 r = hash33(float3(s.variant * 2.3f, 6.1f, 1.9f));
+    p.z -= TABLE + 11;
+    p.xy = turn(p.xy, r.x * 6.28f);
+    p.yz = turn(p.yz, (r.y - 0.5f) * 1.0f);
+    p.xz = turn(p.xz, (r.z - 0.5f) * 1.0f);
+    return p + float3(0, 0, 8);
+}
+
+static float bar(float3 p, constant Shot &s, constant float4 *spots, thread int &mine) {
+    mine = 0;
+    if (s.g > 0) return block(loose(p, s), float2(21, 21), s.variant * 1.9f + 3, true);
+    if (p.z > FACE + 14) return p.z - FACE - 10;
+    if (s.variant > 0) {
+        mine = s.variant - 1;
+        return block(p - float3(spots[mine].xy, 0), spots[mine].zw, mine * 1.3f + s.count, false);
+    }
+    float best = 1e5f;
+    for (int i = 0; i < s.count; i++) {
+        float d = block(p - float3(spots[i].xy, 0), spots[i].zw, i * 1.3f + s.count, false);
+        if (d < best) { best = d; mine = i; }
+    }
+    return best;
+}
+
+// MARK: 金箔
+
+/// 揉皱过又摊平的一张箔：一片片平的小面，接缝是折痕。返回高低，大概 -1…1。
+static float crumple(float2 p, float odd) {
+    float high = 0, weight = 1, size = 1;
+    for (int k = 0; k < 3; k++) {
+        float2 at = turn(p, 0.7f * k + odd) / size;
+        Cells c = cells(at + 7.3f * k + odd, 0.95f);
+        // 每一片朝自己的方向斜。
+        float2 tilt = (hash22(c.id + 3.1f * k + odd) - 0.5f) * 2;
+        float edge = smoothstep(0.0f, 0.30f, c.next - c.near);
+        high += weight * (dot(tilt, c.toward) * edge + (1 - edge) * 0.25f);
+        weight *= 0.55f;
+        size *= 0.52f;
+    }
+    return high;
+}
+
+/// 巧克力压过的地方是平的，四周、块和块之间鼓着。1 是压得最平。
+static float pressed(float2 p, constant Shot &s, constant float4 *spots, thread float &inside) {
+    inside = -1e5f;
+    for (int i = 0; i < s.count; i++) inside = max(inside, -box2(p - spots[i].xy, spots[i].zw, 3.2f));
+    return smoothstep(-1.0f, 2.4f, inside);
+}
+
+static float foil(float3 p, constant Shot &s, constant float4 *spots) {
+    float2 c = p.xy - float2(s.c, s.d);
+    if (p.z > 9) return p.z - 6;
+    // 边是手撕出来的，不齐。
+    float rag = 3.6f * (noise3(float3(p.xy / 17, 6)) - 0.5f) + 1.3f * (noise3(float3(p.xy / 3.3f, 8)) - 0.5f);
+    float edge = box2(c, float2(s.a, s.b) + s.e - 2.5f, 7) + rag;
+    if (edge > 8) return edge - 4;
+    float inside = 0, flat_ = pressed(p.xy, s, spots, inside);
+    float out = smoothstep(1.0f, -10.0f, edge);
+    // 外面一圈翘起来一点，皱得厉害；压过的地方只剩浅浅的折痕。
+    float high = mix(2.6f, 0.0f, out) + mix(2.2f * crumple(p.xy / 11, 1.7f), 0.42f * crumple(p.xy / 15, 4.1f), flat_) - 1.2f * flat_ - 1.6f;
+    // 块和块之间的槽里，箔顶出一道细棱。
+    high += 1.5f * exp(-inside * inside / 2.2f) * step(box2(c, float2(s.a, s.b), 3), 0.0f);
+    return roundmax(edge * 0.8f, (abs(p.z - high) - 0.35f) * 0.62f, 0.3f);
+}
+
+// MARK: 包装
+
+constant float THICK = 19;
+struct Wrap { float d; float2 at; float band; int part; };
+/// 包好的一板：金箔包着，外面套一张纸。纸比金箔短，两头露出折好的箔。`part`：0 箔，1 纸。
+/// 盖着时底下就是摊开的金箔（`foil`），比它手撕的边再宽一点点，才不会从旁边露出碎边来。
+static Wrap wrapper(float3 p, constant Shot &s) {
+    float2 c = p.xy - float2(s.c, s.d), half_ = float2(s.a, s.b) + s.e + 0.8f;
+    Wrap w;
+    w.at = c;
+    w.part = 0;
+    w.band = 0;
+    if (p.z > THICK + 12) { w.d = p.z - THICK - 8; return w; }
+    const float show = 27;
+    float edge = box2(c, half_ - 1.2f, 7);
+    // 两头的箔：往中间折的几道褶。
+    float ends = smoothstep(half_.y - show - 6, half_.y - show, abs(c.y));
+    float pleat = abs(fract(c.x / 15 + 0.5f * noise3(float3(c / 19, 2))) - 0.5f) * 2;
+    float high = THICK - 2.6f + ends * (1.3f * pleat + 1.0f * crumple(c / 12, 2.6f));
+    float inner = max(roundmax(edge, (p.z - high) * 0.62f, 3.5f), TABLE + 0.3f - p.z);
+    float sleeve = box2(c, float2(half_.x, half_.y - show), 1.5f);
+    float paper = roundmax(slab(box2(c, half_, 6), p.z, TABLE + 0.2f, THICK, 5.5f), sleeve, 0.6f);
+    if (paper < 3) {
+        // 纸底下透出一点巧克力的格子，纸面不是死平的。
+        float near = 1 - smoothstep(1.0f, 3.0f, abs(paper));
+        paper -= near * (1.1f * (noise3(float3(c / 46, 3)) - 0.5f) + 0.10f * (fbm(float3(c / 1.6f, 5), 2) - 0.5f));
+        // 烫金的地方压下去一点点。
+        float r = length(c);
+        float gold = r < 60 ? crest(c / 2.5f, 0.12f) : 0;
+        float frame = abs(box2(c, float2(half_.x - 12, half_.y - show - 12), 5));
+        gold = max(gold, 1 - smoothstep(0.55f, 0.95f, min(frame, abs(frame - 3.6f) + 0.35f)));
+        // 从印往外散的细光芒，到框为止。
+        float ray = abs(fract(atan2(c.y, c.x) * 36 / PI) - 0.5f) * r * PI / 36;
+        float beam = (1 - smoothstep(0.32f, 0.62f, ray)) * smoothstep(50.0f, 53.0f, r) * step(box2(c, float2(half_.x - 17, half_.y - show - 17), 4), 0.0f);
+        gold = max(gold, beam);
+        w.band = gold * smoothstep(THICK - 3.5f, THICK - 1.5f, p.z);
+        paper += near * 0.22f * w.band;
+    }
+    w.d = min(inner, paper);
+    if (paper <= inner) w.part = 1;
+    return w;
+}
+
+// MARK: 场景
+
+static float scene(float3 p, constant Shot &s, constant float4 *spots) {
+    float d = 1e5f;
+    int mine = 0;
+    if (s.flags & 1) d = min(d, bar(p, s, spots, mine));
+    if (s.flags & 2) d = min(d, foil(p, s, spots));
+    if (s.flags & 8) d = min(d, wrapper(p, s).d * 0.85f);
+    if (s.flags & 4) d = min(d, p.z - TABLE);
+    return d;
+}
+
+static Matter gilt(float2 p) {
+    Matter m;
+    m.metal = 1;
+    m.color = hex(0xF0CB86);
+    m.rough = 0.24f + 0.08f * noise3(float3(p * 0.9f, 2));
+    return m;
+}
+
+static Matter look(float3 p, float3 n, constant Shot &s, constant float4 *spots) {
+    Matter m;
+    int mine = 0;
+    float sweet = s.flags & 1 ? bar(p, s, spots, mine) : 1e5f, leaf = s.flags & 2 ? foil(p, s, spots) : 1e5f;
+    Wrap w = { 1e5f, 0, 0, 0 };
+    if (s.flags & 8) { w = wrapper(p, s); w.d *= 0.85f; }
+    float all_ = min(min(sweet, leaf), w.d);
+    if (s.flags & 4 && p.z - TABLE < all_) { m.layer = 3; m.color = 0.8f; m.spec = 0; return m; }
+    if (all_ == sweet) {
+        m.layer = 1;
+        float grain = fbm(float3(p.xy / 9, p.z / 9 + mine), 3);
+        m.color = mix(hex(0x582C12), hex(0x6D3B1B), grain);
+        m.rough = 0.25f + 0.05f * noise3(p * 0.7f);
+        m.spec = 0.042f;
+        m.graze = 0.5f;
+        return m;
+    }
+    if (all_ == leaf) {
+        m = gilt(p.xy);
+        m.layer = 2;
+        return m;
+    }
+    if (w.part == 0 || w.band > 0.5f) {
+        m = gilt(p.xy);
+        m.layer = 1;
+        return m;
+    }
+    m.layer = 1;
+    m.color = mix(hex(0x1D4B52), hex(0x235860), fbm(float3(w.at / 2.2f, 1), 3));
+    m.rough = 0.42f;
+    m.spec = 0.045f;
+    return m;
+}

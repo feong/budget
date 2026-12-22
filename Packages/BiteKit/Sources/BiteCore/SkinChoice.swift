@@ -1,7 +1,7 @@
 import Foundation
 
 public enum SkinID: String, CaseIterable, Codable, Sendable {
-    case orange, blueberry, strawberry, pomegranate, sheep, cash
+    case orange, blueberry, strawberry, pomegranate, sheep, cash, flower, koi, chocolate
 }
 
 /// 固定一种皮肤，或者每天随机一种。
@@ -17,18 +17,28 @@ public enum SkinChoice: Hashable, Sendable {
         }
     }
 
+    /// 哪天起有哪几种一起轮。以后再加新的，就在后面添一行，从加进来的第二天起：
+    /// 之前的日子照当时有的几种排，看过的每一天都不变样。
+    private static let eras: [(from: Day, skins: [SkinID])] = {
+        let first: [SkinID] = [.orange, .blueberry, .strawberry, .pomegranate, .sheep, .cash]
+        return [(Day(number: 0), first), (Day(2026, 12, 24), first + [.flower, .koi, .chocolate])]
+    }()
+
     private static func dailySkin(on day: Day) -> SkinID {
-        let all = SkinID.allCases
-        let round = Int((Double(day.number) / Double(all.count)).rounded(.down))
-        var order = shuffled(round)
-        // 每轮把全部皮肤各用一次。和上一轮末尾撞了就把前两个对调；这不会改变本轮末尾，所以不会连锁。
-        if order.first == shuffled(round - 1).last { order.swapAt(0, 1) }
-        return order[day.number - round * all.count]
+        let era = eras.lastIndex { $0.from <= day } ?? 0
+        let (from, skins) = eras[era], index = day.number - from.number
+        let round = Int((Double(index) / Double(skins.count)).rounded(.down))
+        var order = shuffled(skins, round)
+        // 每轮把全部皮肤各用一次。和上一轮末尾（新加了皮肤的头一轮，是前一天的那种）撞了就把前两个对调；
+        // 这不会改变本轮末尾，所以不会连锁。
+        let before = era > 0 && round == 0 ? dailySkin(on: from - 1) : shuffled(skins, round - 1).last
+        if order.first == before { order.swapAt(0, 1) }
+        return order[index - round * skins.count]
     }
 
-    private static func shuffled(_ round: Int) -> [SkinID] {
+    private static func shuffled(_ skins: [SkinID], _ round: Int) -> [SkinID] {
         var random = SplitMix(state: UInt64(bitPattern: Int64(round)) &* 0x9E37_79B9_7F4A_7C15)
-        return SkinID.allCases.shuffled(using: &random)
+        return skins.shuffled(using: &random)
     }
 }
 

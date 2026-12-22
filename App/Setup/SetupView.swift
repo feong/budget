@@ -337,13 +337,29 @@ struct SetupView: View {
         ZStack(alignment: .top) {
             title("setup.skin.title").padding(.top, 56)
             if let plan {
-                let chosen = skinDraft ?? budget.ledger.skin
-                VStack(spacing: 14) {
-                    HStack(spacing: 6) {
-                        ForEach(SkinPicker.choices, id: \.self) { choice in
+                // 小手机（iPhone SE）上放不下，就都收紧一点，「开始」才不会掉出屏幕。
+                ViewThatFits(in: .vertical) {
+                    choices(plan, roomy: true)
+                    choices(plan, roomy: false)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, boardBottom)
+            }
+        }
+        .sensoryFeedback(.selection, trigger: skinDraft)
+    }
+
+    /// 小圆按钮、选中的名字和「开始」。一排放不下全部，分两排，一排五个。
+    private func choices(_ plan: Plan, roomy: Bool) -> some View {
+        let chosen = skinDraft ?? budget.ledger.skin, size: CGFloat = roomy ? 48 : 44
+        return VStack(spacing: roomy ? 14 : 9) {
+            Grid(horizontalSpacing: roomy ? 12 : 14, verticalSpacing: roomy ? 10 : 6) {
+                ForEach(Array(stride(from: 0, to: SkinPicker.choices.count, by: 5)), id: \.self) { first in
+                    GridRow {
+                        ForEach(SkinPicker.choices[first..<min(first + 5, SkinPicker.choices.count)], id: \.self) { choice in
                             Button { withAnimation(Motion.portion) { skinDraft = choice } } label: {
                                 chip(choice)
-                                    .frame(width: 44, height: 44)
+                                    .frame(width: size, height: size)
                                     .background { Circle().fill(ink.opacity(chosen == choice ? 0.14 : 0.05)) }
                                     .overlay { Circle().strokeBorder(ink, lineWidth: chosen == choice ? 2 : 0) }
                                     .contentShape(Circle())
@@ -354,33 +370,31 @@ struct SetupView: View {
                             .accessibilityIdentifier("skin-\(choice.tag)")
                         }
                     }
-                    Text(chosen.name)
-                        .font(.subheadline.weight(.medium))
-                        .opacity(0.6)
-                    Text("setup.skin.hint")
-                        .font(.footnote.weight(.medium))
-                        .opacity(0.45)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 32)
-                    next("setup.start", enabled: true) {
-                        withAnimation(Motion.camera) {
-                            if let choice = skinDraft { budget.choose(choice) }
-                            budget.adopt(plan)
-                            skinDraft = nil
-                        }
-                    }
-                    .padding(.top, 6)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.top, boardBottom + 24)
             }
+            Text(chosen.name)
+                .font(.subheadline.weight(.medium))
+                .opacity(0.6)
+            Text("setup.skin.hint")
+                .font(.footnote.weight(.medium))
+                .opacity(0.45)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 32)
+            next("setup.start", enabled: true) {
+                withAnimation(Motion.camera) {
+                    if let choice = skinDraft { budget.choose(choice) }
+                    budget.adopt(plan)
+                    skinDraft = nil
+                }
+            }
+            .padding(.top, roomy ? 6 : 3)
         }
-        .sensoryFeedback(.selection, trigger: skinDraft)
+        .padding(.top, roomy ? 24 : 14)
     }
 
     @ViewBuilder private func chip(_ choice: SkinChoice) -> some View {
         switch choice {
-        case .fixed(let id): TokenView(skin: Skins.skin(id), size: 28)
+        case .fixed(let id): TokenView(skin: Skins.skin(id), size: 30)
         case .daily: Image(systemName: "shuffle").font(.system(size: 16, weight: .semibold))
         }
     }

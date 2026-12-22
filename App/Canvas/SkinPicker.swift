@@ -12,6 +12,14 @@ import SwiftUI
 struct SkinPicker: View {
     /// 全部可选的样子，按这个顺序排。设置里的小圆按钮也用它。
     static let choices: [SkinChoice] = SkinID.allCases.map { .fixed($0) } + [.daily]
+    /// 卡片上离 `current` 那张从近到远的皮肤，不算它自己。一打开看得到的先是挨着的，照片也从它们读起。
+    static func nearest(to current: SkinChoice) -> [SkinID] {
+        let here = choices.firstIndex(of: current) ?? 0
+        return choices.indices.sorted { abs($0 - here) < abs($1 - here) }.compactMap { index in
+            guard index != here, case .fixed(let id) = choices[index] else { return nil }
+            return id
+        }
+    }
 
     var current: SkinChoice
     var today: Day

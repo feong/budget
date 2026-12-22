@@ -3,7 +3,8 @@ import BiteCore
 import BiteSkins
 import SwiftUI
 
-/// 把皮肤导出成图片：`swift run SkinSheet <输出文件夹> [放大几倍] [只要哪几种皮肤…]`；`swift run SkinSheet icon <输出文件夹>` 画 App 图标。
+/// 把皮肤导出成图片：`swift run SkinSheet <输出文件夹> [放大几倍] [只要哪几种皮肤…]`；`swift run SkinSheet icon <输出文件夹>` 画 App 图标；
+/// `swift run SkinSheet open <输出文件夹> <皮肤> [几份] [从百分之几] [到百分之几]` 画盖子从盖着到打开的十二步。
 struct Sheet: View {
     var skin: any Skin
     var scheme: ColorScheme
@@ -55,6 +56,39 @@ struct Sheet: View {
     }
 }
 
+/// 盖子从盖着到打开的十二步，看中间有没有露馅。
+struct Opening: View {
+    var skin: any Skin
+    var count: Int
+    var range: ClosedRange<Double>
+    var scheme: ColorScheme
+
+    var body: some View {
+        VStack(spacing: 10) {
+            ForEach(0..<2, id: \.self) { row in
+                HStack(spacing: 10) {
+                    ForEach(0..<6, id: \.self) { column in
+                        let opened = range.lowerBound + (range.upperBound - range.lowerBound) * Double(row * 6 + column) / 11
+                        VStack(spacing: 2) {
+                            step(opened)
+                            Text("\(Int(opened * 100))%").font(.system(size: 14, weight: .semibold, design: .rounded)).foregroundStyle(skin.palette.ink(scheme))
+                        }
+                    }
+                }
+            }
+        }
+        .padding(20)
+        .background(skin.palette.backdrop(scheme))
+        .environment(\.colorScheme, scheme)
+    }
+
+    private func step(_ opened: Double) -> some View {
+        var board = Board(skin: skin, count: count, spent: [], size: 280, closed: true)
+        board.opened = opened
+        return board
+    }
+}
+
 /// App 图标：照片的橘子切成 8 瓣、吃掉一瓣，摆在今天画面的底色正中，1024 × 1024（12-19 换掉原来 Pillow 画的平面橘子）。
 /// 深色那版是晚上的样子（底色深，橘子照着月光）。着色那版由 `Design/AppIcon/make_icon.py` 把深色那版转成灰的。
 struct Icon: View {
@@ -88,6 +122,19 @@ if words.first == "icon" {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     try write(Icon(scheme: .light), scale: 1, to: folder.appending(path: "AppIcon.png"))
     try write(Icon(scheme: .dark), scale: 1, to: folder.appending(path: "AppIcon-Dark.png"))
+    exit(0)
+}
+// `swift run SkinSheet open <输出文件夹> <皮肤> [几份] [从百分之几] [到百分之几]`：盖子打开的十二步，浅色、深色各一张。
+if words.first == "open" {
+    words = words.dropFirst()
+    let folder = URL(fileURLWithPath: words.first ?? "sheets", isDirectory: true)
+    guard let id = words.dropFirst().first.flatMap(SkinID.init) else { fatalError("Which skin?") }
+    let numbers = words.dropFirst(2).compactMap(Double.init), count = numbers.first.map { Int($0) } ?? 6
+    let range = numbers.count > 2 ? numbers[1] / 100...numbers[2] / 100 : 0...1
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    for (scheme, name) in [(ColorScheme.light, "light"), (.dark, "dark")] {
+        try write(Opening(skin: Skins.skin(id), count: count, range: range, scheme: scheme), scale: 1, to: folder.appending(path: "\(id.rawValue)-open-\(count)-\(name).png"))
+    }
     exit(0)
 }
 let folder = URL(fileURLWithPath: words.first ?? "sheets", isDirectory: true)

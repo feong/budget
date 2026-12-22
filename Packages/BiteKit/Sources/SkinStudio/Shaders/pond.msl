@@ -1,0 +1,218 @@
+// 存放处里养鱼的池塘，从正上方看：一圈石头围着一汪水，石头缝里长着青苔，水底铺着卵石，水上漂着睡莲。
+// 标志位 2 是池塘，4 是桌面，64 是漂着的几片叶子和一朵莲花，128 是盖在入水口上的那片大叶子。
+// spots 一块石头一个：xy 在哪，z 转了多少，w 多大；一共 count 块。c、d 是池塘的中心，a、b 是水面的半宽、半高，e 是角上圆弧的半径。
+#define CEILING (s.flags & 192 ? 30.0f : 18.0f)
+#define STRIDE 0.75f
+
+constant float DESK = -7, BED = -30;
+
+/// 离岸多远，水里是负的。不是正圆，弯弯扭扭。和 `Assignments.shore` 一样。
+static float shore(float2 p, constant Shot &s) {
+    float a = atan2(p.y, p.x);
+    return box2(p, float2(s.a, s.b), s.e) - 3.6f * sin(a * 2 + 0.7f) - 2.8f * sin(a * 3 + 2.1f) - 1.4f * sin(a * 5 + 4.4f);
+}
+
+/// 水面的波聚成的光网，和盆里的一样。
+static float net(float2 p) {
+    p += (float2(noise3(float3(p / 31, 3)), noise3(float3(p / 31, 8))) - 0.5f) * 26;
+    Cells a = cells(p / 33, 0.85f), b = cells(turn(p, 0.9f) / 24 + 5.3f, 0.85f);
+    float one = 1 - smoothstep(0.0f, 0.30f, a.next - a.near), two = 1 - smoothstep(0.0f, 0.26f, b.next - b.near);
+    return pow(one, 2.4f) * 0.8f + pow(two, 2.4f) * 0.45f + 0.35f * one * two;
+}
+
+// MARK: 石头、泥、水底
+
+/// 一块磨圆了的石头：面大块大块地平，棱是圆的。
+static float rock(float3 p, float4 c, float odd) {
+    float3 q = p - float3(c.xy, -4), h = hash33(float3(odd, 3.1f, 7.7f));
+    q.xy = turn(q.xy, -c.z);
+    float3 r = c.w * float3(1.02f, mix(0.66f, 0.80f, h.x), mix(0.64f, 0.84f, h.y));
+    float d = ellipsoid(q, r);
+    if (d > 7) return d - 3;
+    d = smax(d, dot(q, normalize(float3(h.x - 0.5f, h.z - 0.5f, 1.6f))) - r.z * mix(0.60f, 0.78f, h.z), 5);
+    d = smax(d, dot(q, normalize(float3(h.y - 0.5f, h.x > 0.5f ? 1.0f : -1.0f, 0.55f))) - r.y * 0.78f, 5);
+    float near = 1 - smoothstep(1.0f, 7.0f, abs(d));
+    d += near * (2.0f * (noise3(q / 9 + odd * 5) - 0.5f) + 0.6f * (noise3(q / 3.2f + odd) - 0.5f) + 0.16f * (noise3(q / 0.9f) - 0.5f));
+    return d * 0.85f;
+}
+
+static float rocks(float3 p, constant Shot &s, constant float4 *spots, thread int &mine) {
+    float best = 1e5f;
+    mine = 0;
+    for (int i = 0; i < s.count; i++) {
+        float far = length(p - float3(spots[i].xy, -4)) - spots[i].w * 1.05f;
+        float d = far > 7 ? far - 3 : rock(p, spots[i], i * 1.37f + 0.4f);
+        if (d < best) { best = d; mine = i; }
+    }
+    return best;
+}
+
+/// 石头底下和缝里的泥，长满青苔。往里直着下到水底，往外慢慢低到桌面底下去，边是毛的，不是一刀切齐。
+static float soil(float3 p, float edge) {
+    float high = -3.0f + 2.6f * (noise3(float3(p.xy / 7, 1)) - 0.5f) + 1.1f * (noise3(float3(p.xy / 2.2f, 5)) - 0.5f) - 8 * smoothstep(7.0f, 17.0f, edge);
+    return max(max(-1 - edge, (p.z - high) * 0.5f), edge - 24);
+}
+
+/// 水底的卵石。
+static float bed(float3 p, thread Cells &c) {
+    c = cells(p.xy / 9, 0.75f);
+    float dome = sqrt(max(1 - c.near * c.near / 0.40f, 0.0f));
+    return (p.z - BED - 1.3f * dome - 1.2f * noise3(float3(p.xy / 30, 2))) * 0.6f;
+}
+
+// MARK: 睡莲
+
+struct Pad { float rim, high, vein, r; int id; };
+constant int PADS = 6;
+/// 每片在哪、多大、缺口朝哪边。最后一片是盖在入水口上的。
+constant float4 PAD[PADS] = { float4(-70, -78, 26, 0.7f), float4(-30, -106, 18, 2.4f), float4(80, -58, 21, -2.6f),
+                              float4(-88, 34, 16, 1.2f), float4(78, 84, 18, 3.6f), float4(0, 104, 31, -1.15f) };
+
+/// 一片睡莲叶：圆的，有一道缺口，脉从缺口那头往外放，边稍稍翘起来。
+static float pad(float3 p, int id, thread Pad &mine) {
+    float4 c = PAD[id];
+    float2 q = p.xy - c.xy;
+    float r = length(q), a = atan2(q.y, q.x) - c.w;
+    a -= 2 * PI * round(a / (2 * PI));
+    float far = max(r - c.z * 1.04f, p.z - 6);
+    if (far > 4) return far - 1;
+    mine.id = id;
+    mine.r = r;
+    float rim = r - c.z * (1 + 0.020f * sin(a * 5 + c.w * 7) + 0.012f * sin(a * 9 + c.w));
+    // 缺口：两边直直地通到叶子中间。
+    mine.rim = max(rim, 0.5f + r * sin(clamp(0.14f - abs(a), -1.2f, 1.2f)));
+    const float veins = 13;
+    float at = a / (2 * PI) * veins + 0.5f, near = abs(fract(at) - 0.5f) * 2, off = (1 - near) * r * PI / veins;
+    mine.vein = exp(-off * off / 0.7f) * smoothstep(1.0f, 0.75f, r / c.z);
+    mine.high = 1.5f + 2.0f * smoothstep(0.72f, 1.0f, r / c.z) * (0.55f + 0.45f * sin(a * 3 + c.w)) + 0.45f * mine.vein
+        + 0.9f * (1 - pow(near, 2.4f)) * smoothstep(2.0f, 12.0f, r) + 0.5f * (noise3(float3(q / 9, id)) - 0.5f);
+    return roundmax(mine.rim * 0.85f, (abs(p.z - mine.high) - 0.6f) * 0.62f, 0.5f);
+}
+
+struct Bloom { float d, t; int part; };   // part：0 花瓣，1 花心
+/// 一朵莲花：三圈尖尖的花瓣，外圈摊开，里圈立着，正中一团黄的。
+static Bloom bloom(float3 p) {
+    float3 q = p - float3(-49, -80, 3.2f);
+    float far = length(q) - 23;
+    if (far > 5) return { far, 0, 0 };
+    Bloom best = { ellipsoid(q - float3(0, 0, 3.2f), float3(3.8f, 3.8f, 3.4f)) - 0.5f * noise3(q * 1.6f), 0, 1 };
+    float round_ = atan2(q.y, q.x);
+    for (int ring = 0; ring < 3; ring++) {
+        int n = ring == 0 ? 9 : ring == 1 ? 8 : 6;
+        float long_ = ring == 0 ? 20 : ring == 1 ? 16.5f : 11.5f, up = ring == 0 ? 0.24f : ring == 1 ? 0.58f : 1.0f, each = 2 * PI / n, off = ring * 0.41f;
+        float middle = round((round_ - off) / each);
+        for (int step = -1; step <= 1; step++) {
+            float2 v = turn(q.xy, -((middle + step) * each + off));
+            float2 w = turn(float2(v.x, q.z), -up);
+            float t = saturate(w.x / long_), half_ = long_ * 0.27f * sqrt(max(sin(PI * min(0.10f + 0.90f * pow(t, 0.85f), 1.0f)), 0.0f));
+            // 花瓣是一只小勺子，尖往里收。
+            float cup = 0.05f * v.y * v.y + 2.6f * t * t - 1.4f * sin(PI * t);
+            float edge = max(max(abs(v.y) - half_, w.x - long_), -w.x) * 0.7f;
+            float d = roundmax(edge, (abs(w.y - cup) - 0.42f) * 0.62f, 0.4f);
+            if (d < best.d) best = { d, t, 0 };
+        }
+    }
+    return best;
+}
+
+/// 漂着的都在这里。`lid` 是要入水口上那片，还是别的。
+static float afloat(float3 p, constant Shot &s, thread Pad &mine, thread Bloom &flower) {
+    float best = 1e5f;
+    flower = { 1e5f, 0, 0 };
+    for (int k = 0; k < PADS; k++) {
+        if (!(s.flags & (k == PADS - 1 ? 128 : 64))) continue;
+        Pad one;
+        float d = pad(p, k, one);
+        if (d < best) { best = d; mine = one; }
+    }
+    if (s.flags & 64) { flower = bloom(p); best = min(best, flower.d); }
+    return best;
+}
+
+// MARK: 场景
+
+static float scene(float3 p, constant Shot &s, constant float4 *spots) {
+    p.xy -= float2(s.c, s.d);
+    float d = 1e5f, edge = shore(p.xy, s) * 0.8f;
+    int mine = 0;
+    Cells c;
+    if (s.flags & 2) d = min(min(rocks(p, s, spots, mine), soil(p, edge)), max(bed(p, c), edge - 3));
+    if (s.flags & 4) d = min(d, max(p.z - DESK, -(edge - 10)));
+    if (s.flags & 192) { Pad leaf; Bloom flower; d = min(d, afloat(p, s, leaf, flower)); }
+    return d;
+}
+
+static Matter look(float3 p, float3 n, constant Shot &s, constant float4 *spots) {
+    Matter m;
+    p.xy -= float2(s.c, s.d);
+    float edge = shore(p.xy, s) * 0.8f;
+    int mine = 0;
+    Cells c;
+    Pad leaf;
+    Bloom flower = { 1e5f, 0, 0 };
+    float stone = 1e5f, mud = 1e5f, floor_ = 1e5f, green = 1e5f;
+    if (s.flags & 2) { stone = rocks(p, s, spots, mine); mud = soil(p, edge); floor_ = max(bed(p, c), edge - 3); }
+    if (s.flags & 192) green = afloat(p, s, leaf, flower);
+    float all_ = min(min(stone, mud), min(floor_, green));
+    if (s.flags & 4 && max(p.z - DESK, -(edge - 10)) < all_) { m.layer = 3; m.color = 0.8f; m.spec = 0; return m; }
+    if (all_ == green) {
+        m.layer = 1;
+        if (flower.d <= green) {
+            m.kind = FLESH;
+            m.color = flower.part == 1 ? mix(hex(0xD9A21E), hex(0xF4CF45), noise3(p * 1.7f))
+                                       : mix(hex(0xF6E4EA), hex(0xE77CA9), smoothstep(0.30f, 1.0f, flower.t));
+            m.reach = float3(0.9f, 0.6f, 0.7f);
+            m.rough = 0.5f;
+            m.spec = 0.03f;
+            return m;
+        }
+        float h = hash11(leaf.id * 3.3f + 0.7f), size = PAD[leaf.id].z;
+        m.color = mix(mix(hex(0x3F7A47), hex(0x5E9150), h), hex(0x86A95A), 0.45f * smoothstep(0.35f, 0.75f, fbm(float3(p.xy / 12, h * 9), 3)));
+        m.color = mix(m.color, hex(0xB9D08C), saturate(leaf.vein) * 0.42f);
+        m.color = mix(m.color, hex(0x9A6A45), smoothstep(size * 0.86f, size * 1.02f, leaf.r) * 0.45f);
+        m.rough = 0.42f;
+        m.spec = 0.04f;
+        return m;
+    }
+    m.layer = 2;
+    bool under = p.z < 0 && edge < 2;
+    float wet = under ? 1 : smoothstep(6.0f, 0.5f, edge) * smoothstep(5.0f, 0.0f, p.z);
+    if (all_ == stone) {
+        float h = hash11(mine * 2.9f + 0.3f), warm = hash11(mine * 5.1f + 1.9f);
+        float3 q = p + mine * 7.7f;
+        m.color = mix(mix(hex(0x8D9190), hex(0x62696B), h), hex(0x9A9080), warm > 0.6f ? 0.7f : 0.15f);
+        m.color *= mix(0.78f, 1.18f, fbm(q / 7, 4));
+        // 花岗岩里一粒粒深的、浅的。
+        float speck = noise3(q * 1.5f);
+        m.color = mix(m.color, hex(0x3C4244), smoothstep(0.68f, 0.78f, speck) * 0.55f);
+        m.color = mix(m.color, hex(0xC9CBC4), smoothstep(0.30f, 0.22f, speck) * 0.40f);
+        // 青苔从石头脚下往上爬，背光的一边多。
+        float moss = smoothstep(0.50f, 0.64f, fbm(q / 11 + 3, 3) + 0.10f * (n.x - n.y) - 0.022f * (p.z - 1)) * smoothstep(-3.0f, 1.0f, p.z);
+        m.color = mix(m.color, mix(hex(0x56722C), hex(0x8BA046), noise3(q * 0.9f)), moss * 0.9f);
+        m.rough = mix(0.62f, 0.95f, moss);
+        m.spec = 0.03f;
+    } else if (all_ == mud) {
+        m.color = mix(hex(0x47601F), hex(0x86993F), fbm(p / 4, 3)) * mix(0.75f, 1.1f, noise3(p * 1.3f));
+        m.rough = 0.95f;
+        m.spec = 0.02f;
+    } else {
+        float h = hash12(c.id + 0.7f);
+        m.color = mix(hex(0xA9BDB0), hex(0x8FAAA3), h) * mix(0.92f, 1.06f, noise3(float3(p.xy / 2.4f, h * 9)));
+        m.color *= mix(1.0f, 0.84f, smoothstep(0.42f, 0.66f, c.near));
+        m.rough = 1;
+        m.spec = 0;
+    }
+    if (wet > 0) {
+        m.color *= mix(1.0f, 0.62f, under ? 0.35f : wet);
+        m.rough = mix(m.rough, 0.22f, under ? 0.0f : wet * 0.8f);
+    }
+    if (under) {
+        // 隔着水看：越深越染上水的颜色，光网照着的地方亮。
+        float bright = net(p.xy);
+        m.color = mix(m.color, hex(0x5A9A97), saturate(-p.z / 44));
+        m.color = mix(m.color * 0.88f, hex(0xE9FBF2), 0.20f * bright);
+        m.rough = 1;
+        m.spec = 0;
+    }
+    return m;
+}

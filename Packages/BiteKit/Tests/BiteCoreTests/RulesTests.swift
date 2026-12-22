@@ -365,14 +365,20 @@ let now = Date(timeIntervalSince1970: 1_797_000_000)
             #expect(skin != SkinChoice.daily.skin(on: day + 1), "\(day)")
             seen[skin, default: 0] += 1
         }
+        // 加了新皮肤却没让它一起轮（`SkinChoice.eras`），这里会少一种。
         #expect(seen.count == SkinID.allCases.count)
-        #expect(seen.values.min()! > 300)
+        #expect(seen.values.min()! > 200)
     }
 
     /// 换版本后同一天的皮肤不能变，否则 App 和还没刷新的小组件会对不上。
     @Test func dailySkinIsStable() {
         let week = (0..<6).map { SkinChoice.daily.skin(on: Day(2026, 12, 16) + $0).rawValue }
         #expect(week == ["pomegranate", "blueberry", "orange", "strawberry", "cash", "strawberry"])
+        // 12 月 24 日起多了三种，九天一轮。之前的日子不变。
+        let later = (0..<9).map { SkinChoice.daily.skin(on: Day(2026, 12, 24) + $0).rawValue }
+        #expect(later == ["koi", "sheep", "strawberry", "chocolate", "blueberry", "flower", "cash", "pomegranate", "orange"])
+        #expect(Set(later).count == 9)
+        #expect(SkinChoice.daily.skin(on: Day(2026, 12, 23)) != SkinChoice.daily.skin(on: Day(2026, 12, 24)))
         #expect(SkinChoice.fixed(.cash).skin(on: Day(2026, 12, 16)) == .cash)
     }
 }

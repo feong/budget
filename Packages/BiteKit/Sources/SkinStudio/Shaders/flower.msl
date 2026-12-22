@@ -1,0 +1,307 @@
+// 一朵摊在桌上的波斯菊，从正上方看。一份是一片花瓣：薄薄一层，透光，靠花心颜色深，往外淡，瓣尖有几个浅齿，面上几道顺着长的褶。
+// 底下是花萼，每片花瓣底下垫着一片绿的，摘掉哪片就露出哪片；正中是一团黄的花心，压着花瓣的根。
+// 标志位 1 是花瓣，2 是花萼，4 是桌面，8 是还没开的花苞，16 是花心；32 是拍花心用的：花瓣算底下的。
+// count 是几片，variant 是只要第几片（从 1 数），0 是全都要。g 是 1 时单独一片躺在桌上（存放处里用的）。
+#define CEILING (s.flags & 8 ? 84.0f : 36.0f)
+#define STRIDE 0.75f
+
+constant float TABLE = -14, TIP = 150, ROOT = 12;
+/// 一片花瓣最宽的地方一半有多宽，3 到 10 片。和 `FlowerSkin.wide` 一样。
+constant float WIDE[8] = { 78, 76, 69, 61, 54, 48.5f, 43.5f, 39.5f };
+
+// MARK: 花瓣
+
+/// 在一片花瓣自己的坐标里：离轮廓多远（里面是负的），这里的瓣面多高，从根到尖走了几成，从一边到另一边（-1…1）。
+struct Petal { float edge, high, t, x; };
+
+/// `q` 的 x 从花心往瓣尖，y 往旁边。`odd` 让每一片都不一样。
+static Petal petal(float2 q, float wide, float odd) {
+    float3 r = hash33(float3(odd, 5.3f, 1.7f)), l = hash33(float3(odd, 11.9f, 7.1f));
+    float tip = TIP - 5 * r.x, t = saturate((q.x - ROOT) / (tip - ROOT));
+    // 整片轻轻弯向一边。
+    float v = q.y - (r.y - 0.5f) * 9 * sin(t * 2.6f);
+    float half_ = wide * (0.20f + 0.80f * sin(PI / 2 * min(t / 0.62f, 1.0f))) * (1 - 0.05f * smoothstep(0.62f, 1.0f, t));
+    float side = abs(v) - half_;
+    // 瓣尖：两边圆下去，中间两道浅口，分成三个齿。
+    float across = v / wide;
+    float notch = 0;
+    for (int k = 0; k < 2; k++) {
+        float at = (k ? 0.30f : -0.30f) + (l[k] - 0.5f) * 0.14f;
+        notch += mix(4.0f, 9.0f, r[k]) * exp(-pow((across - at) / 0.13f, 2.0f));
+    }
+    float far = q.x - (tip - wide * 0.36f * pow(abs(across), 2.3f) - notch + 2.0f * (noise3(float3(v / 9, odd, 3)) - 0.5f));
+    Petal c;
+    c.edge = max(roundmax(side, far, wide * 0.30f), ROOT + 3 - q.x) * 0.8f;
+    c.t = t;
+    c.x = v / max(half_, 1.0f);
+    float x = clamp(c.x, -1.3f, 1.3f);
+    // 从花心抬起来，中段最高，瓣尖垂下去；两边翘起一点，中间两三道顺着长的褶。
+    float high = 3 + (12 + 3 * l.x) * sin(PI * pow(t, 0.78f)) - (7 + 5 * l.z) * t * t;
+    high += (2.0f + 3.5f * r.z) * x * x * smoothstep(0.05f, 0.55f, t);
+    high += (1.7f + 0.8f * l.y) * cos(x * 6.6f + (r.x - 0.5f) * 1.2f) * smoothstep(0.04f, 0.40f, t) * (1 - 0.35f * t);
+    // 靠外沿不平，像薄绸子。
+    high += 3.4f * (noise3(float3(q / 21, odd * 1.3f)) - 0.5f) * smoothstep(0.35f, 1.0f, t);
+    high += 0.10f * cos(x * 42 + 3 * noise3(float3(q / 16, odd))) * smoothstep(0.02f, 0.2f, t);
+    c.high = high;
+    return c;
+}
+
+/// 一片花瓣到 `p` 多远。
+static float blade(float3 p, Petal c) {
+    float thick = 0.55f - 0.15f * c.t;
+    float sheet = (abs(p.z - c.high) - thick) * 0.86f;
+    return roundmax(c.edge, sheet, 0.5f);
+}
+
+/// 转到第 `k` 片自己的方向。第一片朝上，顺时针数，和皮肤里的落点一样。
+static float2 facing(float2 p, int k, int n) { return turn(p, 2 * PI * k / n - PI / 2); }
+
+static float odd(int k, constant Shot &s) { return k * 1.73f + s.count * 0.37f + 0.6f; }
+
+/// 躺在桌上的一片（存放处里的）：从花上摘下来，缩小，转一个方向，每片卷得都不一样。
+constant float SMALL = 0.40f;
+static float3 loose(float3 p, constant Shot &s) {
+    float3 r = hash33(float3(s.variant * 3.1f, 2.2f, 8.8f));
+    p.xy = turn(p.xy, r.x * 6.28f);
+    p.yz = turn(p.yz, (r.y - 0.5f) * 0.8f);
+    p.xz = turn(p.xz, (r.z - 0.5f) * 0.7f);
+    return p / SMALL + float3(86, 0, 6);
+}
+
+static float petals(float3 p, constant Shot &s, thread Petal &mine) {
+    if (s.g > 0) {
+        mine = petal(loose(p, s).xy, 54, s.variant * 2.3f + 40);
+        return blade(loose(p, s), mine) * SMALL;
+    }
+    if (p.z > 34) return p.z - 30;
+    float far = length(p.xy) - TIP - 3;
+    if (far > 6) return far;
+    float wide = WIDE[clamp(s.count - 3, 0, 7)], best = 1e5f;
+    if (s.variant > 0) {
+        mine = petal(facing(p.xy, s.variant - 1, s.count), wide, odd(s.variant - 1, s));
+        return blade(p, mine);
+    }
+    // 朝这个方向的一片，和两边挨着的。
+    float a = (PI / 2 - atan2(p.y, p.x)) * s.count / (2 * PI);
+    int near = int(round(a));
+    for (int step = -1; step <= 1; step++) {
+        int k = (near + step + 2 * s.count) % s.count;
+        Petal c = petal(facing(p.xy, k, s.count), wide, odd(k, s));
+        float d = blade(p, c);
+        if (d < best) { best = d; mine = c; }
+    }
+    return best;
+}
+
+// MARK: 花萼和花心
+
+/// 一片萼：柳叶形，中间一道脉，两边往上收一点。`long_` 是它的尖离花心多远。
+static float sepal(float3 p, float2 q, float long_, float wide, float odd, thread float &t, thread float &x) {
+    float3 r = hash33(float3(odd, 3.7f, 9.1f));
+    long_ -= 7 * r.x;
+    t = saturate((q.x - 6) / (long_ - 6));
+    float v = q.y - (r.y - 0.5f) * 8 * sin(t * 2.4f), half_ = wide * pow(1 - t, 0.72f) * (0.72f + 1.35f * t);
+    x = v / max(half_, 1.0f);
+    // 只往外长。不拦住的话，式子在花心另一边还会伸出去一截。
+    float edge = max(roundmax(abs(v) - half_, q.x - long_, 1.5f), 2 - q.x) * 0.72f;
+    float high = 1.5f + (3.5f + 2 * r.z) * sin(PI * pow(t, 0.8f)) - 11 * t * t + 2.2f * pow(min(abs(x), 1.2f), 1.6f) + 0.7f * exp(-v * v / 2.2f);
+    high += 1.5f * (noise3(float3(q / 13, odd)) - 0.5f);
+    return roundmax(edge, (abs(p.z - high) - 0.8f) * 0.82f, 0.6f);
+}
+
+static float calyx(float3 p, constant Shot &s, thread float &t, thread float &x) {
+    if (p.z > 16) return p.z - 12;
+    float far = length(p.xy) - 98;
+    if (far > 6) return far;
+    float wide = mix(20.0f, 11.5f, saturate((s.count - 3) / 7.0f));
+    float a = (PI / 2 - atan2(p.y, p.x)) * s.count / (2 * PI);
+    int near = int(round(a));
+    float d = ellipsoid(p - float3(0, 0, -5), float3(27, 27, 8.5f));
+    t = -1;
+    for (int step = -1; step <= 1; step++) {
+        int k = (near + step + 2 * s.count) % s.count;
+        float tt = 0, xx = 0, one = sepal(p, facing(p.xy, k, s.count), 96, wide, k * 2.9f + s.count, tt, xx);
+        if (one < d) { d = one; t = tt; x = xx; }
+    }
+    return d;
+}
+
+constant int FLORETS = 210;
+constant float HEART = 24, GOLDEN = 2.3999632f;
+/// 花心：一粒粒小管花从里往外盘着长，中间的还是闭着的小鼓包，外面的开了，顶着花粉。`mine` 是第几粒，`up` 是离这粒的根多高。
+static float heart(float3 p, thread int &mine, thread float &up) {
+    float far = length(p - float3(0, 0, 4)) - 32;
+    mine = -1;
+    up = 0;
+    if (far > 4) return far;
+    float r = length(p.xy);
+    float best = ellipsoid(p - float3(0, 0, 1), float3(HEART + 1, HEART + 1, 11.5f));
+    if (best > 9) return best - 6;
+    // 编号只跟离正中多远有关，差不多远的几十粒里挑挨着的。
+    int here = int(min(r * r / (HEART * HEART), 1.0f) * FLORETS), from = max(here - 44, 0), to = min(here + 44, FLORETS);
+    float2 way2 = float2(cos(from * GOLDEN), sin(from * GOLDEN));
+    const float2 step_ = float2(cos(GOLDEN), sin(GOLDEN));
+    for (int k = from; k < to; k++, way2 = float2(way2.x * step_.x - way2.y * step_.y, way2.x * step_.y + way2.y * step_.x)) {
+        float u = (k + 0.5f) / FLORETS, out = HEART * sqrt(u);
+        if (distance_squared(p.xy, way2 * out) > 30) continue;
+        float h = hash11(k * 0.71f + 0.3f);
+        float3 way = normalize(float3(way2 * out * 0.030f, 1));
+        float3 root = float3(way2 * out, 1 + 11.5f * sqrt(max(1 - out * out / ((HEART + 1) * (HEART + 1)), 0.0f)));
+        float open = smoothstep(0.30f, 0.70f, u), tall = mix(0.4f, 2.4f, open) * mix(0.6f, 1.3f, h), fat = mix(1.25f, 0.95f, open);
+        float3 q = p - root;
+        // 开了的顶上张开，像小杯子口。
+        float d = smin(capsule(q, float3(0), way * tall, fat), length(q - way * (tall + 0.5f)) - mix(1.35f, 1.5f, open) * mix(0.85f, 1.12f, h), 0.7f);
+        if (d < best) { best = d; mine = k; up = dot(q, way); }
+    }
+    return best;
+}
+
+// MARK: 花苞
+
+constant int FOLDS = 8;
+constant float BUD = 108;
+/// 花瓣边顺着一条螺线旋到正中：离中心 `r` 的地方转过了多少。
+static float spin(float r) { return 2.5f * pow(max(1 - r / BUD, 0.0f), 1.25f); }
+
+struct Fold { float d; float in_; int id; };   // 多远；离这一片的边多远（往里是正的）；是哪一片
+/// 花苞：八片花瓣一片压着一片拧在一起，每片的一条边压在前一片上面，另一条边掖在后一片底下。
+static Fold bud(float3 p) {
+    float r = length(p.xy);
+    float3 c = p - float3(0, 0, 0);
+    float ball = ellipsoid(c, float3(BUD, BUD, 62));
+    if (ball > 14) return { ball - 8, 0, 0 };
+    const float each = 2 * PI / FOLDS;
+    Fold best = { ball + 2.2f, 60, 0 };
+    float a = atan2(p.y, p.x) + spin(r) + 0.05f * (noise3(float3(p.xy / 15, 2)) - 0.5f) * 2;
+    float slope = 2.5f * 1.25f / BUD * pow(max(1 - r / BUD, 0.0f), 0.25f), run = r / sqrt(1 + r * r * slope * slope);
+    float at = a / each, base = floor(at), f = at - base;
+    for (int step = -1; step <= 1; step++) {
+        // 这一片从 `base + step` 这条边开始。
+        float in_ = (f - step) * each * run;
+        int id = ((int(base) + step) % FOLDS + FOLDS) % FOLDS;
+        float h = hash11(id * 1.9f + 0.7f);
+        float lift = (5.6f + 1.8f * h) * exp(-max(in_, 0.0f) / (11 + 0.13f * r)) * smoothstep(2.0f, 24.0f, r);
+        // 瓣面上顺着长的浅褶。
+        lift += 0.7f * cos(in_ * 0.36f + h * 6) * smoothstep(10.0f, 40.0f, r) * smoothstep(2.0f, 14.0f, in_);
+        lift += 0.10f * cos(in_ * 2.1f + 3 * noise3(float3(p.xy / 14, h * 7))) * smoothstep(8.0f, 24.0f, r);
+        // 薄薄一片，掀起来的边底下是空的。
+        const float thick = 0.8f;
+        float d = roundmax(abs(ball * 0.92f - lift + thick) - thick, -in_, 0.7f) * 0.8f;
+        if (d < best.d) best = { d, in_, id };
+    }
+    return best;
+}
+
+/// 托着花苞的萼，尖在四周露出来。
+static float clasp(float3 p, thread float &t, thread float &x) {
+    float far = max(length(p.xy) - 141, p.z - 26);
+    if (far > 6) return far;
+    const int n = 8;
+    int near = int(round((PI / 2 - atan2(p.y, p.x)) * n / (2 * PI) - 0.5f));
+    float d = 1e5f;
+    for (int step = -1; step <= 1; step++) {
+        int k = (near + step + 2 * n) % n;
+        float2 q = turn(p.xy, 2 * PI * (k + 0.5f) / n - PI / 2);
+        float3 r = hash33(float3(k * 2.1f, 1.7f, 4.4f));
+        float long_ = 139 - 9 * r.x, tt = saturate((q.x - 40) / (long_ - 40));
+        float v = q.y - (r.y - 0.5f) * 9 * sin(tt * 2.4f), half_ = 21 * pow(1 - tt, 0.62f) * (0.8f + 0.9f * tt), xx = v / max(half_, 1.0f);
+        float edge = roundmax(abs(v) - half_, q.x - long_, 1.5f) * 0.72f;
+        // 贴着花苞往外伸，尖往上翘一点。
+        float high = -7 + 9 * tt * tt * (0.5f + r.z) + 2.0f * pow(min(abs(xx), 1.2f), 1.6f) + 0.9f * exp(-v * v / 3);
+        float one = roundmax(edge, (abs(p.z - high) - 1.0f) * 0.82f, 0.7f);
+        if (one < d) { d = one; t = tt; x = xx; }
+    }
+    return d;
+}
+
+// MARK: 场景
+
+static float scene(float3 p, constant Shot &s, constant float4 *) {
+    float d = 1e5f, t = 0, x = 0;
+    Petal c;
+    int k = 0;
+    if (s.flags & 1) d = min(d, petals(p, s, c));
+    if (s.flags & 2) d = min(d, calyx(p, s, t, x));
+    if (s.flags & 16) d = min(d, heart(p, k, t));
+    if (s.flags & 8) d = min(d, bud(p).d);
+    if ((s.flags & 72) == 8) d = min(d, clasp(p, t, x));
+    if (s.flags & 4) d = min(d, p.z - TABLE);
+    return d;
+}
+
+/// 花瓣的颜色：根上紫红，往外变粉，瓣尖快白了；顺着长的细脉深一点。`x` 从一边到另一边。
+static float3 pink(float t, float x, float odd, float3 p) {
+    float3 c = mix(hex(0xA00A55), hex(0xD22B80), smoothstep(0.08f, 0.42f, t));
+    c = mix(c, hex(0xE560A2), smoothstep(0.40f, 0.95f, t) * 0.9f);
+    float vein = pow(0.5f + 0.5f * cos(x * 30 + 2.4f * (noise3(float3(p.xy / 14, odd)) - 0.5f)), 7.0f);
+    c = mix(c, c * float3(0.88f, 0.42f, 0.66f), vein * 0.75f * (1 - smoothstep(0.72f, 1.0f, t)));
+    return c * mix(0.94f, 1.05f, noise3(p * 0.35f + odd));
+}
+
+static Matter look(float3 p, float3 n, constant Shot &s, constant float4 *) {
+    Matter m;
+    Petal c;
+    int k = 0;
+    float t = 0, x = 0, tt = 0, xx = 0;
+    float leaf = s.flags & 1 ? petals(p, s, c) : 1e5f, green = s.flags & 2 ? calyx(p, s, t, x) : 1e5f;
+    float up = 0, eye_ = s.flags & 16 ? heart(p, k, up) : 1e5f;
+    Fold fold = { 1e5f, 0, 0 };
+    float under = 1e5f;
+    // 64：只要拧着的花瓣，不要托着它的萼。
+    if (s.flags & 8) { fold = bud(p); if (!(s.flags & 64)) under = clasp(p, tt, xx); }
+    float all_ = min(min(min(leaf, green), eye_), min(fold.d, under));
+    if (s.flags & 4 && p.z - TABLE < all_) { m.layer = 3; m.color = 0.8f; m.spec = 0; return m; }
+    if (all_ == leaf) {
+        m.kind = FLESH;
+        m.layer = s.flags & 32 ? 2 : 1;
+        float o = s.g > 0 ? s.variant * 2.3f + 40 : 1;
+        m.color = pink(c.t, c.x, o, p);
+        m.reach = float3(0.9f, 0.5f, 0.7f) * (s.g > 0 ? SMALL : 1.0f);
+        m.rough = 0.55f;
+        m.spec = 0.03f;
+        m.sheen = float3(0.22f, 0.16f, 0.20f);
+        return m;
+    }
+    if (all_ == eye_) {
+        m.layer = 1;
+        float u = k < 0 ? 0.5f : (k + 0.5f) / FLORETS, h = hash11(k * 0.71f + 0.3f);
+        m.color = mix(hex(0xE3CC3C), hex(0xFFC61C), smoothstep(0.05f, 0.45f, u));
+        m.color = mix(m.color, hex(0xF59A16), smoothstep(0.55f, 1.0f, u) * 0.7f * h);
+        // 根上深，顶上的花粉亮。
+        m.color = mix(hex(0xC9821A), m.color, k < 0 ? 0.0f : smoothstep(-1.2f, 1.0f, up));
+        m.rough = 0.6f;
+        m.spec = 0.03f;
+        m.sheen = float3(0.4f, 0.3f, 0.1f);
+        return m;
+    }
+    if (all_ == fold.d) {
+        m.kind = FLESH;
+        m.layer = 1;
+        float r = length(p.xy) / BUD, h = hash11(fold.id * 1.9f + 0.7f), in_ = max(fold.in_, 0.0f);
+        // 瓣边浅，往里深；越靠中心越深。
+        m.color = mix(hex(0xEE8DB8), hex(0xCF3F87), smoothstep(2.0f, 34.0f, in_) * 0.9f);
+        m.color = mix(m.color, hex(0xA81F63), (1 - smoothstep(0.02f, 0.42f, r)) * 0.55f);
+        m.color = mix(m.color, hex(0xF7BAD4), (1 - smoothstep(0.0f, 4.0f, in_)) * 0.7f);
+        float vein = pow(0.5f + 0.5f * cos(in_ * 1.35f + 2.5f * noise3(float3(p.xy / 12, h * 9))), 6.0f);
+        m.color = mix(m.color, m.color * float3(0.90f, 0.62f, 0.78f), vein * 0.45f * smoothstep(4.0f, 14.0f, in_));
+        m.color *= mix(0.95f, 1.05f, noise3(p * 0.3f));
+        m.reach = float3(1.1f, 0.6f, 0.8f);
+        m.rough = 0.52f;
+        m.spec = 0.03f;
+        m.sheen = float3(0.22f, 0.16f, 0.20f);
+        return m;
+    }
+    // 萼：中间的脉浅，边上带一点紫红。
+    if (all_ == under) { t = tt; x = xx; m.layer = 1; }
+    float grain = fbm(p * 0.22f, 3);
+    m.color = mix(hex(0x34611C), hex(0x5C8A33), grain);
+    if (t >= 0) {
+        m.color = mix(m.color, hex(0x96B866), exp(-x * x * 40) * 0.7f);
+        m.color = mix(m.color, hex(0x8E3F5C), smoothstep(0.72f, 1.05f, abs(x)) * 0.35f + smoothstep(0.75f, 1.0f, t) * 0.3f);
+    } else m.color = mix(m.color, hex(0x9DB368), 0.5f);
+    m.kind = FLESH;
+    m.reach = float3(0.6f, 0.8f, 0.4f);
+    m.rough = 0.48f;
+    m.spec = 0.035f;
+    return m;
+}

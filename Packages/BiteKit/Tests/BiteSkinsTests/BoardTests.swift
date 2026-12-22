@@ -120,7 +120,9 @@ import Testing
         let skin = Skins.skin(id)
         var photos = (0..<count).map { skin.piece($0, of: count) } + [skin.front(count: count)].compactMap { $0 }
         for scheme in [ColorScheme.light, .dark] {
-            photos += [skin.back(count: count, scheme: scheme), skin.cover(count: count, scheme: scheme)?.photo].compactMap { $0 }
+            let cover = skin.cover(count: count, scheme: scheme)
+            photos += [skin.back(count: count, scheme: scheme), cover?.photo].compactMap { $0 }
+            if case .bloom(_, let core)? = cover?.opening { photos.append(core) }
         }
         for photo in photos {
             let image = try #require(Darkroom.photo(photo.cell)), taken = photo.natural.frame
@@ -129,8 +131,8 @@ import Testing
         }
     }
 
-    /// 一个个分开摆的：每一份都在碟子、木板、草地里面，谁也不压着谁。
-    @Test(arguments: [SkinID.blueberry, .strawberry, .sheep], Board.counts) func portionsSitApartInsideTheirHolder(id: SkinID, count: Int) {
+    /// 一个个分开摆的：每一份都在碟子、木板、草地、金箔里面，谁也不压着谁。
+    @Test(arguments: [SkinID.blueberry, .strawberry, .sheep, .chocolate], Board.counts) func portionsSitApartInsideTheirHolder(id: SkinID, count: Int) {
         let skin = Skins.skin(id), holder = skin.back(count: count, scheme: .light).subject
         let bodies = (0..<count).map { skin.piece($0, of: count).subject }
         for (index, body) in bodies.enumerated() {
@@ -148,7 +150,7 @@ import Testing
     }
 
     /// 拿起来的盖子拆成三层：影子留在底下，盖子本身叠上去，要和盖着时的整张照片一样，开始动的那一下才看不出换过。
-    @Test(arguments: [SkinID.orange, .blueberry, .strawberry, .pomegranate], [ColorScheme.light, .dark])
+    @Test(arguments: [SkinID.orange, .blueberry, .strawberry, .pomegranate, .koi, .chocolate], [ColorScheme.light, .dark])
     func aLiftedCoverStartsFromTheSamePicture(id: SkinID, scheme: ColorScheme) throws {
         let cover = try #require(Skins.skin(id).cover(count: 6, scheme: scheme)), photo = try #require(cover.photo)
         #expect(cover.layers.map(\.part) == [.bare, .cast, Cover.shade])
@@ -169,8 +171,9 @@ import Testing
         cells += (0..<count).map { skin.piece($0, of: count).cell } + [skin.cover(count: count, scheme: .light)?.photo?.cell].compactMap { $0 }
         for cell in cells {
             let full = try #require(Darkroom.photo(cell)), small = try #require(Darkroom.photo(cell, scale: 0.3))
-            #expect(abs(Double(small.width) - Double(full.width) * 0.3) <= 1, "\(cell)")
-            #expect(abs(Double(small.height) - Double(full.height) * 0.3) <= 1, "\(cell)")
+            // 长边是凑整的，短边由解码器定，有的照片它只给双数，所以最多差两个像素。画的时候放进固定的框里，看不出来。
+            #expect(abs(Double(small.width) - Double(full.width) * 0.3) < 2, "\(cell)")
+            #expect(abs(Double(small.height) - Double(full.height) * 0.3) < 2, "\(cell)")
             let a = glance(full), b = glance(small)
             // 边上半透明的影子，缩的时候差一点像素就差一点，所以不要求一模一样。格子切歪了、透明的地方没了，差得远比这多。
             #expect(zip(a, b).allSatisfy { abs($0 - $1) < 0.1 }, "\(cell)")
@@ -221,6 +224,7 @@ import Testing
         let room = switch skin.store {
         case .jar: Heap.jar
         case .pen: Heap.pen
+        case .pond: Heap.pond
         case .safe: Heap.safe
         }
         for count in 1...full {
@@ -241,7 +245,7 @@ import Testing
     }
 
     /// 零点结算时落进来的是这一堆最后那几份；快满时只落装得下的，满了一份都不落。
-    @MainActor @Test(arguments: [StoreKind.jar, .pen, .safe]) func onlyWhatFitsFallsIn(kind: StoreKind) {
+    @MainActor @Test(arguments: StoreKind.allCases) func onlyWhatFitsFallsIn(kind: StoreKind) {
         let full = Heap.capacity(kind)
         #expect(Heap.falling(3, into: 10, of: kind) == 7..<10)
         #expect(Heap.falling(12, into: 12, of: kind) == 0..<12)

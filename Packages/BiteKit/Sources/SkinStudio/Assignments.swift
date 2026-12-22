@@ -30,7 +30,7 @@ import SwiftUI
         self.care = care
     }
 
-    var all: [Assignment] { orange + blueberry + strawberry + pomegranate + sheep + cash + jar + pen + safe }
+    var all: [Assignment] { orange + blueberry + strawberry + pomegranate + sheep + cash + flower + koi + chocolate + jar + pen + pond + safe }
 
     // MARK: 怎么拍
 
@@ -86,22 +86,25 @@ import SwiftUI
 
     /// 一份，连同它落在容器上的影子。`flags` 是容器那几样。
     private func piece(_ scene: String, _ photo: Photo, _ shot: Shot, _ spots: [SIMD4<Float>], flags: UInt32 = Part.holder,
-                       adding: UInt32 = Part.piece, scale: Double? = nil, samples: Double = 160, steady: Bool = false) -> () throws -> Print {
+                       adding: UInt32 = Part.piece, scale: Double? = nil, samples: Double = 160, steady: Bool = false,
+                       shade: Float = 1) -> () throws -> Print {
         { [self] in
             let with = try take(scene, photo.frame, flags | adding, shot, spots, scale: scale, samples: samples, steady: steady)
             let without = try take(scene, photo.frame, flags, shot, spots, scale: scale, samples: samples, steady: steady)
-            return Print.piece(with, over: without, rough: scene == "sheep")
+            return Print.piece(with, over: without, rough: scene == "sheep" ? .grass : nil, shade: shade)
         }
     }
 
     /// 存放处里用的单独一份，八个样子排成一条：正方形，东西占中间，`reach` 是它的中心到边有多远。
+    /// `spots` 给每一格要的摆法，不给就是正中一份。
     private func tokens(_ skin: any Skin, _ scene: String, reach: CGFloat, center: CGPoint? = nil, flags: UInt32 = Part.desk, samples: Double = 256,
-                        _ shot: (Int) -> Shot) -> Assignment {
+                        spots: ((Int, CGRect) -> [SIMD4<Float>])? = nil, _ shot: (Int) -> Shot) -> Assignment {
         let side = reach * 2 * TokenView.margin, center = center ?? middle
         let frame = CGRect(x: center.x - side / 2, y: center.y - side / 2, width: side, height: side)
         let cell = skin.token(0)
         return Assignment(file: cell.file, cells: (0..<cell.count).map { index in
-            piece(scene, Photo(cell, of: frame, frame: frame), shot(index), place([middle]), flags: flags, scale: 184 / side, samples: samples)
+            piece(scene, Photo(cell, of: frame, frame: frame), shot(index), spots?(index, frame) ?? place([middle]), flags: flags,
+                  scale: 184 / side, samples: samples)
         })
     }
 
@@ -347,7 +350,7 @@ import SwiftUI
             let (frame, spots) = view(0)
             let grass = try lawn ?? take("sheep", frame, Part.holder, field, spots, samples: 192, steady: true)
             lawn = grass
-            return Print.piece(try stage.develop(film), over: grass, rough: true)
+            return Print.piece(try stage.develop(film), over: grass, rough: .grass)
         }
         let flock = Assignment(file: skin.piece(0, of: most).cell.file, cells: (0..<most).map { index in
             { try finished(try calm(index)) }
@@ -420,6 +423,192 @@ import SwiftUI
         }]
     }
 
+    // MARK: 花
+
+    private var flower: [Assignment] {
+        let skin = Skins.skin(.flower)
+        let petals = Part.piece, calyx = Part.holder, heart: UInt32 = 16, beneath: UInt32 = 32, bald: UInt32 = 64
+        // 花瓣伸得比花萼远，底要拍得比花萼那张大：花瓣和它的影子都落在这一块里。
+        let bed = CGRect(x: 0, y: 0, width: 365, height: 370)
+        var list: [Assignment] = []
+        for count in Board.counts {
+            var shot = Shot()
+            shot.count = Int32(count)
+            let back = skin.back(count: count, scheme: .light)
+            func cut(_ film: Negative, _ frame: CGRect) -> Negative {
+                func pixels(_ x: CGFloat) -> Int { Int((x * scale).rounded()) }
+                return film.crop(x: pixels(frame.minX - bed.minX), y: pixels(frame.minY - bed.minY), width: pixels(frame.width), height: pixels(frame.height))
+            }
+            // 花瓣都摘光了的样子，每一片都拿它当底来比。
+            let bare = { [self] in
+                if let empty, empty.file == back.cell.file { return empty.film }
+                let film = try take("flower", bed, calyx | Part.desk, shot)
+                empty = (back.cell.file, film)
+                return film
+            }
+            list.append(Assignment(file: back.cell.file, cells: [{ [self] in
+                let film = cut(try bare(), back.frame)
+                return Print.shadow(film, open: try desk(shot.elevation), strength: 0.8).under(.solid(film))
+            }]))
+            list.append(Assignment(file: skin.piece(0, of: count).cell.file, cells: (0..<count).map { index in
+                let frame = skin.piece(index, of: count).frame
+                var one = shot
+                one.variant = Int32(index + 1)
+                return { [self] in
+                    Print.piece(try take("flower", frame, petals | calyx | Part.desk, one, samples: 160), over: cut(try bare(), frame))
+                }
+            }))
+        }
+        // 花心只有一张，压在八片花瓣上拍。
+        let eight = 8
+        var shot = Shot()
+        shot.count = Int32(eight)
+        if let front = skin.front(count: eight) {
+            list.append(Assignment(file: front.cell.file, cells: [piece("flower", front, shot, [], flags: petals | calyx | Part.desk | beneath, adding: heart, samples: 256)]))
+        }
+        if let cover = skin.cover(count: eight, scheme: .light), let bud = cover.photo {
+            list.append(Assignment(file: bud.cell.file, cells: [piece("flower", bud, shot, [], flags: Part.desk, adding: Part.cover, samples: 192)]))
+            // 绽开时压在花瓣上面的那一团：不带萼，也不带影子。
+            if case .bloom(_, let core) = cover.opening {
+                list.append(Assignment(file: core.cell.file, cells: [{ [self] in
+                    .solid(try take("flower", core.frame, Part.desk | Part.cover | bald, shot, samples: 192))
+                }]))
+            }
+        }
+        return list + [tokens(skin, "flower", reach: 30) { index in
+            var shot = Shot()
+            shot.count = 8
+            shot.variant = Int32(index)
+            shot.g = 1
+            return shot
+        }]
+    }
+
+    // MARK: 锦鲤
+
+    /// 一条鱼怎么待着，换成场景里的：y 往上，转的方向也反过来。第二个里是身子弯多少、第几种花纹、尾巴摆到哪了。
+    private func laid(_ swim: Swim, kind: Int) -> [SIMD4<Float>] {
+        [SIMD4(Float(swim.center.x - middle.x), Float(middle.y - swim.center.y), Float(-swim.heading), Float(swim.length)),
+         SIMD4(Float(-swim.curve), Float(kind % 10), Float(kind) * 1.9, 0)]
+    }
+
+    private var koi: [Assignment] {
+        let skin = Skins.skin(.koi)
+        let water: UInt32 = 16
+        func shot(_ count: Int, _ scheme: ColorScheme) -> Shot {
+            var shot = Shot()
+            shot.count = Int32(count)
+            shot.a = Float(skin.back(count: count, scheme: scheme).subject.width / 2)
+            shot.h = scheme == .dark ? 1 : 0
+            return shot
+        }
+        var list: [Assignment] = []
+        for count in Board.counts {
+            let fish = (0..<count).compactMap { index in skin.swim(index, of: count).map { laid($0, kind: index) } }.flatMap { $0 }
+            let back = skin.back(count: count, scheme: .light)
+            // 只有水的盆，每一条都拿它当底来比。
+            let bare = { [self] in
+                if let empty, empty.file == back.cell.file { return empty.film }
+                let film = try take("koi", back.frame, Part.holder | Part.desk, shot(count, .light), fish)
+                empty = (back.cell.file, film)
+                return film
+            }
+            /// 盆、它的影子，再盖上水面映的光。
+            func full(_ scheme: ColorScheme, _ film: Negative) throws -> Print {
+                Print.shadow(film, open: try desk(Shot().elevation), strength: 0.8).under(.solid(film))
+                    .under(.shine(try take("koi", back.frame, water, shot(count, scheme), samples: 128)))
+            }
+            list.append(Assignment(file: back.cell.file, cells: [{ try full(.light, try bare()) }]))
+            list.append(Assignment(file: skin.piece(0, of: count).cell.file, cells: (0..<count).map { index in
+                let frame = skin.piece(index, of: count).frame
+                var one = shot(count, .light)
+                one.variant = Int32(index + 1)
+                return { [self] in
+                    let with = try take("koi", frame, Part.piece | Part.holder | Part.desk, one, fish, samples: 160)
+                    let x = Int(((frame.minX - back.frame.minX) * scale).rounded()), y = Int(((frame.minY - back.frame.minY) * scale).rounded())
+                    return Print.piece(with, over: try bare().crop(x: x, y: y, width: with.width, height: with.height))
+                }
+            }))
+            list.append(Assignment(file: skin.back(count: count, scheme: .dark).cell.file, cells: [{ [self] in
+                try full(.dark, try take("koi", back.frame, Part.holder | Part.desk, shot(count, .dark), fish))
+            }]))
+        }
+        let six = 6
+        if let lotus = skin.cover(count: six, scheme: .light)?.photo {
+            list.append(Assignment(file: lotus.cell.file, cells: [piece("koi", lotus, shot(six, .light), [.zero, .zero], flags: Part.holder | Part.desk, adding: Part.cover, samples: 192)]))
+        }
+        // 池塘里单独一条：八种花纹，怎么摆照皮肤里说的来。
+        let coats = [0, 2, 1, 5, 3, 4, 7, 6]
+        return list + [tokens(skin, "koi", reach: 30, spots: { [self] index, frame in
+            skin.swim(token: index).map { laid($0.placed(in: frame), kind: coats[index]) } ?? []
+        }) { _ in
+            var shot = Shot()
+            shot.count = 1
+            shot.g = 1
+            return shot
+        }]
+    }
+
+    // MARK: 巧克力
+
+    private var chocolate: [Assignment] {
+        let skin = Skins.skin(.chocolate)
+        /// 每一块的中心和半宽、半高，场景坐标。
+        func laid(_ count: Int) -> [SIMD4<Float>] {
+            (0..<count).map { index in
+                let block = skin.piece(index, of: count).subject
+                return SIMD4(Float(block.midX - middle.x), Float(middle.y - block.midY), Float(block.width / 2), Float(block.height / 2))
+            }
+        }
+        /// 整板巧克力多大、在哪，金箔比它大出多少。
+        func bar(_ count: Int) -> Shot {
+            let back = skin.back(count: count, scheme: .light).subject, bar = (0..<count).reduce(CGRect.null) { $0.union(skin.piece($1, of: count).subject) }
+            var shot = slab(bar, corner: 0)
+            shot.e = Float((back.width - bar.width) / 2)
+            shot.count = Int32(count)
+            return shot
+        }
+        var list: [Assignment] = []
+        for count in Board.counts {
+            let shot = bar(count), blocks = laid(count), back = skin.back(count: count, scheme: .light)
+            // 掰光了的金箔，每一块都拿它当底来比。
+            let bare = { [self] in
+                if let empty, empty.file == back.cell.file { return empty.film }
+                let film = try take("chocolate", back.frame, Part.holder | Part.desk, shot, blocks, samples: 160)
+                empty = (back.cell.file, film)
+                return film
+            }
+            list.append(Assignment(file: back.cell.file, cells: [{ [self] in
+                let film = try bare()
+                return Print.shadow(film, open: try desk(shot.elevation), strength: 0.8).under(.solid(film))
+            }]))
+            list.append(Assignment(file: skin.piece(0, of: count).cell.file, cells: (0..<count).map { index in
+                let frame = skin.piece(index, of: count).frame
+                var one = shot
+                one.variant = Int32(index + 1)
+                return { [self] in
+                    let with = try take("chocolate", frame, Part.piece | Part.holder | Part.desk, one, blocks, samples: 160)
+                    let x = Int(((frame.minX - back.frame.minX) * scale).rounded()), y = Int(((frame.minY - back.frame.minY) * scale).rounded())
+                    return Print.piece(with, over: try bare().crop(x: x, y: y, width: with.width, height: with.height), rough: .foil)
+                }
+            }))
+        }
+        let six = 6
+        if let wrapper = skin.cover(count: six, scheme: .light)?.photo {
+            // 底下的金箔自己也有影子，两层叠起来太深，这一层拍淡一点。
+            list.append(Assignment(file: wrapper.cell.file, cells: [
+                piece("chocolate", wrapper, bar(six), laid(six), flags: Part.desk, adding: Part.cover, samples: 192, shade: 0.8),
+            ]))
+        }
+        return list + [tokens(skin, "chocolate", reach: 30) { index in
+            var shot = Shot()
+            shot.count = 1
+            shot.variant = Int32(index)
+            shot.g = 1
+            return shot
+        }]
+    }
+
     // MARK: 存放处
 
     /// 存放处自己的坐标换成画布坐标：正中的底边落在场景的原点。
@@ -462,6 +651,63 @@ import SwiftUI
             holder("sheep", photos[0], shot, [], flags: Part.holder | around),
             Assignment(file: photos[1].cell.file, cells: [piece("sheep", photos[1], shot, [], adding: front)]),
             Assignment(file: photos[2].cell.file, cells: [piece("sheep", photos[2], shot, [], adding: gate)]),
+        ]
+    }
+
+    /// 池塘水面的半宽、半高，和角上圆弧的半径。
+    private nonisolated static let water = (half: SIMD2<Double>(110, 132), corner: 88.0)
+    /// 离岸多远，水里是负的。和 `pond.msl` 的 `shore` 一样。
+    private nonisolated static func shore(_ p: SIMD2<Double>) -> Double {
+        let q = SIMD2(abs(p.x), abs(p.y)) - water.half + water.corner, a = atan2(p.y, p.x)
+        let box = min(max(q.x, q.y), 0) + hypot(max(q.x, 0), max(q.y, 0)) - water.corner
+        return box - 3.6 * sin(a * 2 + 0.7) - 2.8 * sin(a * 3 + 2.1) - 1.4 * sin(a * 5 + 4.4)
+    }
+
+    /// 岸上一圈石头，大大小小一块挨一块：在哪、转了多少、多大。
+    private static let rocks: [SIMD4<Float>] = {
+        let count = 25
+        func odd(_ index: Int, _ kind: Double) -> Double {
+            let value = sin(Double(index) * 12.9898 + kind * 78.233 + 4.7) * 43_758.5453
+            return value - value.rounded(.down)
+        }
+        /// 从正右边逆时针转 `angle`，离岸 12.5 点的地方。
+        func bank(_ angle: Double) -> SIMD2<Double> {
+            let way = SIMD2(cos(angle), sin(angle))
+            var far = 120.0
+            for _ in 0..<12 { far += 12.5 - shore(way * far) }
+            return way * far
+        }
+        let steps = 1440, line = (0...steps).map { bank(Double($0) / Double(steps) * 2 * .pi) }
+        var along = [0.0]
+        for (a, b) in zip(line, line.dropFirst()) { along.append(along.last! + hypot(b.x - a.x, b.y - a.y)) }
+        // 大小先随便定，再一起放大缩小，正好围满一圈。
+        let sizes = (0..<count).map { 0.72 + 0.56 * odd($0, 1) }, unit = along.last! / sizes.reduce(0, +)
+        var at = 0.0
+        return sizes.enumerated().map { index, size in
+            let mid = at + size * unit / 2
+            at += size * unit
+            let step = along.firstIndex { $0 >= mid } ?? steps
+            let here = line[step], next = line[min(step + 4, steps)], before = line[max(step - 4, 0)]
+            // 顺着岸躺着，各自歪一点，往里往外挪一点。
+            let turn = atan2(next.y - before.y, next.x - before.x), out = SIMD2(sin(turn), -cos(turn)) * (odd(index, 2) - 0.5) * 5
+            return SIMD4(Float(here.x + out.x), Float(here.y + out.y), Float(turn + (odd(index, 3) - 0.5) * 0.5), Float(size * unit * 0.56))
+        }
+    }()
+
+    private var pond: [Assignment] {
+        let photos = StoreKind.pond.photos.map(store)
+        let afloat: UInt32 = 64, lily: UInt32 = 128
+        var shot = Shot()
+        shot.count = Int32(Self.rocks.count)
+        shot.a = Float(Self.water.half.x)
+        shot.b = Float(Self.water.half.y)
+        shot.e = Float(Self.water.corner)
+        // 池塘的中心在存放处画布上的 (140, 164)。
+        shot.d = 318 - 164
+        return [
+            holder("pond", photos[0], shot, Self.rocks),
+            Assignment(file: photos[1].cell.file, cells: [piece("pond", photos[1], shot, Self.rocks, adding: afloat, samples: 192)]),
+            Assignment(file: photos[2].cell.file, cells: [piece("pond", photos[2], shot, Self.rocks, adding: lily, samples: 192)]),
         ]
     }
 

@@ -1,0 +1,398 @@
+// 一盆锦鲤，从正上方看。一只厚沿的陶盆盛着水，鱼在里面首尾相接地绕着游，每条花纹都不一样；
+// 水面的波把光聚成一张亮网，落在盆底和鱼背上，鱼的影子落在盆底。
+// 水不真的算折射：镜头正对着水面，看下去几乎不歪。水的颜色按深浅染在盆底和鱼身上；水面的反光单独拍一层，盖在鱼上面。
+// 标志位 1 是鱼，2 是盆，4 是桌面，8 是盖在盆上的荷叶，16 是水面。
+// spots 一条鱼两个：第一个 xy 是身子正中，z 是头朝哪边，w 是多长；第二个 x 是身子弯多少，y 是第几种花纹，z 是尾巴摆到哪了。
+// count 是几条，variant 是只要第几条（从 1 数），0 是全都要。a 是盆的半径，h 是 1 时是夜里的水。g 是 1 时单独一条浮在桌面上方（存放处里用的）。
+#define CEILING (s.flags & 8 ? 44.0f : 14.0f)
+#define STRIDE 0.75f
+#define HAS_CORE
+
+constant float TABLE = -46, FLOOR = -36, SWIM = -11, WALL = 12;
+
+// MARK: 光网
+
+/// 水面的波把光聚成的网：一根根弯弯的亮线，交叉的地方最亮。0…1 多一点。
+static float net(float2 p) {
+    p += (float2(noise3(float3(p / 31, 3)), noise3(float3(p / 31, 8))) - 0.5f) * 26;
+    Cells a = cells(p / 33, 0.85f), b = cells(turn(p, 0.9f) / 24 + 5.3f, 0.85f);
+    float one = 1 - smoothstep(0.0f, 0.30f, a.next - a.near), two = 1 - smoothstep(0.0f, 0.26f, b.next - b.near);
+    return pow(one, 2.4f) * 0.8f + pow(two, 2.4f) * 0.45f + 0.35f * one * two;
+}
+
+/// 每条鱼待的地方荡开的几圈涟漪，在盆底聚成亮圈。鱼游走了，靠它看出空位。
+static float ripples(float2 p, constant Shot &s, constant float4 *spots) {
+    float sum = 0;
+    for (int i = 0; i < s.count; i++) {
+        float r = distance(p, spots[i * 2].xy), size = spots[i * 2].w * 0.36f;
+        float ring = exp(-pow((r - size) / 1.7f, 2.0f)) + 0.65f * exp(-pow((r - size * 0.66f) / 1.5f, 2.0f)) + 0.4f * exp(-pow((r - size * 0.34f) / 1.3f, 2.0f));
+        // 不是整圈一样亮。
+        sum += ring * (0.55f + 0.9f * noise3(float3(p / 17, i * 3.0f)));
+    }
+    return sum;
+}
+
+// MARK: 鱼
+
+/// 换到一条鱼自己的坐标，身长按 100 算：x 从嘴尖往尾巴走了多远，y 往左离脊背多远。身子顺着弧弯，尾巴往旁边摆。
+static float2 along(float2 p, float4 a, float4 b) {
+    float2 v = p - a.xy, f = float2(cos(a.z), sin(a.z)), n = float2(-f.y, f.x);
+    float ahead = dot(v, f), left = dot(v, n);
+    if (abs(b.x) > 1e-4f) {
+        float bend = 1 / abs(b.x), side = sign(b.x);
+        float2 w = v - n * (bend * side);
+        ahead = bend * atan2(dot(w, f), -dot(w, n) * side);
+        left = (bend - length(w)) * side;
+    }
+    float k = a.w / 100, x = 50 - ahead / k, u = saturate(x / 100);
+    return float2(x, left / k - 5.0f * pow(u, 1.7f) * sin(u * 5.4f + b.z));
+}
+
+/// 身子在这里一半有多宽：前面圆，三成的地方最宽，往后收成细细的尾根。
+static float girth(float x) {
+    float u = saturate(x / 80);
+    float r = 12.6f * (2.969f * sqrt(u) - 1.26f * u - 3.516f * u * u + 2.843f * u * u * u - 1.015f * u * u * u * u);
+    return max(r, 2.4f * smoothstep(0.05f, 0.4f, u));
+}
+
+/// 一片鳍：从根上像扇子一样张开，`q` 的 x 从根往外，z 往上。`ray` 记下：偏到哪一边（-1…1）、从根到边走了几成。
+static float fan(float3 q, float long_, float open, float notch, float cup, thread float2 &ray) {
+    float r = length(q.xy), a = atan2(q.y, q.x);
+    float rim = long_ * (1 - 0.20f * a * a / (open * open)) * (1 - notch * exp(-pow(a / (open * 0.34f), 2.0f)));
+    // 边上一根根鳍条的头，不齐。
+    rim *= 1 - 0.05f * (0.5f + 0.5f * cos(a / open * 26));
+    float edge = q.x < 0 ? r : max(r - rim, (abs(a) - open) * r);
+    ray = float2(a / open, r / max(rim, 0.1f));
+    float high = cup * r * r / long_ + 0.35f * cos(a / open * 26) * saturate(r / 8);
+    return max(edge * 0.8f, (abs(q.z - high) - 0.28f) * 0.75f);
+}
+
+struct Part { float d; int kind; float2 ray; };   // kind：0 身子，1 鳍，2 眼睛，3 收在脊背上的背鳍
+static Part koi(float3 q) {
+    float x = q.x, r = girth(x);
+    Part best = { 1e5f, 0, 0 };
+    float ends = x < 0 ? length(q) : x > 80 ? length(float3(x - 80, q.yz)) - 2.4f : length(float2(q.y, q.z * 0.96f)) - r;
+    best.d = ends * mix(0.42f, 0.88f, smoothstep(0.0f, 12.0f, x));
+    float side = q.y < 0 ? -1 : 1;
+    // 眼睛鼓在头的两边。
+    float eye_ = length(q - float3(9.5f, side * 9.3f, 3.8f)) - 1.45f;
+    if (eye_ < best.d) best = { eye_, 2, 0 };
+    if (abs(q.z) > 17) return best;
+    float2 ray = 0;
+    // 胸鳍、腹鳍：左右各一片，往后往外张。
+    float3 f = float3(x - 21, abs(q.y) - 9.4f, q.z + 2.5f);
+    f.xy = turn(f.xy, -(0.86f + 0.10f * side));
+    float d = fan(f, 21, 0.44f, 0, -0.10f, ray);
+    if (d < best.d) best = { d, 1, ray };
+    f = float3(x - 46, abs(q.y) - 7.6f, q.z + 4);
+    f.xy = turn(f.xy, -(0.52f - 0.08f * side));
+    d = fan(f, 11.5f, 0.38f, 0, -0.08f, ray);
+    if (d < best.d) best = { d, 1, ray };
+    // 尾鳍：张开的一把扇子，中间开着岔。
+    f = float3(x - 74, q.y, q.z);
+    d = fan(f, 31, 0.56f, 0.34f, 0.02f, ray);
+    if (d < best.d) best = { d, 1, ray };
+    // 背鳍收拢着贴在脊背上，从正上方看是一道细细的棱：两头尖，前头三成的地方最厚，往后慢慢收进背里。
+    if (abs(x - 45) < 20 && q.z > 0) {
+        float t = saturate((x - 29) / 32), fat = 1.6f * smoothstep(0.0f, 0.35f, t) * pow(1 - t, 0.9f) + 0.1f;
+        float ridge = length(float3(x - clamp(x, 29.0f, 61.0f), q.y - 0.5f * sin(t * 3), q.z - r - 0.6f * fat)) - fat;
+        if (best.kind == 0) {
+            float both = smin(best.d, ridge * 0.8f, 1.3f);
+            // 颜色也是从背上慢慢过渡过去的，没有一圈硬边。
+            if (ridge < 1.0f) best = { both, 3, float2(t, smoothstep(1.0f, -0.1f, ridge)) };
+            else best.d = both;
+        }
+    }
+    return best;
+}
+
+/// 第 `i` 条在哪、怎么弯、什么花纹。
+struct Lie { float4 a, b; };
+static Lie lie(int i, constant float4 *spots) { return { spots[i * 2], spots[i * 2 + 1] }; }
+
+static float shoal(float3 p, constant Shot &s, constant float4 *spots, thread int &mine) {
+    float best = 1e5f;
+    mine = 0;
+    for (int i = 0; i < s.count; i++) {
+        if (s.variant > 0 && i != s.variant - 1) continue;
+        Lie l = lie(i, spots);
+        float4 a = l.a;
+        float far = length(p - float3(a.xy, SWIM)) - a.w * 0.62f;
+        if (far > 6) { best = min(best, far); continue; }
+        float k = a.w / 100;
+        // 弯着的身子里外长短不一样，量出来的距离打点折扣。
+        float d = koi(float3(along(p.xy, a, l.b), (p.z - SWIM) / k)).d * k * 0.82f;
+        if (d < best) { best = d; mine = i; }
+    }
+    return best;
+}
+
+/// 一块斑：中心在（顺着身子 `x`，绕着身子 `w`），边是弯弯的，但是清楚。
+static float patch(float2 at, float x, float w, float rx, float rw, float wild, float odd) {
+    float f = length((at - float2(x, w)) / float2(rx, rw)) + wild * (noise3(float3(at / 8, odd)) - 0.5f) + wild * 0.4f * (noise3(float3(at / 3, odd + 5)) - 0.5f);
+    return smoothstep(1.05f, 0.95f, f);
+}
+
+/// 鳞：一片压一片，像瓦。返回离这一片的边有多近，0 是中间，1 是边。
+static float scales(float2 at) {
+    float2 g = at / float2(2.6f, 3.1f);
+    float row = floor(g.x), rim = 1;
+    for (int j = 2; j >= 0; j--) {
+        float id = row - j, off = 0.5f * fmod(abs(id), 2.0f), c = floor(g.y + off) + 0.5f - off;
+        float d = length(float2((g.x - id) / 2.05f, (g.y - c) / 0.60f));
+        if (d < 1) { rim = d; break; }
+    }
+    return rim;
+}
+
+constant int RED = 0xE4401F, INK = 0x1E1D22, CREAM = 0xF6F1E8;
+/// 一条鱼身上这一点的颜色。`at` 是（从嘴尖往后多远，绕着身子离脊背多远），`fin` 是在鳍上：从根到边走了几成，-1 是在身子上。
+static float3 dress(float2 at, float fin, int kind) {
+    float3 white = hex(CREAM), red = hex(RED), ink = hex(INK), c = white;
+    float x = at.x, w = at.y, web = 0.05f, odd = kind * 3.7f;
+    #define SPOT(x_, w_, rx, rw) patch(at, x_, w_, rx, rw, 0.55f, odd)
+    switch (kind) {
+    case 0:   // 红白，三段红
+        c = mix(c, red, max(max(SPOT(14, 0.5f, 8.5f, 8), SPOT(36, -1, 9.5f, 13)), SPOT(61, 1.5f, 8.5f, 9)));
+        break;
+    case 1:   // 昭和：黑底上红和白
+        c = ink;
+        c = mix(c, white, max(max(SPOT(29, -4, 6, 9), SPOT(57, 4, 8, 8)), max(SPOT(6, 3, 5, 5), SPOT(73, -1, 5, 5))));
+        c = mix(c, red, max(SPOT(17, 1, 8, 8), SPOT(43, -2, 9, 11)));
+        break;
+    case 2:   // 山吹黄金：一身金黄
+        c = mix(hex(0xF4B32C), hex(0xFFD062), smoothstep(8.0f, 0.0f, abs(w)));
+        web = 0.20f;
+        break;
+    case 3:   // 丹顶：雪白，头顶一个红圆
+        c = mix(hex(0xFBF9F5), red, patch(at, 14, 0, 6.6f, 6.6f, 0.12f, odd));
+        break;
+    case 4:   // 橙黄金
+        c = mix(hex(0xF07818), hex(0xFFA13C), smoothstep(8.0f, 0.0f, abs(w)));
+        web = 0.20f;
+        break;
+    case 5:   // 大正三色：红白上洒几点墨
+        c = mix(c, red, max(SPOT(17, 0, 10, 8), SPOT(47, 1, 14, 12)));
+        c = mix(c, ink, max(max(SPOT(31, 5, 3.2f, 2.6f), SPOT(54, -5, 4.2f, 3.2f)), max(SPOT(68, 2, 3.4f, 2.6f), SPOT(40, -7, 2.6f, 2.4f))));
+        break;
+    case 6:   // 浅黄：青灰的背，一格格的鳞，两边和鳍根是红的
+        c = mix(hex(0x4C6A8E), hex(0xD9672E), smoothstep(6.5f, 9.5f, abs(w) + 2.5f * (noise3(float3(at / 7, odd)) - 0.5f)));
+        c = mix(hex(0xE6E3DC), c, smoothstep(15.0f, 19.0f, x + 0.06f * w * w));
+        web = -0.42f;
+        break;
+    case 7:   // 红白，一大一小两段
+        c = mix(c, red, max(SPOT(23, 1.5f, 15, 10), SPOT(62, -2, 7.5f, 7)));
+        break;
+    case 8:   // 白写：黑白大块
+        c = mix(c, ink, max(max(SPOT(12, -4, 6, 5.5f), SPOT(31, 4, 8, 8)), max(SPOT(53, -3, 8.5f, 9), SPOT(72, 2, 4.5f, 5))));
+        break;
+    default:  // 白金
+        c = mix(hex(0xE9E6DD), hex(0xFFFDF6), smoothstep(8.0f, 0.0f, abs(w)));
+        web = 0.13f;
+    }
+    #undef SPOT
+    if (fin >= 0) {
+        float3 edge = kind == 2 ? hex(0xFFE09A) : kind == 4 ? hex(0xFFC078) : white, root = edge;
+        if (kind == 1 || kind == 8) root = ink;
+        if (kind == 6) root = hex(0xDE7237);
+        return mix(root, edge, smoothstep(0.15f, 0.60f, fin));
+    }
+    // 头上没有鳞。鳃盖一道弯弯的细线。
+    float body = smoothstep(19.0f, 23.0f, x + 0.05f * w * w), rim = smoothstep(0.45f, 1.0f, scales(at));
+    c = web >= 0 ? c * (1 - web * rim * body) : mix(c, c * 0.45f + float3(0.28f), -web * rim * body * smoothstep(9.0f, 6.0f, abs(w)));
+    float gill = x - 18.5f + 0.055f * w * w;
+    c *= 1 - 0.22f * exp(-gill * gill / 0.5f) * smoothstep(1.5f, 4.0f, abs(w));
+    return c;
+}
+
+// MARK: 盆和水
+
+static float basin(float3 p, constant Shot &s) {
+    float r = length(p.xy);
+    float d = slab(r - s.a, p.z, TABLE, 8, 7);
+    return smax(d, -roundmax(r - (s.a - WALL), FLOOR - p.z, 30), 6);
+}
+
+/// 水面的高低：大片缓缓的起伏；贴着盆壁的地方水往上爬一点，映出一圈亮边。
+static float surface(float2 p, constant Shot &s) {
+    float high = 1.5f * (noise3(float3(p / 40, 2)) - 0.5f) + 0.5f * (noise3(float3(p / 17, 6)) - 0.5f);
+    float shore = s.a - WALL - length(p);
+    return high * smoothstep(0.0f, 14.0f, shore) + 2.0f * exp(-max(shore, 0.0f) / 2.2f);
+}
+
+// MARK: 荷叶
+
+struct Leaf { float high, rim, vein, mesh, r; };
+/// 荷叶：脉从正中往四面八方放，快到边上分岔；脉和脉中间鼓着；边是波浪的，一会儿翘一会儿垂。
+static Leaf leaf(float2 p) {
+    Leaf l;
+    float r = length(p), a = atan2(p.y, p.x);
+    const float veins = 21;
+    float at = (a + 0.05f * sin(a * 3 + 1) + 0.03f * sin(a * 7)) / (2 * PI) * veins, near = abs(fract(at) - 0.5f) * 2;   // 0 在两根脉中间，1 在脉上
+    float wide = r * PI / veins, off = (1 - near) * wide, thick = mix(2.6f, 0.9f, saturate(r / 140));
+    // 分岔：六成以外，每两根中间再多一根。
+    float fork = smoothstep(82.0f, 100.0f, r), mid = near * wide;
+    float ridge = max(exp(-off * off / (thick * thick)), fork * 0.7f * exp(-mid * mid / (0.8f * thick * thick)));
+    float belly = mix(1 - pow(near, 2.4f), 1 - pow(abs(near * 2 - 1), 2.4f), fork) * smoothstep(10.0f, 55.0f, r);
+    l.vein = ridge;
+    l.r = r;
+    l.rim = r - (156 + 3.0f * sin(a * 5 + 0.6f) + 2.4f * sin(a * 8 + 2) + 1.6f * (noise3(float3(cos(a) * 9, sin(a) * 9, 4)) - 0.5f));
+    l.high = 15 - 6 * exp(-r * r / 700) + 3.8f * belly + 0.9f * ridge + 1.2f * (noise3(float3(p / 26, 3)) - 0.5f);
+    // 细脉一格一格地凹下去。
+    Cells net_ = cells(turn(p, 0.4f) / 7.5f, 0.9f);
+    l.mesh = (1 - smoothstep(0.0f, 0.16f, net_.next - net_.near)) * smoothstep(16.0f, 40.0f, r);
+    l.high -= 0.16f * l.mesh;
+    l.high += smoothstep(92.0f, 156.0f, r) * (4.2f * sin(a * 4 + 0.9f) + 2.6f * sin(a * 9 + 2.2f)) - 5 * smoothstep(138.0f, 160.0f, r);
+    return l;
+}
+
+constant int BEADS = 9;
+constant float3 BEAD[BEADS] = { float3(-36, 24, 9.5f), float3(30, 52, 6.4f), float3(58, -22, 7.6f), float3(-18, -58, 5.4f), float3(-84, -14, 4.4f),
+                                float3(84, 48, 3.8f), float3(14, -26, 3.2f), float3(-46, 78, 4.6f), float3(-24, 8, 2.8f) };
+/// 叶子上滚着的水珠：扁扁的，坐在叶面上。往里看得见底下的叶子（`core`）。
+static float beads(float3 p) {
+    float best = 1e5f;
+    for (int k = 0; k < BEADS; k++) {
+        float far = length(p.xy - BEAD[k].xy) - BEAD[k].z;
+        if (far > 6) { best = min(best, far); continue; }
+        float r = BEAD[k].z, base = leaf(BEAD[k].xy).high + 0.7f;
+        best = min(best, ellipsoid(p - float3(BEAD[k].xy, base + r * 0.52f), float3(r, r, r * 0.74f)));
+    }
+    return best;
+}
+
+/// 叶面本身有多远。
+static float blade(float3 p, Leaf l) { return roundmax(l.rim * 0.8f, (abs(p.z - l.high) - 0.7f) * 0.62f, 0.6f); }
+
+static float lotus(float3 p, thread bool &wet) {
+    wet = false;
+    if (p.z > 40) return p.z - 34;
+    float far = length(p.xy) - 166;
+    if (far > 6) return far;
+    float d = blade(p, leaf(p.xy)), drop = beads(p);
+    if (drop < d) { wet = true; return drop; }
+    return d;
+}
+
+// MARK: 场景
+
+static float scene(float3 p, constant Shot &s, constant float4 *spots) {
+    float d = 1e5f;
+    int mine = 0;
+    bool wet = false;
+    if (s.flags & 1) d = min(d, shoal(p, s, spots, mine));
+    if (s.flags & 2) d = min(d, basin(p, s));
+    if (s.flags & 4) d = min(d, p.z - TABLE);
+    if (s.flags & 8) d = min(d, lotus(p, wet));
+    if (s.flags & 16) d = min(d, max(max((p.z - surface(p.xy, s)) * 0.7f, -4 - p.z), length(p.xy) - (s.a - WALL)));
+    return d;
+}
+
+/// 隔着水看：越深越染上水的颜色，光网照着的地方亮。
+static float3 sunk(float3 c, float3 p, constant Shot &s, float bright) {
+    bool night = s.h > 0;
+    float3 water = night ? hex(0x1C4A54) : hex(0x7FB4B0);
+    c *= night ? 0.70f + 0.55f * bright : 0.80f + 0.42f * bright;
+    return mix(c, water, saturate(-p.z / 150));
+}
+
+static Matter look(float3 p, float3 n, constant Shot &s, constant float4 *spots) {
+    Matter m;
+    int mine = 0;
+    bool wet = false;
+    float fish = s.flags & 1 ? shoal(p, s, spots, mine) : 1e5f, bowl = s.flags & 2 ? basin(p, s) : 1e5f, pad = s.flags & 8 ? lotus(p, wet) : 1e5f;
+    float top = s.flags & 16 ? p.z - surface(p.xy, s) : 1e5f;
+    if (s.flags & 4 && p.z - TABLE < min(min(fish, bowl), min(pad, top))) { m.layer = 3; m.color = 0.8f; m.spec = 0; return m; }
+    if (s.flags & 16 && top < min(fish, bowl)) {
+        // 水面：只要它的反光，底下的不管。
+        m.layer = 1;
+        m.metal = 1;
+        m.color = float3(0.045f);
+        m.rough = 0.03f;
+        return m;
+    }
+    if (pad < min(fish, bowl)) {
+        m.layer = 1;
+        if (wet) {
+            m.kind = CLEAR;
+            m.ior = 1.33f;
+            m.rough = 0;
+            m.absorb = float3(0.004f, 0.001f, 0.002f);
+            return m;
+        }
+        Leaf l = leaf(p.xy);
+        float grain = fbm(float3(p.xy / 40, 2), 3), fine = noise3(float3(p.xy / 1.6f, 4));
+        m.color = mix(hex(0x34724A), hex(0x4F8C55), smoothstep(0.2f, 0.8f, grain));
+        m.color *= mix(0.93f, 1.05f, fine);
+        m.color = mix(m.color, hex(0x6FA468), l.mesh * 0.35f);
+        m.color = mix(m.color, hex(0x9CC587), saturate(l.vein) * 0.58f);
+        m.color = mix(m.color, hex(0xC9DDA4), exp(-l.r * l.r / 70));
+        // 边上干了一点，发黄。
+        m.color = mix(m.color, hex(0xA79A50), smoothstep(-5.0f, -0.5f, l.rim) * 0.6f);
+        m.rough = 0.50f;
+        m.spec = 0.035f;
+        m.sheen = float3(0.15f, 0.22f, 0.20f);
+        return m;
+    }
+    float bright = s.g > 0 ? 0.35f : net(p.xy);
+    if (fish < bowl) {
+        Lie l = lie(mine, spots);
+        float4 a = l.a, b = l.b;
+        float3 q = float3(along(p.xy, a, b), (p.z - SWIM) / (a.w / 100));
+        Part part = koi(q);
+        m.layer = 1;
+        m.rough = 0.6f;
+        m.spec = 0.02f;
+        if (part.kind == 2) { m.color = hex(0x101014); m.spec = 0.05f; m.rough = 0.2f; return m; }
+        float r = girth(q.x), around = r * asin(clamp(q.y / max(r, 0.5f), -1.0f, 1.0f));
+        m.color = dress(float2(q.x, around), part.kind == 1 ? part.ray.y : -1, int(b.y));
+        // 背鳍也有一点透，颜色比底下的身子浅一点，看得出一根根斜着的鳍条。
+        if (part.kind == 3) {
+            float bone = 0.5f + 0.5f * cos((q.x + 1.2f * abs(q.y)) * 2.5f);
+            m.color = mix(m.color, dress(float2(q.x, 0), 0.9f, int(b.y)), part.ray.y * smoothstep(0.0f, 0.12f, part.ray.x) * (0.22f + 0.13f * bone));
+        }
+        if (part.kind == 1) {
+            // 鳍是透的：根上和一根根鳍条厚，中间的膜薄。第一眼的光线按厚薄随便穿过去几成。
+            float bone = 0.5f + 0.5f * cos(part.ray.x * 26);
+            float solid_ = mix(0.95f, 0.30f + 0.34f * bone, smoothstep(0.05f, 0.55f, part.ray.y));
+            if (s.g > 0) solid_ = max(solid_, 0.62f + 0.2f * bone);
+            m.unseen = hash13(p * 91.7f) > solid_;
+            m.color *= mix(0.90f, 1.0f, bone);
+        }
+        m.color = sunk(m.color, p, s, bright);
+        if (s.h > 0) m.color = min(m.color * 1.25f, 0.9f);
+        return m;
+    }
+    // 盆。水面以上是上了釉的沿，水面以下隔着水看。
+    bool night = s.h > 0;
+    float r = length(p.xy);
+    if (p.z > -0.5f || r > s.a - WALL * 0.6f) {
+        float pool = smoothstep(4.0f, -1.0f, p.z), grain = fbm(float3(p.xy / 5, p.z / 5), 3);
+        m.color = night ? mix(hex(0x2A3B44), hex(0x1A282F), pool) : mix(hex(0xE4EBE2), hex(0xB9D3CB), pool);
+        m.color *= mix(0.95f, 1.04f, grain);
+        // 釉里的铁点。
+        Cells k = cells(p.xy / 6.5f + p.z * 0.11f, 1);
+        float size = hash12(k.id + 2.7f);
+        m.color = mix(m.color, night ? hex(0x7F98A0) : hex(0x8A7B62), step(0.62f, size) * (1 - smoothstep(0.6f, 1.0f, k.near / (0.02f + 0.12f * (size - 0.62f)))) * 0.6f);
+        m.rough = 0.14f;
+        m.spec = 0.045f;
+        return m;
+    }
+    float deep = saturate(-p.z / -FLOOR), waves = ripples(p.xy, s, spots);
+    m.color = night ? mix(hex(0x2F5F66), hex(0x1C424B), deep) : mix(hex(0xB4D3C9), hex(0x74A9A6), deep);
+    m.color *= mix(0.90f, 1.05f, fbm(float3(p.xy / 23, 7), 3));
+    // 光聚起来的地方不只是亮，也发白。
+    m.color = mix(m.color * (night ? 0.80f : 0.86f), night ? hex(0x7FB4B6) : hex(0xF2FBF4), saturate((night ? 0.17f : 0.19f) * bright + (night ? 0.27f : 0.34f) * waves));
+    m.rough = 1;
+    m.spec = 0;
+    return m;
+}
+
+/// 水珠里面看得见的核：底下的叶子。
+static float core(float3 p, constant Shot &s, constant float4 *) { return s.flags & 8 ? blade(p, leaf(p.xy)) : 1e5f; }
+static Matter coreLook(float3 p, float3 n, constant Shot &s, constant float4 *spots) {
+    Matter m;
+    Leaf l = leaf(p.xy);
+    m.color = mix(hex(0x47875A), hex(0x9CC587), saturate(l.vein) * 0.5f);
+    return m;
+}

@@ -110,7 +110,7 @@ final class SkinTests: XCTestCase {
 extension XCUIApplication {
     /// 卡片排成一行，快滑到跟前才会有。一张一张滑，直到这张的中心进了屏幕。
     func bring(_ card: XCUIElement) {
-        for _ in 0..<8 {
+        for _ in 0..<14 {
             let middle = card.exists ? card.frame.midX : .infinity
             if middle > frame.maxX { swipeLeft(velocity: .slow) } else if middle < 0 { swipeRight(velocity: .slow) } else { return }
         }

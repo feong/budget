@@ -20,7 +20,7 @@ struct DayBoard: View, Equatable {
     var closed = false
     /// 新一天开始时，这一天（昨天）剩下的几份收进存放处。
     var stow: Stow? = nil
-    /// 草地上的羊闲着时自己吃草、抬头。只有今天的有。
+    /// 草地上的羊闲着时自己吃草、抬头，盆里的鱼摆尾。只有今天的有。
     var graze: Graze? = nil
     /// 按住不动一会儿：换皮肤。只有今天的画面才有。
     var longPressed: (() -> Void)? = nil
@@ -62,7 +62,8 @@ struct DayBoard: View, Equatable {
                 .gesture(touch(count: count, gone: gone, in: proxy), isEnabled: active)
         }
         .frame(width: side, height: side)
-        // 花掉的、手指按着的羊不自己吃草。
+        // 花掉的、手指按着的羊不自己吃草。鱼被按住、花掉、放回时甩几下尾巴。
+        .onChange(of: gone, initial: true) { _, gone in graze?.gone = gone }
         .onChange(of: gone.union(held), initial: true) { _, away in graze?.away = away }
         .onChange(of: touching) { _, touching in
             guard !touching else { return }

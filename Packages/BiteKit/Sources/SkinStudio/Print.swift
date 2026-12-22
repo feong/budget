@@ -38,19 +38,28 @@ struct Print {
         }
     }
 
+    /// 细碎的东西：落在上面的影子是什么颜色，要抹开多少像素才看不出一处处的碎。草地上偏绿；金箔上偏褐，折痕比草粗。
+    struct Rough {
+        var color: SIMD3<Float>
+        var reach: Int
+        static let grass = Rough(color: SIMD3(0.05, 0.10, 0.03), reach: 7), foil = Rough(color: SIMD3(0.17, 0.08, 0.02), reach: 14)
+    }
+
     /// 一份，连同它落在底下的影子。`empty` 是拿走以后的样子，两张一比就知道底下暗了多少、染上了什么颜色。
-    /// `rough`：底下是草那样细碎的东西，一根根对不上，抹得更匀，影子只算深浅。
-    static func piece(_ negative: Negative, over empty: Negative, rough: Bool = false) -> Print {
+    /// `rough`：底下是草、皱过的金箔那样细碎的东西，一处处对不上（箔还像镜子，拿走这一份，映在里面的也跟着变），
+    /// 抹得更匀，影子只算深浅，染成给的这个颜色。不然那些碎点躺在原处看不出，这一份一飞起来就跟着跑。
+    /// `shade`：影子留几成。盖子的影子要在 0.4 以下，App 里才分得清哪些是影子、哪些是盖子本身（`Darkroom.parted`）。
+    static func piece(_ negative: Negative, over empty: Negative, rough: Rough? = nil, shade: Float = 1) -> Print {
         // 两张照片的噪点不一样，各自抹匀了再比。不然噪点也会当成影子，平时看不出，这一份一挪开就露出来。
-        func ground(_ film: Negative) -> [SIMD4<Float>] { film.blurred(zip(film.holder, film.table).map { $0 + $1 }, reach: rough ? 7 : 2) }
+        func ground(_ film: Negative) -> [SIMD4<Float>] { film.blurred(zip(film.holder, film.table).map { $0 + $1 }, reach: rough?.reach ?? 2) }
         let below = ground(negative), bare = ground(empty), near = negative.beside()
         return Print(negative) { index in
             let own = negative.portion[index], front = SIMD4(Develop.color(own) * own.w, own.w)
             guard below[index].w > 0.02, bare[index].w > 0.02 else { return front }
-            if rough {
+            if let rough {
                 let left = below[index].brightness / below[index].w / (bare[index].brightness / bare[index].w)
                 let alpha = max(1 - pow(min(left, 1), 1 / 2.2) - 0.02, 0) * (1 - own.w) * near[index] * negative.inset(index)
-                return front + SIMD4(0.05, 0.10, 0.03, 1) * alpha
+                return front + SIMD4(rough.color, 1) * alpha
             }
             let now = Develop.color(below[index]), before = Develop.color(bare[index])
             // 本来就很暗的通道（橘子皮几乎没有蓝色）不按比例算，不然一点噪点也会变成影子。
@@ -59,7 +68,7 @@ struct Print {
             let alpha = Develop.faint(dark)
             guard alpha > 0 else { return front }
             let tint = (now - before * (1 - dark)).clamped(lowerBound: .zero, upperBound: .one) * (alpha / dark)
-            return front + SIMD4(tint, alpha) * (1 - own.w) * near[index] * negative.inset(index)
+            return front + SIMD4(tint, alpha) * (1 - own.w) * near[index] * negative.inset(index) * shade
         }
     }
 
@@ -73,6 +82,17 @@ struct Print {
             let alpha = min(max(1 - (pass.x + pass.y + pass.z) / 3 - 0.10, 0) / 0.90, 1)
             let light = (shine - 0.06).clamped(lowerBound: .zero, upperBound: .one) / 0.94
             return SIMD4(light, max(alpha, light.max())) * night.w
+        }
+    }
+
+    /// 只要反光（水面）：底下是黑的，看到多亮就盖多亮的一层白，别处透明。
+    static func shine(_ negative: Negative) -> Print {
+        Print(negative) { index in
+            let film = negative.portion[index]
+            guard film.w > 0.0005 else { return .zero }
+            // 整个水面都有的那一点灰去掉，只留波上一道道的亮光。
+            let light = (Develop.color(film) - 0.16).clamped(lowerBound: .zero, upperBound: .one) / 0.84
+            return SIMD4(light, light.max()) * film.w
         }
     }
 

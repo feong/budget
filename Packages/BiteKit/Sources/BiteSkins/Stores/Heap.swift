@@ -164,17 +164,18 @@ struct Heap: View, Equatable {
     var jostle: Jostle?
 
     /// 一份画多大，用存放处自己的坐标。存了多少都是这么大。
-    static let size: CGFloat = 46
+    nonisolated static let size: CGFloat = 46
     /// 罐子里相邻两份的中心隔多远，跟着手机滚的时候每一份就是这么大的一个圆。
     static let gap = size * 0.6
     /// 罐底两边圆角的半径，按一份的中心能到的地方量。
     static let bend: CGFloat = 46
 
-    /// 最多装几份：一份 `size` 那么大时装得下几份。玻璃罐 61 份，羊圈 45 只，保险柜 28 捆。
+    /// 最多装几份：一份 `size` 那么大时装得下几份。玻璃罐 61 份，羊圈 45 只，池塘 32 条，保险柜 28 捆。
     static func capacity(_ kind: StoreKind) -> Int {
         switch kind {
         case .jar: Int(jar.width * jar.height / (size * size * 0.36) * 0.83)
         case .pen: herd.columns * herd.rows
+        case .pond: school.columns * school.rows
         case .safe: shelf.columns * shelf.layers
         }
     }
@@ -202,7 +203,10 @@ struct Heap: View, Equatable {
         let contents = Jostle.Contents(skin: skin.id, count: places.count)
         // 单独圈成一层：前后次序只在这一堆里面算，不会跑到玻璃外面去。
         ZStack {
-            ForEach(places.indices, id: \.self) { index in
+            if skin.store == .pond {
+                School(skin: skin, places: places, jostle: jostle, contents: contents, resting: resting, arrival: arrival)
+            }
+            ForEach(skin.store == .pond ? 0..<0 : places.indices, id: \.self) { index in
                 let place = places[index]
                 Group {
                     let token = Group {
@@ -233,11 +237,12 @@ struct Heap: View, Equatable {
         }
     }
 
-    /// 从哪里落进去，存放处自己坐标里的高度：罐口、羊圈后面的栅栏顶、保险柜门的上沿。
+    /// 从哪里落进去，存放处自己坐标里的高度：罐口、羊圈后面的栅栏顶、池塘的入水口、保险柜门的上沿。
     static func mouth(_ kind: StoreKind) -> CGFloat {
         switch kind {
         case .jar: 70
         case .pen: 64
+        case .pond: 60
         case .safe: 96
         }
     }
@@ -267,6 +272,8 @@ struct Heap: View, Equatable {
     static let jar = CGRect(x: 14, y: 84, width: 252, height: 224)
     static let pen = CGRect(x: 32, y: 80, width: 216, height: 182)
     static let safe = CGRect(x: 41, y: 104, width: 198, height: 166)
+    /// 鱼的身子正中能到的地方：水面往里缩一点，嘴碰不到石头。
+    nonisolated static let pond = CGRect(x: 58, y: 62, width: 164, height: 204)
 
     /// 码法算过一次就记住，每种皮肤、每个份数各记一份：存放处架子上以前月份的小罐子份数各不一样，
     /// 跟这个月的罐子、`Jostle` 量的满罐子轮流来算，只记一个就要来回重算。一种皮肤最多记 `capacity` 加一种。
@@ -279,6 +286,7 @@ struct Heap: View, Equatable {
         let places = switch skin.store {
         case .jar: tumbled(count, size: size(of: skin))
         case .pen: grazing(count)
+        case .pond: schooling(count)
         case .safe: stacked(count)
         }
         known[skin.id, default: [:]][count] = places
@@ -371,6 +379,36 @@ struct Heap: View, Equatable {
             spot.x += noise(index, 1) * pitch.width * 0.12
             spot.y += noise(index, 2) * pitch.height * 0.16
             return Place(center: spot, size: size, depth: spot.y)
+        }
+    }
+
+    // MARK: 池塘里：绕着圈，各游各的
+
+    /// 池塘里横着游得开几条、上下几排。
+    private static let school = (columns: 4, rows: 8)
+
+    /// 照羊圈那样挑位置，头都差不多顺时针绕着池塘中间，各自偏一点。`turn` 是头朝哪边。
+    private static func schooling(_ count: Int) -> [Place] {
+        let (columns, rows) = school
+        let pitch = CGSize(width: pond.width / CGFloat(columns), height: pond.height / CGFloat(rows))
+        var free = (0..<rows * columns).map { slot in
+            let row = slot / columns
+            return CGPoint(x: pond.minX + (CGFloat(slot % columns) + (row % 2 == 0 ? 0.34 : 0.66)) * pitch.width,
+                           y: pond.minY + (CGFloat(row) + 0.5) * pitch.height)
+        }
+        return (0..<min(count, free.count)).map { index in
+            // 花色是八条一轮。这两个数是挑过的：先来的几条散得开，同一种花色的、金黄和橙黄的也都离得远，不会挤成一堆。
+            let wish = CGPoint(x: pond.minX + (0.5 + Double(index + 1) * 0.7159).truncatingRemainder(dividingBy: 1) * pond.width,
+                               y: pond.minY + (0.5 + Double(index + 1) * 0.8186).truncatingRemainder(dividingBy: 1) * pond.height)
+            func far(_ p: CGPoint) -> CGFloat { hypot(p.x - wish.x, p.y - wish.y) }
+            var spot = free.remove(at: free.indices.min { far(free[$0]) < far(free[$1]) } ?? 0)
+            spot.x += noise(index, 1) * pitch.width * 0.14
+            spot.y += noise(index, 2) * pitch.height * 0.18
+            // 池塘的角是圆的，角上的往里挪一点。
+            let kept = Shoal.inside(SIMD2(Double(spot.x), Double(spot.y)))
+            spot = CGPoint(x: kept.x, y: kept.y)
+            let around = atan2(spot.y - pond.midY, spot.x - pond.midX) + .pi / 2
+            return Place(center: spot, size: size, turn: (around + noise(index, 3) * 0.7) * 180 / .pi, depth: noise(index, 5))
         }
     }
 

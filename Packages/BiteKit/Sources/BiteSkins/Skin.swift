@@ -44,8 +44,14 @@ public protocol Skin: Sendable {
     func lift(_ index: Int, of count: Int) -> CGSize
     /// 花掉时往哪里走。
     func exit(_ index: Int, of count: Int) -> Exit
+    /// 放回时从哪里来。nil 是照花掉时走的路退回来；倒着走不像话的（鱼）从别处来。
+    func entry(_ index: Int, of count: Int) -> Exit?
     /// 闲着时自己会动的一份（草地上的羊）：头怎么动。不会动的是 nil。
     func head(_ index: Int, of count: Int) -> Head?
+    /// 在水里的一份（盆里的鱼）：怎么待着，闲着时、游走时顺着它摆尾。不在水里的是 nil。
+    func swim(_ index: Int, of count: Int) -> Swim?
+    /// 池塘里单独一条（`token`）怎么待着，照片自己的坐标，照片边长算 1。
+    func swim(token variant: Int) -> Swim?
 }
 
 public extension Skin {
@@ -67,7 +73,10 @@ public extension Skin {
     var feel: Feel { Feel() }
     var shade: Shade { Shade(offset: CGVector(dx: 0.055, dy: 0.1), blur: 8, strength: 0.3) }
     func lift(_ index: Int, of count: Int) -> CGSize { CGSize(width: 0, height: -7) }
+    func entry(_ index: Int, of count: Int) -> Exit? { nil }
     func head(_ index: Int, of count: Int) -> Head? { nil }
+    func swim(_ index: Int, of count: Int) -> Swim? { nil }
+    func swim(token variant: Int) -> Swim? { nil }
 
     /// 单独一份有八个样子，存放处里轮着用，堆在一起才不会个个一样。`variant` 随便给，`dim` 是暗几档。
     /// `part` 是整张照片，还是只要东西本身、只要影子（罐子里分开画）。
@@ -153,6 +162,11 @@ public struct Cover: Sendable {
         case flip
         /// 没有盖子，还没轮到的日子是夜里，轮到时天亮。两个颜色是夜里照在东西上的光，浅色、深色模式各一个。
         case dawn(UInt32, UInt32)
+        /// 花苞绽开：花苞拧着往花心缩，花瓣一片片从它底下伸出来。`center` 是花心在画布上的位置，
+        /// `core` 是花苞拧着的那一团，不带萼和影子：绽开时它压在花瓣上面，萼在花瓣底下。
+        case bloom(center: CGPoint, core: Photo)
+        /// 撕开：从上往下裂成左右两半，往两边倒下去拿走。包装纸。
+        case tear
     }
 
     /// 盖子的照片，连同它比底下多出来的那一点影子。天亮的没有。
@@ -165,11 +179,11 @@ public struct Cover: Sendable {
     }
 }
 
-/// 存下的放在哪：水果进玻璃罐，羊进羊圈，钞票进保险柜。
-public enum StoreKind: Sendable {
-    case jar, pen, safe
+/// 存下的放在哪：水果进玻璃罐，羊进羊圈，鱼进池塘，钞票进保险柜。
+public enum StoreKind: CaseIterable, Sendable {
+    case jar, pen, pond, safe
 
-    /// 里面的东西跟着手机动：玻璃罐里的滚，羊圈里的羊走（`Jostle`）。保险柜里一捆捆码好的钞票不动。
+    /// 里面的东西跟着手机动：玻璃罐里的滚，羊圈里的羊走，池塘里的鱼游（`Jostle`）。保险柜里一捆捆码好的钞票不动。
     public var moves: Bool { self != .safe }
 }
 
@@ -214,6 +228,9 @@ public enum Skins {
         case .pomegranate: return PomegranateSkin()
         case .sheep: return SheepSkin()
         case .cash: return CashSkin()
+        case .flower: return FlowerSkin()
+        case .chocolate: return ChocolateSkin()
+        case .koi: return KoiSkin()
         }
     }
 }
