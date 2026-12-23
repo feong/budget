@@ -70,7 +70,7 @@ struct FlowerSkin: Skin {
     }
 
     /// 花萼：每片花瓣底下一片。花瓣都摘光了，剩下的就是它和花心。
-    func back(count: Int, scheme: ColorScheme) -> Photo {
+    func back(count: Int, scheme: ColorScheme) -> Photo? {
         Photo(Cell("flower-calyx-\(count)"), of: CGRect(around: center, width: 192, height: 192), left: 14, top: 14, right: 29, bottom: 34)
     }
 

@@ -177,9 +177,13 @@ struct SkinPicker: View {
         return Button { pick(choice) } label: {
             VStack(spacing: 12) {
                 ZStack(alignment: .topTrailing) {
-                    RoundedRectangle(cornerRadius: 30, style: .continuous)
-                        .fill(skin.palette.backdrop(scheme))
-                        .shadow(color: .black.opacity(scheme == .dark ? 0.4 : 0.10), radius: 14, y: 6)
+                    Backdrop(skin: skin)
+                        .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
+                        .background {
+                            RoundedRectangle(cornerRadius: 30, style: .continuous)
+                                .fill(skin.palette.backdrop(scheme))
+                                .shadow(color: .black.opacity(scheme == .dark ? 0.4 : 0.10), radius: 14, y: 6)
+                        }
                     // 今天花完了，照今天的样子画就是一张张空盘子、空钱包，看不出哪个好看：花完了就画满的。
                     Board(skin: skin, count: count, spent: spent.count >= count ? [] : spent, size: cardWidth * 0.86)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)

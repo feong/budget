@@ -11,13 +11,12 @@ import simd
 /// 装的东西变了（新一天收进来几份、换了皮肤），下次打开存放处时重新码好；没变就接着上次停下的样子。
 ///
 /// 羊圈：羊不滚，是走（`Flock`）。新一天进来几只，原来的还在它们走到的地方，新来的站在码好的位置上。
-/// 池塘：鱼一直在游（`Shoal`），看久了歇下来。新来的几条也一样。
-/// 保险柜里的不动。
+/// 保险柜里的不动。水里的鱼（锦鲤）没有存放处装着，归 `Lagoon` 管。
 ///
 /// 什么时候读手机、读到的怎么换算，在 App 里（`Tilt`）。
 @MainActor @Observable
 public final class Jostle {
-    /// 一份画在哪、转了几度，存放处自己的坐标。后面几样只有羊用，最后一样只有鱼用。
+    /// 一份画在哪、转了几度，存放处自己的坐标。后面几样只有羊用。
     struct Pose: Equatable {
         var center: CGPoint
         var turn: Double
@@ -29,8 +28,6 @@ public final class Jostle {
         var squash: CGFloat = 1
         /// 谁画在前面，大的在前。
         var depth: Double = 0
-        /// 尾巴摆到哪了，身子弯了多少。鱼头朝哪边就是 `turn`。
-        var stroke = Stroke.rest
     }
 
     /// 一份现在的样子，各记各的：哪一份动了，只有画它的那一处跟着重算。羊圈里常常只有一只在走。
@@ -58,7 +55,6 @@ public final class Jostle {
 
     @ObservationIgnored private var tumble: Tumble?
     @ObservationIgnored private var flock: Flock?
-    @ObservationIgnored private var shoal: Shoal?
     /// 每一份画的时候往下错开多少（码放时错开的，前后看起来才不在一个平面上），在前面还是后面。
     @ObservationIgnored private var lifts: [CGFloat] = []
     @ObservationIgnored private var depths: [Double] = []
@@ -75,32 +71,30 @@ public final class Jostle {
 
     public init() {}
 
-    /// 停稳了，不再跟着手机的时候什么都不用再算：玻璃罐要是竖着停的（或者还没动过），羊圈里的都站住了，池塘里的都停下了。
+    /// 停稳了，不再跟着手机的时候什么都不用再算：玻璃罐要是竖着停的（或者还没动过），羊圈里的都站住了。
     public var settled: Bool {
         guard resting else { return false }
-        guard flock == nil, shoal == nil, let calm else { return true }
+        guard flock == nil, let calm else { return true }
         return calm.near(Feeling(pull: CGVector(dx: 0, dy: 1), press: 0))
     }
 
     /// 装上这种皮肤的 `count` 份（装满了就只装得下那么多），打开存放处时叫。
     /// 和现在装的一样就接着刚才的样子；停着的话，这会儿手机差不多竖着拿就不用醒（见 `step`）。
-    /// 玻璃罐里的东西会滚，羊圈里的羊会走，池塘里的鱼会游，保险柜里的不动。
+    /// 玻璃罐里的东西会滚，羊圈里的羊会走，保险柜里的不动。
     public func fill(_ skin: any Skin, count: Int) {
         switch skin.store {
         case .jar: fillJar(skin, count: count)
         case .pen: fillPen(skin, count: count)
-        case .pond: fillPond(skin, count: count)
-        case .safe: return
+        case .safe, .water: return
         }
     }
 
-    /// 不看存放处了。羊停下来站住，鱼慢慢停下；玻璃罐照旧，接着叫 `step`，照竖着拿的样子落稳。
+    /// 不看存放处了。羊停下来站住；玻璃罐照旧，接着叫 `step`，照竖着拿的样子落稳。
     public func leave() {
         flock?.leave()
-        shoal?.leave()
     }
 
-    /// 一秒算几次就够顺：玻璃罐里的东西滚得快，要跟着屏幕刷新；羊走得慢、鱼游得慢，60 次就看不出差别，省一半电。
+    /// 一秒算几次就够顺：玻璃罐里的东西滚得快，要跟着屏幕刷新；羊走得慢，60 次就看不出差别，省一半电。
     public var pace: Double { tumble == nil ? 60 : 120 }
 
     private func fillJar(_ skin: any Skin, count: Int) {
@@ -116,7 +110,6 @@ public final class Jostle {
         tumble = Tumble(beads: places.map { Tumble.Bead(at: SIMD2(Double($0.rest.x), Double($0.rest.y)), angle: $0.turn * .pi / 180) },
                         room: room, radius: Double(Heap.gap) / 2, feel: skin.feel)
         flock = nil
-        shoal = nil
         lifts = places.map(\.lift)
         depths = places.map(\.depth)
         spots = places.map { Spot(Pose(center: $0.center, turn: $0.turn)) }
@@ -144,38 +137,12 @@ public final class Jostle {
         } else {
             flock = Flock(places: places)
             tumble = nil
-            shoal = nil
             spots = (0..<count).map { Spot(flock!.pose($0)) }
             dims = []
             contents = next
             resting = true
         }
         flock!.look()
-        clock = nil
-        spare = 0
-        still = 0
-    }
-
-    private func fillPond(_ skin: any Skin, count: Int) {
-        let count = min(max(count, 0), Heap.capacity(.pond))
-        let next = Contents(skin: skin.id, count: count)
-        let places = Heap.places(count, of: skin)
-        if shoal != nil, contents?.skin == skin.id {
-            if next != contents {
-                shoal!.herd(places)
-                spots = spots.prefix(count) + (spots.count..<count).map { Spot(shoal!.pose($0)) }
-                contents = next
-            }
-        } else {
-            shoal = Shoal(places: places)
-            tumble = nil
-            flock = nil
-            spots = (0..<count).map { Spot(shoal!.pose($0)) }
-            dims = []
-            contents = next
-        }
-        shoal!.look()
-        resting = true
         clock = nil
         spare = 0
         still = 0
@@ -188,7 +155,6 @@ public final class Jostle {
     /// `shake`：`pull` 里手机自己晃的那一下。玻璃罐不用分开；羊圈要分开，斜是斜，晃是晃。
     public func step(to time: Double, pull: CGVector, press: Double, shake: CGVector = .zero) {
         if flock != nil { return herd(to: time, pull: pull, press: press, shake: shake) }
-        if shoal != nil { return swim(to: time, pull: pull, press: press, shake: shake) }
         guard tumble != nil else { return }
         let feeling = Feeling(pull: pull, press: press), last = clock
         clock = time
@@ -252,43 +218,15 @@ public final class Jostle {
         }
     }
 
-    /// 池塘：每一帧先看手机，想一想谁该换个主意；都歇着、没有新的动静，就什么都不算。
-    private func swim(to time: Double, pull: CGVector, press: Double, shake: CGVector) {
-        let last = clock
-        clock = time
-        let elapsed = last.map { min(max(time - $0, 0), 0.05) } ?? 0
-        let (downhill, kick) = shoal!.sense(pull: SIMD2(Double(pull.dx), Double(pull.dy)), press: press,
-                                            shake: SIMD2(Double(shake.dx), Double(shake.dy)), over: elapsed)
-        let stirred = shoal!.mind(downhill: downhill, kick: kick, over: elapsed)
-        if resting {
-            guard stirred || simd_length(downhill) > Shoal.footing else { return }
-            resting = false
-            still = 0
-            spare = 0
-        }
-        guard last != nil else { return }
-        spare += elapsed
-        while spare >= Shoal.step {
-            shoal!.advance(downhill: downhill)
-            spare -= Shoal.step
-        }
-        for index in spots.indices { show(index, shoal!.pose(index)) }
-        still = shoal!.quiet ? still + elapsed : 0
-        if still >= 0.2 {
-            shoal!.halt()
-            resting = true
-        }
-    }
-
     /// 只在变了的时候改，没动的那几份画它的地方不用重算。
     private func show(_ index: Int, _ pose: Pose) {
         if spots[index].pose != pose { spots[index].pose = pose }
     }
 
     /// 第 `index` 份现在画在哪。装的不是 `contents` 时没有，照码好的样子画。
-    /// 羊圈、池塘里只看是不是同一种皮肤：零点结算时新来的几只还没进来，原来的照样在它们走到的地方，新来的落到码好的位置上。
+    /// 羊圈里只看是不是同一种皮肤：零点结算时新来的几只还没进来，原来的照样在它们走到的地方，新来的落到码好的位置上。
     func pose(_ index: Int, in contents: Contents) -> Pose? {
-        guard let mine = self.contents, mine.skin == contents.skin, flock != nil || shoal != nil || mine.count == contents.count,
+        guard let mine = self.contents, mine.skin == contents.skin, flock != nil || mine.count == contents.count,
               spots.indices.contains(index) else { return nil }
         return spots[index].pose
     }

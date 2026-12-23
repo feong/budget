@@ -116,6 +116,8 @@ struct Shown: View {
 }
 
 public extension EnvironmentValues {
+    /// 次要的小字写多实，见 `Palette.quiet`。
+    @Entry var quiet = 0.55
     /// 照片按原来的几成读，1 是原样。小组件能用的内存很少，板子画得小，就只读那么大的（见 `Board.photoScale`）。
     @Entry var photoScale: Double = 1
     /// 小组件着色时照片怎么画。不设的话系统只看不透明的地方，整张照片涂成一片颜色，看不出哪份花掉了。
@@ -170,6 +172,9 @@ package enum Darkroom {
         return Bundle(url: main.deletingLastPathComponent().deletingLastPathComponent().appending(path: name))
     }()
 
+    /// 和照片放在一起的一个文件。
+    static func file(_ name: String, _ kind: String) -> URL? { folder?.url(forResource: name, withExtension: kind) }
+
     /// `scale` 是读原样的几成（见 `Board.photoScale`），不到 1 时直接按小的解码。
     package static func photo(_ cell: Cell, scale: Double = 1) -> CGImage? {
         let scale = min(max(scale, 0.05), 1)
@@ -181,7 +186,7 @@ package enum Darkroom {
             if let made { shelf[key] = made }
             return made
         }
-        guard let file = folder?.url(forResource: cell.file, withExtension: "heic"),
+        guard let file = file(cell.file, "heic"),
               let source = CGImageSourceCreateWithURL(file as CFURL, nil),
               let whole = read(source, cells: cell.count, scale: scale), let space = whole.colorSpace
         else { return nil }
@@ -334,7 +339,7 @@ package enum Darkroom {
     }
 
     /// 三遍方框模糊，差不多就是标准差 `sigma` 个像素的高斯模糊。照片外面当作什么都没有。
-    private static func blurred(_ plane: [UInt8], width: Int, height: Int, sigma: Double) -> [UInt8] {
+    static func blurred(_ plane: [UInt8], width: Int, height: Int, sigma: Double) -> [UInt8] {
         var one = plane, two = [UInt8](repeating: 0, count: plane.count)
         // 三遍宽 w 的方框，方差是 (w² - 1) / 4。宽要是单数。
         let side = UInt32(2 * Int(((4 * sigma * sigma + 1).squareRoot() - 1) / 2 + 0.5) + 1)
@@ -380,11 +385,13 @@ package enum Darkroom {
 
 public extension Skins {
     /// 先把一种皮肤要用的照片读好，等画面用到时就不会卡一下。`store`：连存放处的一起读。`covers`：连还没轮到的日子盖着的一起读。
-    /// 几个文件同时读。
-    static func load(_ skin: any Skin, counts: [Int], scheme: ColorScheme, store: Bool, covers: Bool = false) {
+    /// `board`：板子上的几份也读。App 里自己游的鱼不用照片，正用着锦鲤时不读。几个文件同时读。
+    static func load(_ skin: any Skin, counts: [Int], scheme: ColorScheme, store: Bool, covers: Bool = false, board: Bool = true) {
         var cells = store ? skin.store.photos.map(\.cell) + [skin.token(0)] : [], layers: [Cell] = []
+        if store, skin.openWater { cells.append(Lilies.photo.cell) }
+        if board, let scene = skin.scene(scheme) { cells.append(scene.cell) }
         for count in Set(counts) where Board.counts.contains(count) {
-            cells += [skin.back(count: count, scheme: scheme), skin.piece(0, of: count), skin.front(count: count)].compactMap { $0?.cell }
+            if board { cells += [skin.back(count: count, scheme: scheme), skin.piece(0, of: count), skin.front(count: count)].compactMap { $0?.cell } }
             if covers, let cover = skin.cover(count: count, scheme: scheme) {
                 cells += [cover.photo?.cell].compactMap { $0 }
                 layers += cover.layers
@@ -408,8 +415,8 @@ public extension Skins {
             // 羊圈里的羊走起来身子一颠一颠，影子留在草地上，也分开画。
             let parts = variants.flatMap { [skin.token($0, part: .bare), skin.token($0, part: .cast)] }
             DispatchQueue.concurrentPerform(iterations: parts.count) { _ = Darkroom.photo(parts[$0]) }
-        case .pond:
-            // 池塘里的鱼游到哪边影子都在右下方，也分开画。
+        case .water:
+            // 鱼朝哪边影子都在右下方，也分开画。
             let parts = variants.flatMap { [skin.token($0, part: .bare), skin.token($0, part: skin.shade.part)] }
             DispatchQueue.concurrentPerform(iterations: parts.count) { _ = Darkroom.photo(parts[$0]) }
         case .safe:

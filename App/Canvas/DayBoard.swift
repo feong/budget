@@ -20,8 +20,10 @@ struct DayBoard: View, Equatable {
     var closed = false
     /// 新一天开始时，这一天（昨天）剩下的几份收进存放处。
     var stow: Stow? = nil
-    /// 草地上的羊闲着时自己吃草、抬头，盆里的鱼摆尾。只有今天的有。
+    /// 草地上的羊闲着时自己吃草、抬头。只有今天的有。
     var graze: Graze? = nil
+    /// 整块屏幕的水（锦鲤）：鱼不在板子上，在水里到处游，整块屏幕都点得到。这里只画盖着的荷叶。
+    var lagoon: Lagoon? = nil
     /// 按住不动一会儿：换皮肤。只有今天的画面才有。
     var longPressed: (() -> Void)? = nil
     var spent: () -> Void
@@ -51,6 +53,7 @@ struct DayBoard: View, Equatable {
     nonisolated static func == (a: DayBoard, b: DayBoard) -> Bool {
         a.skin.id == b.skin.id && a.day == b.day && a.side == b.side && a.lane == b.lane && a.active == b.active
             && a.spendable == b.spendable && a.draft == b.draft && a.closed == b.closed && a.stow == b.stow && a.graze === b.graze
+            && a.lagoon === b.lagoon
     }
 
     var body: some View {
@@ -58,18 +61,20 @@ struct DayBoard: View, Equatable {
         let count = (ledger.plan(on: day) ?? draft)?.portions(on: day) ?? 0, gone = ledger.spentIndexes(on: day)
         GeometryReader { proxy in
             board(count: count, gone: gone)
-                .contentShape(Rectangle())
+                .contentShape(.interaction, Rectangle().inset(by: active && lagoon != nil ? -2000 : 0))
                 .gesture(touch(count: count, gone: gone, in: proxy), isEnabled: active)
         }
         .frame(width: side, height: side)
-        // 花掉的、手指按着的羊不自己吃草。鱼被按住、花掉、放回时甩几下尾巴。
-        .onChange(of: gone, initial: true) { _, gone in graze?.gone = gone }
+        // 花掉的、手指按着的羊不自己吃草。
         .onChange(of: gone.union(held), initial: true) { _, away in graze?.away = away }
+        .onChange(of: held) { _, held in if active { lagoon?.held = Set(held) } }
         .onChange(of: touching) { _, touching in
             guard !touching else { return }
             Task { if !self.touching, !held.isEmpty { finish(.ignored, moved: 0) } }
         }
         .modifier(Taps(held: held.count, gone: gone.count, returned: returned, active: active, ahead: day > budget.today))
+        // 水里点得到的是整块屏幕，旁白框住的还是板子那一块。
+        .contentShape(.accessibility, Rectangle())
         .accessibilityElement()
         .accessibilityLabel("board.label")
         // 提前存下了的一天，剩下的已经抛进存放处，读 0 份。
@@ -85,7 +90,8 @@ struct DayBoard: View, Equatable {
 
     private func board(count: Int, gone: Set<Int>) -> some View {
         ZStack {
-            Board(skin: skin, count: count, spent: gone, held: pushedIn ? [] : Set(held), size: side, closed: closed, stow: stow, graze: graze)
+            Board(skin: skin, count: count, spent: gone, held: pushedIn ? [] : Set(held), size: side, closed: closed, stow: stow, graze: graze,
+                  bare: lagoon != nil)
                 // 份数变了就整块换掉，不让每一瓣各自变形。旧的等新的盖上来再退，中间不会变淡。
                 .id(count)
                 .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2)),
@@ -112,13 +118,25 @@ struct DayBoard: View, Equatable {
                 switch gesture {
                 case .idle:
                     // 点在空白处什么都不发生，碰到还在的就花，碰到空位就放回。
-                    begin(passing(value.startLocation.x) ? nil : Touch.target(at: start, on: skin, count: count, spent: gone))
+                    if passing(value.startLocation.x) {
+                        begin(nil)
+                    } else if let lagoon {
+                        begin(fish(in: lagoon, at: value.startLocation, start, count: count, gone: gone))
+                    } else {
+                        begin(Touch.target(at: start, on: skin, count: count, spent: gone))
+                    }
                     waitForLongPress()
                 case .collecting, .returning, .blocking, .ignored: break
                 }
                 // 手指挪开超过 10 点就不算长按了。
                 if hypot(point.x - start.x, point.y - start.y) > 10 { pressing?.cancel() }
-                if case .collecting = gesture {
+                if lagoon != nil {
+                    // 鱼到处都是，点一下才花：手指一拖开就放了它，是翻页、进存放处（画布那边也是走开 12 点算拖）。
+                    if case .collecting = gesture, hypot(value.translation.width, value.translation.height) >= Track.slack {
+                        gesture = .ignored
+                        withAnimation(Motion.touch) { held = [] }
+                    }
+                } else if case .collecting = gesture {
                     slide(from: touched ? last : start, to: point, start: start, spots: spots, reach: reach, gone: gone)
                 }
                 touched = true
@@ -127,6 +145,18 @@ struct DayBoard: View, Equatable {
             .onEnded { value in
                 finish(gesture, moved: hypot(value.translation.width, value.translation.height))
             }
+    }
+
+    /// 手指点在水里：点中的鱼。还盖着的话，点荷叶算点它底下的一条。都没点中，水面荡开一圈。
+    private func fish(in lagoon: Lagoon, at point: CGPoint, _ local: CGPoint, count: Int, gone: Set<Int>) -> Touch? {
+        if closed {
+            let middle = Board.side / 2
+            guard hypot(local.x - middle, local.y - middle) < middle * 0.95 else { return nil }
+            return (0..<count).first { !gone.contains($0) }.map { .spend($0) }
+        }
+        if let slot = lagoon.touch(point, on: day) { return .spend(slot) }
+        lagoon.stir(at: point, on: day)
+        return nil
     }
 
     /// 屏幕上的一点换成画布坐标。

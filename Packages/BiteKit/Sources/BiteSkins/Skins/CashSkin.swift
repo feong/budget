@@ -65,7 +65,7 @@ struct CashSkin: Skin {
     }
 
     /// 摊开的皮夹，里面是绒面。比最上面一张再高出一点，底边和口袋齐。
-    func back(count: Int, scheme: ColorScheme) -> Photo {
+    func back(count: Int, scheme: ColorScheme) -> Photo? {
         let pocket = pocket(count), top = top(count) - 10
         return Photo(Cell("cash-wallet-\(count)"), of: CGRect(x: pocket.minX, y: top, width: pocket.width, height: pocket.maxY - top),
                      left: 14, top: 12, right: 24, bottom: 30)
@@ -79,7 +79,7 @@ struct CashSkin: Skin {
     /// 还没轮到的那天，皮夹合着：一片和皮夹一样大的皮盖在上面，压着橘子印，下沿一颗按扣。轮到时绕着上沿翻开。
     /// 六张以上皮夹一样大，共用一张。
     func cover(count: Int, scheme: ColorScheme) -> Cover? {
-        Cover(Photo(Cell("cash-flap-\(min(count, 6))"), of: back(count: count, scheme: scheme).subject, left: 14, top: 12, right: 26, bottom: 32),
+        Cover(Photo(Cell("cash-flap-\(min(count, 6))"), of: back(count: count, scheme: scheme)!.subject, left: 14, top: 12, right: 26, bottom: 32),
               opening: .flip)
     }
 

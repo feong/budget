@@ -59,7 +59,7 @@ struct PomegranateSkin: Skin {
         let boxes = Self.boxes[Board.row(count)].map { $0.offsetBy(dx: center.x, dy: center.y) }, mine = boxes[index]
         // 同一个文件里每格要一样大，按最大的一格来，四周再留一点给影子。
         // 对齐到石榴那张照片 5 点一格的网格上（1 点拍 3.2 像素，5 点正好 16 像素），拍的时候才能拿空石榴当底来比。
-        let origin = back(count: count, scheme: .light).frame.origin
+        let origin = back(count: count, scheme: .light)!.frame.origin
         func up(_ x: CGFloat) -> CGFloat { (x / 5).rounded(.up) * 5 }
         func down(_ x: CGFloat) -> CGFloat { (x / 5).rounded(.down) * 5 }
         let width = up(boxes.map(\.width).max()! + 14), height = up(boxes.map(\.height).max()! + 14)
@@ -68,7 +68,7 @@ struct PomegranateSkin: Skin {
         return Photo(Cell("pomegranate-\(count)", index, of: count), of: mine, frame: frame)
     }
 
-    func back(count: Int, scheme: ColorScheme) -> Photo {
+    func back(count: Int, scheme: ColorScheme) -> Photo? {
         // 上面多留的是小冠。
         Photo(Cell("pomegranate-husk-\(count)"), of: CGRect(around: center, width: radius * 2, height: radius * 2), left: 24, top: 40, right: 44, bottom: 54)
     }

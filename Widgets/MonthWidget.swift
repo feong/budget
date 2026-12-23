@@ -82,7 +82,7 @@ private struct MonthDots: View {
                 .padding(.trailing, margin)
             }
         }
-        .containerBackground(for: .widget) { skin.palette.backdrop(scheme) }
+        .containerBackground(for: .widget) { Backdrop(skin: skin, detail: 0.6) }
     }
 
     private func dot(_ day: Day, next: Day?, ink: Color, mark: Color, side: CGFloat) -> some View {

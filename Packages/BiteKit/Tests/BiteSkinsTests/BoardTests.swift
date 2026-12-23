@@ -103,7 +103,11 @@ import Testing
     /// 每种皮肤在每种份数下要用的照片都在，浅色深色都有。缺了就用 `SkinStudio` 补拍。
     @Test(arguments: SkinID.allCases, Board.counts) func everyPhotoHasBeenTaken(id: SkinID, count: Int) {
         let skin = Skins.skin(id)
-        var photos = [skin.back(count: count, scheme: .light), skin.back(count: count, scheme: .dark)] + skin.store.photos
+        var photos = skin.store.photos + (skin.openWater ? [Lilies.photo] : [])
+        // 没有容器的（锦鲤）底下铺的是一片水。
+        for scheme in [ColorScheme.light, .dark] {
+            photos += [skin.back(count: count, scheme: scheme), skin.scene(scheme)].compactMap { $0 }
+        }
         photos += (0..<count).map { skin.piece($0, of: count) }
         if let front = skin.front(count: count) { photos.append(front) }
         // 还没轮到的日子盖着的：整个的橘子、合上的皮夹、碟子和木板的盖子。羊在夜里，不用照片。
@@ -124,6 +128,7 @@ import Testing
             photos += [skin.back(count: count, scheme: scheme), cover?.photo].compactMap { $0 }
             if case .bloom(_, let core)? = cover?.opening { photos.append(core) }
         }
+        if skin.openWater { photos.append(Lilies.photo) }
         for photo in photos {
             let image = try #require(Darkroom.photo(photo.cell)), taken = photo.natural.frame
             #expect(abs(CGFloat(image.width) - taken.width * Board.photoDensity) <= 1.5, "\(photo.cell)")
@@ -132,8 +137,8 @@ import Testing
     }
 
     /// 一个个分开摆的：每一份都在碟子、木板、草地、金箔里面，谁也不压着谁。
-    @Test(arguments: [SkinID.blueberry, .strawberry, .sheep, .chocolate], Board.counts) func portionsSitApartInsideTheirHolder(id: SkinID, count: Int) {
-        let skin = Skins.skin(id), holder = skin.back(count: count, scheme: .light).subject
+    @Test(arguments: [SkinID.blueberry, .strawberry, .sheep, .chocolate], Board.counts) func portionsSitApartInsideTheirHolder(id: SkinID, count: Int) throws {
+        let skin = Skins.skin(id), holder = try #require(skin.back(count: count, scheme: .light)).subject
         let bodies = (0..<count).map { skin.piece($0, of: count).subject }
         for (index, body) in bodies.enumerated() {
             #expect(holder.contains(body), "\(index)")
@@ -163,11 +168,18 @@ import Testing
         }
     }
 
+    /// 底色就是水的平均颜色：App 里活的水淡进来时，看不出底下换过。
+    @MainActor @Test(arguments: [ColorScheme.light, .dark]) func theBackdropIsTheColorOfTheWater(scheme: ColorScheme) throws {
+        let skin = Skins.skin(.koi), scene = try #require(skin.scene(scheme))
+        let water = glance(try #require(Darkroom.photo(scene.cell)), side: 1), flat = skin.palette.backdrop(scheme).resolve(in: EnvironmentValues())
+        for (seen, own) in zip(water, [flat.red, flat.green, flat.blue]) { #expect(abs(seen - Double(own)) < 0.015, "\(water.map { Int(($0 * 255).rounded()) })") }
+    }
+
     /// 小组件里板子画得小，照片只读那么大：大小是原样的那几成，一个文件里并排的几格照样一格一格分得开，
     /// 透明的地方照样透明，缩到一样大看和原样一样。
     @Test(arguments: SkinID.allCases) func photosCanBeReadSmallForWidgets(id: SkinID) throws {
         let skin = Skins.skin(id), count = 7
-        var cells = [skin.back(count: count, scheme: .light).cell, skin.back(count: count, scheme: .dark).cell]
+        var cells = [ColorScheme.light, .dark].flatMap { [skin.back(count: count, scheme: $0), skin.scene($0)].compactMap { $0?.cell } }
         cells += (0..<count).map { skin.piece($0, of: count).cell } + [skin.cover(count: count, scheme: .light)?.photo?.cell].compactMap { $0 }
         for cell in cells {
             let full = try #require(Darkroom.photo(cell)), small = try #require(Darkroom.photo(cell, scale: 0.3))
@@ -209,7 +221,7 @@ import Testing
         let skin = Skins.skin(id)
         for scheme in [ColorScheme.light, .dark] {
             guard let photo = skin.cover(count: count, scheme: scheme)?.photo else { continue }
-            let room = CGRect(x: 0, y: 0, width: Board.side, height: Board.side).union(skin.back(count: count, scheme: scheme).subject)
+            let room = CGRect(x: 0, y: 0, width: Board.side, height: Board.side).union(skin.back(count: count, scheme: scheme)?.subject ?? .null)
             #expect(room.contains(photo.subject), "\(photo.cell)")
             for spot in skin.spots(count: count) {
                 #expect(photo.subject.contains(spot), "\(photo.cell) \(spot)")
@@ -224,7 +236,7 @@ import Testing
         let room = switch skin.store {
         case .jar: Heap.jar
         case .pen: Heap.pen
-        case .pond: Heap.pond
+        case .water: Heap.water
         case .safe: Heap.safe
         }
         for count in 1...full {

@@ -40,7 +40,7 @@ struct SheepSkin: Skin {
               margin: EdgeInsets(top: 12, leading: 10, bottom: 20, trailing: 24), scale: scale(count: count), shot: Self.shot)
     }
 
-    func back(count: Int, scheme: ColorScheme) -> Photo {
+    func back(count: Int, scheme: ColorScheme) -> Photo? {
         // 上面多留的是栅栏。
         Photo(Cell("sheep-meadow-\(count)"), of: CGRect(x: 14, y: 72, width: 312, height: 246), left: 22, top: 50, right: 36, bottom: 46)
     }

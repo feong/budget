@@ -46,7 +46,7 @@ struct BlueberrySkin: Skin {
               margin: EdgeInsets(top: 10, leading: 10, bottom: 28, trailing: 27), scale: scale(count: count), shot: Self.shot)
     }
 
-    func back(count: Int, scheme: ColorScheme) -> Photo {
+    func back(count: Int, scheme: ColorScheme) -> Photo? {
         Photo(Cell("blueberry-dish-\(count)" + (scheme == .dark ? "-dark" : "")), of: CGRect(around: center, width: radius * 2, height: radius * 2),
               left: 18, top: 18, right: 47, bottom: 62)
     }

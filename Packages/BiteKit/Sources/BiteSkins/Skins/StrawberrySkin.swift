@@ -35,7 +35,7 @@ struct StrawberrySkin: Skin {
               margin: EdgeInsets(top: 14, leading: 12, bottom: 30, trailing: 20), scale: scale(count: count), shot: Self.shot)
     }
 
-    func back(count: Int, scheme: ColorScheme) -> Photo {
+    func back(count: Int, scheme: ColorScheme) -> Photo? {
         // 上面多留的是把手。
         Photo(Cell("strawberry-board-\(count)" + (scheme == .dark ? "-dark" : "")), of: Self.plank, left: 18, top: 64, right: 42, bottom: 50)
     }

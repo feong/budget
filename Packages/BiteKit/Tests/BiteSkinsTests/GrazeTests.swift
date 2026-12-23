@@ -7,7 +7,6 @@ import Testing
 
 /// 草地上的羊闲着时自己吃草：一次一两只，平时抬着头的低下去吃草再抬起来，平时在吃草的抬头看看或者嚼两口；
 /// 花掉的、按着的不动；不看了很快都回到平时的样子；停着的时候不用一帧一帧地算。
-/// 盆里的鱼一样，闲着时摆几下尾巴；被按住、花掉、放回的那一下马上甩几下。
 @MainActor @Suite struct GrazeTests {
     nonisolated static let frame = 1.0 / 60
     let sheep = Skins.skin(.sheep)
@@ -112,73 +111,6 @@ import Testing
         }
         #expect(Double(steps) < 60 / Self.frame * 0.7, "\(steps)")
         #expect(moved.count >= 8)
-    }
-
-    /// 盆里的鱼：一次最多两条在摆，一分钟里差不多每条都摆过；往前游出一小段再回来，摆完和照片里一样；一帧一帧接得上，不跳。
-    @Test(arguments: [3, 10]) func fishSwishTheirTailsNowAndThen(count: Int) {
-        let koi = Skins.skin(.koi), graze = Graze()
-        graze.fill(koi, count: count)
-        graze.begin(at: 0)
-        #expect(graze.swimming)
-        var time = 0.0, last = graze.spots.map(\.stroke), moved = Set<Int>(), most = 0, ahead = 0.0
-        while time < 60 {
-            graze.step(to: time)
-            let now = graze.spots.map(\.stroke)
-            let busy = now.indices.filter { !now[$0].still }
-            most = max(most, busy.count)
-            moved.formUnion(busy)
-            for (a, b) in zip(now, last) {
-                #expect(a.sway >= 0 && a.sway <= 1 && a.ahead > -0.01)
-                #expect(abs(a.sway - b.sway) < 0.1 && abs(a.ahead - b.ahead) < 1)
-                ahead = max(ahead, a.ahead)
-            }
-            last = now
-            time += Self.frame
-        }
-        #expect(most <= Graze.together && most >= 1)
-        // 摆一次比羊低一次头久，一分钟轮不到那么多条。
-        #expect(moved.count >= min(count, 6), "\(moved.sorted())")
-        #expect(ahead > 3 && ahead < 16, "\(ahead)")
-        graze.end(at: time)
-        graze.step(to: time + 0.5)
-        #expect(graze.still)
-        #expect(graze.step(to: time + 0.6) == nil)
-    }
-
-    /// 花掉一条：不等轮到，马上叫醒，使劲甩几下，一秒里停下；按住的那条轻轻摆两下。羊不这样，没在看着时也不这样。
-    @Test func aFishDartsTheMomentItIsTouched() {
-        let koi = Skins.skin(.koi), graze = Graze()
-        var woken = 0
-        graze.roused = { woken += 1 }
-        graze.fill(koi, count: 5)
-        graze.gone = [4]
-        #expect(woken == 0)
-        graze.begin(at: 0)
-        graze.step(to: 0)
-        func most(_ index: Int, from start: Double) -> Double {
-            var sway = 0.0, time = start
-            while time < start + 1 {
-                graze.step(to: time)
-                sway = max(sway, graze.spots[index].stroke.sway)
-                time += Self.frame
-            }
-            return sway
-        }
-        graze.away = [4, 1]
-        #expect(woken == 1)
-        let held = most(1, from: 0.1)
-        graze.gone = [4, 1]
-        #expect(woken == 2)
-        let gone = most(1, from: 1.2)
-        #expect(held > 0.2 && gone > held + 0.2, "\(held) \(gone)")
-        #expect(graze.spots[1].stroke.still)
-        let flock = Graze()
-        flock.roused = { woken += 1 }
-        flock.fill(sheep, count: 5)
-        flock.begin(at: 0)
-        flock.gone = [1]
-        flock.away = [1]
-        #expect(woken == 2 && !flock.swimming)
     }
 
     /// 换了只数：都回到平时的样子，重新来。别的皮肤没有会动的头。

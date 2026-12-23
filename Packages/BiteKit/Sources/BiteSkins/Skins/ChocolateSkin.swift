@@ -50,7 +50,7 @@ struct ChocolateSkin: Skin {
     }
 
     /// 拆开摊平的金箔，比巧克力大一圈，上面压着每一块的印子。
-    func back(count: Int, scheme: ColorScheme) -> Photo {
+    func back(count: Int, scheme: ColorScheme) -> Photo? {
         Photo(Cell("chocolate-foil-\(count)"), of: Self.bar.insetBy(dx: -20, dy: -20), left: 15, top: 15, right: 25, bottom: 25)
     }
 

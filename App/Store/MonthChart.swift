@@ -187,6 +187,7 @@ struct DayDetail: View {
     var first: Day
     var currency: String
     var ink: Color
+    @Environment(\.quiet) private var quiet
 
     static let height: CGFloat = 70
 
@@ -196,7 +197,7 @@ struct DayDetail: View {
                 (Text(day.day.utcDate, format: Date.FormatStyle(timeZone: .gmt).month().day().weekday())
                     + Text(verbatim: " · ") + Text(SkinChoice.fixed(ledger.skin(on: day.day)).name))
                     .font(.system(size: 13, weight: .medium, design: .rounded))
-                    .opacity(0.55)
+                    .opacity(quiet)
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     Self.headline(day, ledger: ledger, currency: currency)
                         .font(.system(size: 22, weight: .semibold, design: .rounded))
@@ -204,7 +205,7 @@ struct DayDetail: View {
                     if let total = Self.total(day, ledger: ledger, currency: currency) {
                         total
                             .font(.system(size: 13, weight: .medium, design: .rounded))
-                            .opacity(0.55)
+                            .opacity(quiet)
                     }
                 }
                 .monospacedDigit()
@@ -213,12 +214,12 @@ struct DayDetail: View {
                 purchases(day)
                     .font(.system(size: 13, weight: .medium, design: .rounded))
                     .monospacedDigit()
-                    .opacity(0.55)
+                    .opacity(quiet)
                     .lineLimit(1)
             } else {
                 Text("store.detail.hint")
                     .font(.system(size: 13, weight: .medium, design: .rounded))
-                    .opacity(0.4)
+                    .opacity(quiet - 0.15)
                 if let saved = monthSaved {
                     Text("store.month.saved \(Text(first.utcDate, format: Date.FormatStyle(timeZone: .gmt).month())) \(saved)")
                         .font(.system(size: 22, weight: .semibold, design: .rounded))
@@ -303,6 +304,7 @@ private struct DayMarks: View {
     var length: Int
     var first: Day
     var ink: Color
+    @Environment(\.quiet) private var quiet
 
     var body: some View {
         GeometryReader { proxy in
@@ -321,7 +323,7 @@ private struct DayMarks: View {
         Text(Day(first.parts.year, first.parts.month, day).utcDate, format: Date.FormatStyle(timeZone: .gmt).day())
             .font(.system(size: 11, weight: .medium, design: .rounded))
             .monospacedDigit()
-            .foregroundStyle(ink.opacity(0.4))
+            .foregroundStyle(ink.opacity(quiet - 0.15))
             .fixedSize()
     }
 }

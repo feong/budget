@@ -15,6 +15,10 @@
 #define ECHOES 48
 #endif
 #define SKIN 0.03f
+/// 整个影棚（灯和四周的亮光）绕着镜头转过多少弧度，逆时针为正。平时不转；拍标本时转着圈各拍一张（`koi.msl`）。
+#ifndef LAMP_TURN
+#define LAMP_TURN 0.0f
+#endif
 
 #ifndef HAS_CORE
 static float core(float3, constant Shot &, constant float4 *) { return 1e5f; }
@@ -168,9 +172,10 @@ static Beam aim(float3 p, float3 n, thread uint &seed, Eye e, constant Shot &s, 
     float3 v = k + kx * at.x + ky * at.y;
     float far = length(v);
     v /= far;
+    float shape = keyShape(v, k, kx, ky);
+    v.xy = turn(v.xy, LAMP_TURN);
     Beam b = { e.right * v.x + e.up * v.y + e.toward * v.z, 0 };
     if (any(n != 0) && dot(n, b.d) <= 0) return b;
-    float shape = keyShape(v, k, kx, ky);
     if (shape <= 0) return b;
 #ifdef HAS_FUZZ
     // 穿过绒毛时，可能被其中一根挡住。
@@ -274,7 +279,9 @@ static float3 follow(float3 o, float3 d, thread uint &seed, thread int &layer, E
         float t = march(o, d, 1, 4000, s, spots);
         if (t < 0) {
             if (layer < 0 && s.backdrop < 0) { layer = 0; return 0; }
-            light += power * sky(float3(dot(d, e.right), dot(d, e.up), dot(d, e.toward)), withKey, s.backdrop);
+            float3 out = float3(dot(d, e.right), dot(d, e.up), dot(d, e.toward));
+            out.xy = turn(out.xy, -LAMP_TURN);
+            light += power * sky(out, withKey, s.backdrop);
             break;
         }
         float3 p = o + d * t, n = normalAt(p, s, spots);

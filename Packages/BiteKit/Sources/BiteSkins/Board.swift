@@ -18,6 +18,7 @@ public struct Board: View {
     var closed: Bool
     var stow: Stow?
     var graze: Graze?
+    var bare: Bool
     /// 只给 `SkinSheet` 看盖子打开到一半的样子用：盖子开到几成，不看 `closed`。
     package var opened: Double?
 
@@ -26,9 +27,10 @@ public struct Board: View {
 
     /// `closed`：还没轮到这一天，盖着（整个的橘子、合上的皮夹、夜里的羊）。变成 false 时打开，变回 true 时盖回去。
     /// `stow`：零点结算时，剩下的几份收进存放处。
-    /// `graze`：草地上的羊闲着时自己吃草、抬头，盆里的鱼摆尾（只有 App 里今天的板子有，小组件里的不动）。
+    /// `graze`：草地上的羊闲着时自己吃草、抬头（只有 App 里今天的板子有，小组件里的不动）。
+    /// `bare`：只画盖子。东西在别处画着（锦鲤在整块屏幕的水里游，见 `Lagoon`）。
     public init(skin: any Skin, count: Int, spent: Set<Int>, held: Set<Int> = [], size: CGFloat, closed: Bool = false, stow: Stow? = nil,
-                graze: Graze? = nil) {
+                graze: Graze? = nil, bare: Bool = false) {
         self.skin = skin
         self.count = count
         self.spent = spent
@@ -37,6 +39,7 @@ public struct Board: View {
         self.closed = closed
         self.stow = stow
         self.graze = graze
+        self.bare = bare
     }
 
     public var body: some View {
@@ -50,39 +53,24 @@ public struct Board: View {
         // 花苞绽开时，花瓣和花心跟着一起张开。
         let bloom: CGPoint? = if case .bloom(let center, _)? = cover?.opening { center } else { nil }
         ZStack {
-            let back = skin.back(count: laid, scheme: scheme)
-            PhotoView(photo: back)
+            if !bare, let back = skin.back(count: laid, scheme: scheme) { PhotoView(photo: back) }
             if let bloom, let cover, let photo = cover.photo, !reduceMotion {
                 Bud(photo: photo, progress: open, center: bloom)
                     .transaction(value: closed) { $0.animation = Cover.motion(cover.opening, still: false) }
             }
-            if graze != nil, !reduceMotion, count > 0, skin.swim(0, of: count) != nil {
-                // 鱼花掉、放回时水面荡开的涟漪，在鱼底下，荡不出水面。
-                ZStack {
-                    ForEach(0..<count, id: \.self) { index in
-                        Ripple(stirred: spent.contains(index), center: spots[index], reach: (skin.swim(index, of: count)?.length ?? 0) * 0.62)
-                    }
-                }
-                .clipShape(Path(ellipseIn: back.subject.insetBy(dx: 13, dy: 13)))
-            }
-            // 几份自己一层：鱼沉下去时只到别的鱼底下，不到盆底下。
-            ZStack {
-                ForEach(0..<count, id: \.self) { index in
-                    let piece = skin.piece(index, of: count)
-                    Piece(photo: piece, head: graze == nil ? nil : skin.head(index, of: count), swim: graze == nil ? nil : skin.swim(index, of: count),
-                          spot: graze?.spot(index))
-                        .modifier(Departure(
-                            gone: spent.contains(index),
-                            held: held.contains(index),
-                            exit: reduceMotion ? Exit(offset: .zero) : skin.exit(index, of: count),
-                            entry: reduceMotion ? nil : skin.entry(index, of: count),
-                            lift: skin.lift(index, of: count),
-                            anchor: UnitPoint(x: spots[index].x / Self.side, y: spots[index].y / Self.side)
-                        ))
-                        .modifier(stowing(index, at: spots[index], piece: piece, order: kept.firstIndex(of: index), of: kept.count))
-                        .unfolding(from: bloom, progress: open, late: Double(index) / Double(max(count, 1)), still: reduceMotion, closed: closed)
-                        .modifier(Dive(gone: spent.contains(index), swims: skin.swim(index, of: count) != nil))
-                }
+            // 锦鲤盖着的那天，鱼都躲在荷叶底下看不见，不画：不然会从叶子边上露出头尾，小组件也省一份内存。
+            ForEach(bare || skin.openWater && open == 0 ? 0..<0 : 0..<count, id: \.self) { index in
+                let piece = skin.piece(index, of: count)
+                Piece(photo: piece, head: graze == nil ? nil : skin.head(index, of: count), spot: graze?.spot(index))
+                    .modifier(Departure(
+                        gone: spent.contains(index),
+                        held: held.contains(index),
+                        exit: reduceMotion ? Exit(offset: .zero) : skin.exit(index, of: count),
+                        lift: skin.lift(index, of: count),
+                        anchor: UnitPoint(x: spots[index].x / Self.side, y: spots[index].y / Self.side)
+                    ))
+                    .modifier(stowing(index, at: spots[index], piece: piece, order: kept.firstIndex(of: index), of: kept.count))
+                    .unfolding(from: bloom, progress: open, late: Double(index) / Double(max(count, 1)), still: reduceMotion, closed: closed)
             }
             if let front = skin.front(count: laid) {
                 // 花蕊一直是那么大，花苞缩到它那么小时才露出来。
@@ -112,17 +100,16 @@ public struct Board: View {
     }
 }
 
-/// 一份的照片。闲着会动的（草地上的羊）头挪到哪就换成哪一格（`Skin.head`），挪到两格中间时两张叠着淡入淡出；
-/// 盆里的鱼摆尾时把照片顺着脊背弯过来（`Swimming`）。只有这一份读 `spot`：动的时候只重画这一只。
+/// 一份的照片。闲着会动的（草地上的羊）头挪到哪就换成哪一格（`Skin.head`），挪到两格中间时两张叠着淡入淡出。
+/// 只有这一份读 `spot`：头动的时候只重画这一只。
 struct Piece: View {
     var photo: Photo
     var head: Head?
-    var swim: Swim?
     var spot: Graze.Spot?
 
     var body: some View {
-        // 外面这一层一直在，里面怎么换画法都不影响加在它身上的动画。少了它，鱼一摆尾就换成另一个画面，
-        // 花掉时的游走、淡出（`Departure`）会从终点开始，看着是一下就没了。
+        // 外面这一层一直在，里面怎么换画法都不影响加在它身上的动画。少了它，羊头一动就换成另一个画面，
+        // 花掉时的走开、淡出（`Departure`）会从终点开始，看着是一下就没了。
         ZStack { drawn }
     }
 
@@ -139,9 +126,6 @@ struct Piece: View {
             .frame(width: photo.frame.width, height: photo.frame.height)
             .position(x: photo.frame.midX, y: photo.frame.midY)
             .transition(.identity)
-        } else if let swim, let spot, !spot.stroke.still {
-            // 换画法不淡入淡出：换的那一刻两种画出来是一样的。
-            Swimming(photo: photo, swim: swim, stroke: spot.stroke).transition(.identity)
         } else {
             PhotoView(photo: photo).transition(.identity)
         }
@@ -527,16 +511,10 @@ private struct Departure: ViewModifier {
     var gone: Bool
     var held: Bool
     var exit: Exit
-    /// 放回时从哪里来，nil 是从走的那头退回来。
-    var entry: Exit?
     var lift: CGSize
     var anchor: UnitPoint
 
-    /// 已经走没影了，挪到回来时出发的地方等着。还没走完就放回的，照原路退回来。
-    @State private var waiting = false
-
     func body(content: Content) -> some View {
-        let exit = waiting ? entry ?? exit : exit
         content
             .background {
                 // 照片里拍的是贴着底的影子；拿起来了，底下再多一层散开的。只有拿着的才有，其余的不用白算。
@@ -548,29 +526,6 @@ private struct Departure: ViewModifier {
             .rotationEffect(gone ? exit.turn : .zero, anchor: anchor)
             .offset(gone ? exit.offset : held ? lift : .zero)
             .opacity(gone ? 0 : 1)
-            .task(id: gone && entry != nil) {
-                guard gone, entry != nil else { return waiting = false }
-                try? await Task.sleep(for: .seconds(0.9))
-                if !Task.isCancelled { waiting = true }
-            }
-    }
-}
-
-/// 鱼走的时候沉下去，回来的时候浮上来，路上都从别的鱼底下过，停稳了才回到原来的次序。别的皮肤不管。
-private struct Dive: ViewModifier {
-    var gone: Bool
-    var swims: Bool
-
-    @State private var under = false
-
-    func body(content: Content) -> some View {
-        content
-            .zIndex(swims && (gone || under) ? -1 : 0)
-            .task(id: gone) {
-                guard swims, gone != under else { return }
-                if !gone { try? await Task.sleep(for: .seconds(0.6)) }
-                if !Task.isCancelled { under = gone }
-            }
     }
 }
 

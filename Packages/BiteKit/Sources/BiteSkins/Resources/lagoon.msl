@@ -1,0 +1,279 @@
+// 锦鲤的那片水，整块屏幕都是，没有盆也没有岸。每一帧从头画五遍：
+//   slopes  水面每一处往哪边斜：慢慢起伏的波，加上荡开的涟漪。小图，一点一个像素
+//   net     光穿过起伏的水面，照到水底聚成一张亮网。真的把光一格一格折过去，聚在一起的地方就亮。小图
+//   shade   鱼落在水底的影子。小图
+//   ground、fish  水底和鱼，画成一整张
+//   top     隔着水面往下看：上面那张按水面的斜度歪一点，再加上水面的反光
+// 这一份是打开 App 时现编译的（`LagoonPaint`）：不放进 .metal 文件，编译 App 就不用另装 Metal 工具链。
+// 长度单位是屏幕上的点，左上角是原点，y 往下。光从左上方来，和照片一样。
+#include <metal_stdlib>
+using namespace metal;
+
+/// 一圈涟漪：从哪里荡开、荡了几秒、有多大劲。
+struct Ring { float2 at; float age, force; };
+struct Water {
+    float2 size;      // 画面多大
+    float2 scroll;    // 镜头走了多远：水底、水面的波跟着它挪
+    float time;
+    float night;      // 0 是白天，1 是夜里
+    float detail;     // 一点几个像素
+    int rings;
+};
+constant int NODES = 12;
+struct Fish {
+    float2 spine[NODES];   // 从嘴尖到尾巴尖，隔得一样远
+    float unit;            // 身长按 100 算时，1 是几点
+    float deep;            // 沉下去多少：0 是平时，1 是看不见了；负的是浮上来一点
+    float seen;            // 有多实
+    int coat;              // 第几种花纹
+    float2 arms;           // 左右两片胸鳍张开的角度，从尾巴那边量起
+};
+
+constexpr sampler smooth_(filter::linear, address::clamp_to_edge);
+constexpr sampler skin_(filter::linear, mip_filter::linear, address::clamp_to_edge);
+
+// MARK: 水面
+
+constant int WAVES = 11;
+/// 一道波：往哪边走、多长、多快、多陡。长的走得快，和真的水一样。
+struct Wave { float2 way; float k, pace, late, steep; };
+constant Wave WAVE[WAVES] = {
+    { float2( 0.914,  0.406), 0.0366, 0.62, 0.3, 0.150 }, { float2(-0.602,  0.798), 0.0418, 0.67, 2.1, 0.150 },
+    { float2( 0.139, -0.990), 0.0465, 0.70, 4.4, 0.150 }, { float2(-0.978, -0.208), 0.0532, 0.75, 1.2, 0.145 },
+    { float2( 0.588,  0.809), 0.0598, 0.80, 5.6, 0.135 }, { float2( 0.777, -0.629), 0.0684, 0.86, 3.3, 0.125 },
+    { float2(-0.292,  0.956), 0.0785, 0.92, 0.9, 0.110 }, { float2(-0.819, -0.574), 0.0905, 0.99, 2.7, 0.095 },
+    { float2( 0.990,  0.141), 0.1047, 1.06, 5.0, 0.080 }, { float2( 0.375, -0.927), 0.1257, 1.17, 1.8, 0.062 },
+    { float2(-0.500,  0.866), 0.1510, 1.28, 3.9, 0.045 },
+};
+
+/// 水面在 `at`（屏幕上的点）往哪边斜、多斜。`fine` 是短的波留几成：照到水底的网要干净，短波少一点。
+static float2 slope(float2 at, constant Water &w, constant Ring *ring) {
+    float2 p = at + w.scroll, sum = 0;
+    for (int i = 0; i < WAVES; i++) {
+        Wave v = WAVE[i];
+        sum += v.way * (v.steep * cos(dot(v.way, p) * v.k - v.pace * w.time + v.late));
+    }
+    // 一圈圈涟漪往外走，越走越慢、越淡，前后三四道。
+    for (int i = 0; i < w.rings; i++) {
+        Ring r = ring[i];
+        float2 out = at - r.at;
+        float far = max(length(out), 0.5f), front = 150 * (1 - exp(-r.age * 1.05f)), off = far - front;
+        float wide = 10 + 13 * r.age, wave = off / wide;
+        float high = exp(-wave * wave) * exp(-r.age * 1.9f) * smoothstep(0.0f, 0.06f, r.age);
+        sum += out / far * (r.force * high * cos(off * (2 * M_PI_F) / (11 + 7 * r.age)));
+    }
+    return sum;
+}
+
+struct Screen { float4 position [[position]]; float2 at; };
+/// 盖住整块屏幕的一个大三角。
+vertex Screen screen(uint id [[vertex_id]], constant Water &w [[buffer(0)]]) {
+    float2 corner = float2(id == 1 ? 2 : 0, id == 2 ? 2 : 0);
+    return { float4(corner.x * 2 - 1, 1 - corner.y * 2, 0, 1), corner * w.size };
+}
+fragment float2 slopes(Screen in [[stage_in]], constant Water &w [[buffer(0)]], constant Ring *ring [[buffer(1)]]) { return slope(in.at, w, ring); }
+
+// MARK: 光网
+
+/// 一格几点，画面外面多铺几格：外面的光也会折进来。
+constant float CELL = 3, MARGIN = 60;
+/// 光从水面走到水底，斜一份就挪开这么多点。
+constant float FOCUS = 40;
+
+struct Beam { float4 position [[position]]; float2 from; };
+vertex Beam beam(uint id [[vertex_id]], uint row [[instance_id]], constant Water &w [[buffer(0)]], constant Ring *ring [[buffer(1)]]) {
+    float2 from = float2(id / 2, row + id % 2) * CELL - MARGIN;
+    float2 lands = from - FOCUS * slope(from, w, ring);
+    return { float4(lands.x / w.size.x * 2 - 1, 1 - lands.y / w.size.y * 2, 0, 1), from };
+}
+/// 原来多大一片水面的光落在这一点上：聚拢了就亮。几片光叠在一起就加起来。
+fragment float net(Beam in [[stage_in]]) {
+    float2 x = dfdx(in.from), y = dfdy(in.from);
+    return min(abs(x.x * y.y - x.y * y.x), 12.0f);
+}
+
+/// 光网在 `at` 有多亮，抹开 `wide` 点：用缩小的那几级，再取四处平均，放大了也看不出格子。
+static float glow(texture2d<float> net_, float2 at, float wide, constant Water &w) {
+    float mip = max(log2(wide * net_.get_width() / w.size.x), 0.0f), sum = 0;
+    for (int i = 0; i < 4; i++) sum += net_.sample(skin_, (at + float2(i % 2 ? 0.5f : -0.5f, i / 2 ? 0.5f : -0.5f) * wide) / w.size, level(mip)).r;
+    return sum / 4;
+}
+
+// MARK: 鱼的样子
+
+/// 脊背上从嘴尖往后 `x`（身长 100）的地方在哪、往哪边走（朝尾巴）。
+static float2 spine(constant Fish &f, float x, thread float2 &way) {
+    float t = x / 100 * (NODES - 1);
+    int i = clamp(int(floor(t)), 0, NODES - 2);
+    float u = t - i;
+    float2 a = f.spine[i], b = f.spine[i + 1], before = i > 0 ? f.spine[i - 1] : a * 2 - b, after = i < NODES - 2 ? f.spine[i + 2] : b * 2 - a;
+    // 头前面、尾巴后面照着最后一段直着伸出去。
+    if (u < 0) { way = normalize(b - a); return a + (b - a) * u; }
+    if (u > 1) { way = normalize(b - a); return b + (b - a) * (u - 1); }
+    float2 m = (b - before) * 0.5f, n = (after - a) * 0.5f;
+    float u2 = u * u, u3 = u2 * u;
+    way = normalize((6 * u2 - 6 * u) * (a - b) + (3 * u2 - 4 * u + 1) * m + (3 * u2 - 2 * u) * n);
+    return (2 * u3 - 3 * u2 + 1) * a + (u3 - 2 * u2 + u) * m + (3 * u2 - 2 * u3) * b + (u3 - u2) * n;
+}
+
+/// 平时离水底多高。沉下去就贴近水底。
+constant float HEIGHT = 34;
+/// 沉得越深越小。
+static float shrink(float deep) { return 1 - 0.34f * deep; }
+
+struct Scale { float4 position [[position]]; float2 uv, at, ahead; float deep, seen; uint coat [[flat]]; };
+
+/// 标本照片里的位置（`Specimen`）。身子：从尾巴尖后面 10 到嘴尖前面 4，左右各 18。胸鳍：根后面 3 到前面 23，左右各 11。
+constant float TAIL = 110, SNOUT = -4, HALF = 18;
+constant int CUTS = 30;
+
+/// 身子：沿着脊背一条带子，一共 CUTS 段。
+vertex Scale body(uint id [[vertex_id]], uint which [[instance_id]], constant Water &w [[buffer(0)]], constant Fish *fish [[buffer(1)]]) {
+    constant Fish &f = fish[which];
+    float along = float(id / 2) / CUTS, side = id % 2 ? 1 : -1, x = mix(SNOUT, TAIL, along);
+    float2 way = 0, at = spine(f, x, way), middle = f.spine[NODES / 2];
+    // 右手边（屏幕上，头朝右时在下面）是 +1。
+    float2 right = float2(way.y, -way.x);
+    at += right * (side * HALF * f.unit);
+    at = middle + (at - middle) * shrink(f.deep);
+    Scale out;
+    out.position = float4(at.x / w.size.x * 2 - 1, 1 - at.y / w.size.y * 2, 0, 1);
+    out.at = at;
+    out.uv = float2((TAIL - x) / (TAIL - SNOUT), side * 0.5f + 0.5f);
+    out.ahead = -way;
+    out.deep = f.deep;
+    out.seen = f.seen;
+    out.coat = f.coat;
+    return out;
+}
+
+/// 两片胸鳍，各一个方块，根藏在身子底下。
+vertex Scale arm(uint id [[vertex_id]], uint which [[instance_id]], constant Water &w [[buffer(0)]], constant Fish *fish [[buffer(1)]]) {
+    constant Fish &f = fish[which / 2];
+    float side = which % 2 ? 1 : -1, open = which % 2 ? f.arms.y : f.arms.x;
+    float2 way = 0, root = spine(f, 21, way), right = float2(way.y, -way.x), middle = f.spine[NODES / 2];
+    root += right * (side * 8.6f * f.unit);
+    // 朝外张开：`open` 是 0 时顺着身子贴向尾巴。
+    float2 out_ = way * cos(open) + right * side * sin(open), across = float2(-out_.y, out_.x) * side;
+    float2 corner = float2(id % 2, id / 2);
+    float2 at = root + out_ * (mix(-3.0f, 23.0f, corner.x) * f.unit) + across * (mix(-11.0f, 11.0f, corner.y) * f.unit);
+    at = middle + (at - middle) * shrink(f.deep);
+    Scale out;
+    out.position = float4(at.x / w.size.x * 2 - 1, 1 - at.y / w.size.y * 2, 0, 1);
+    out.at = at;
+    out.uv = corner;
+    out.ahead = -way;
+    out.deep = f.deep;
+    out.seen = f.seen;
+    out.coat = f.coat;
+    return out;
+}
+
+// MARK: 影子
+
+/// 影子的照片比身子四周多出 14，已经抹开了。
+constant float BLUR = 14;
+struct Cast { float4 position [[position]]; float2 uv; float dark; };
+vertex Cast cast_(uint id [[vertex_id]], uint which [[instance_id]], constant Water &w [[buffer(0)]], constant Fish *fish [[buffer(1)]]) {
+    constant Fish &f = fish[which];
+    float along = float(id / 2) / CUTS, side = id % 2 ? 1 : -1, x = mix(SNOUT - BLUR, TAIL + BLUR, along);
+    float2 way = 0, at = spine(f, x, way), right = float2(way.y, -way.x), middle = f.spine[NODES / 2];
+    at += right * (side * (HALF + BLUR) * f.unit);
+    at = middle + (at - middle) * shrink(f.deep);
+    // 光从左上方来，影子落在右下方；离水底越近，挪开得越少。
+    at += float2(0.40f, 0.71f) * (HEIGHT * (1 - 0.85f * f.deep));
+    Cast out;
+    out.position = float4(at.x / w.size.x * 2 - 1, 1 - at.y / w.size.y * 2, 0, 1);
+    out.uv = float2(1 - along, side * 0.5f + 0.5f);
+    out.dark = f.seen * (1 - 0.35f * saturate(f.deep));
+    return out;
+}
+fragment float shade(Cast in [[stage_in]], texture2d<float> soft [[texture(0)]]) { return soft.sample(smooth_, in.uv).r * in.dark; }
+
+// MARK: 颜色
+
+static float3 linear_(float3 c) { return select(pow((c + 0.055f) / 1.055f, 2.4f), c / 12.92f, c <= 0.04045f); }
+static float3 shown(float3 c) {
+    c = max(c, 0);
+    return select(1.055f * pow(c, 1 / 2.4f) - 0.055f, c * 12.92f, c <= 0.0031308f);
+}
+
+static float hash(float2 p) {
+    float3 q = fract(p.xyx * .1031f);
+    q += dot(q, q.yzx + 33.33f);
+    return fract((q.x + q.y) * q.z);
+}
+static float cloud(float2 p) {
+    float2 i = floor(p), f = p - i;
+    f = f * f * (3 - 2 * f);
+    return mix(mix(hash(i), hash(i + float2(1, 0)), f.x), mix(hash(i + float2(0, 1)), hash(i + float2(1, 1)), f.x), f.y);
+}
+
+/// 水底。白天是浅浅的水绿；夜里是深深的青蓝，网是淡淡的月光。
+fragment float4 ground(Screen in [[stage_in]], constant Water &w [[buffer(0)]], texture2d<float> net_ [[texture(0)]], texture2d<float> shade_ [[texture(1)]]) {
+    float2 uv = in.at / w.size, p = in.at + w.scroll;
+    float dark = shade_.sample(smooth_, uv).r, sun = glow(net_, in.at, 2, w);
+    // 影子里没有直射的光，也就没有网。
+    sun = mix(sun, 0.45f, dark * 0.9f);
+    float drift = (cloud(p / 230) + 0.5f * cloud(p / 90 + 7)) / 1.5f - 0.5f;
+    float low = saturate(sun), high = 1 - exp(-max(sun - 1, 0.0f) * 0.42f);
+    float3 day = mix(mix(float3(0.785f, 0.892f, 0.872f), float3(0.855f, 0.934f, 0.918f), low), float3(0.972f, 0.994f, 0.984f), high * 0.85f);
+    float3 night = mix(mix(float3(0.040f, 0.110f, 0.137f), float3(0.068f, 0.155f, 0.184f), low), float3(0.230f, 0.410f, 0.450f), high * 0.62f);
+    day *= 1 + 0.035f * drift;
+    night *= 1 + 0.22f * drift;
+    day = mix(day, float3(0.470f, 0.640f, 0.640f), dark * 0.42f);
+    night *= 1 - 0.55f * dark;
+    return float4(mix(day, night, w.night), 1);
+}
+
+/// 鱼身上一点：本色乘上这个方向的光，光网从背上滑过去，隔着水再淡一点。
+static float4 wet(float4 coat, float tone, float2 at, float deep, float seen, constant Water &w, texture2d<float> net_) {
+    float3 color = linear_(coat.rgb / max(coat.a, 0.004f)) * tone;
+    // 鱼在半深的地方，光还没聚拢，网比水底的糊。
+    float sun = min(glow(net_, at - float2(5, 9), 7, w), 3.0f);
+    // 夜里照的是月光：冷一点、暗一点；黑的花纹也映着一点天光，不会和水混成一片。
+    float3 moon = float3(0.64f, 0.71f, 0.76f) * (0.72f + 0.24f * sun);
+    color = mix(color * (0.86f + 0.15f * sun), color * moon + float3(0.0045f, 0.0100f, 0.0130f) * tone, w.night);
+    // 太亮的慢慢收住，和照片一样。
+    color = select(color, 0.72f + 0.28f * tanh((color - 0.72f) / 0.28f * 0.82f), color > 0.72f);
+    float3 water = mix(float3(0.560f, 0.770f, 0.740f), float3(0.006f, 0.022f, 0.030f), w.night);
+    // 沉得深的隔着更多水。夜里的水是黑的，照白天的比例掺，看着还是很亮，字压在上面不好认，要掺得更多。
+    float fog = 0.80f * saturate(deep);
+    fog = 0.045f + 0.955f * mix(fog, 1 - pow(1 - fog, 2.3f), w.night);
+    color = mix(color, water, fog);
+    float solid = coat.a * seen;
+    return float4(shown(color) * solid, solid);
+}
+
+fragment float4 flank(Scale in [[stage_in]], constant Water &w [[buffer(0)]], texture2d_array<float> coats [[texture(0)]],
+                      texture2d_array<float> lights [[texture(1)]], texture2d<float> net_ [[texture(2)]]) {
+    float4 coat = coats.sample(skin_, in.uv, in.coat);
+    if (coat.a * in.seen < 0.004f) discard_fragment();
+    // 光从哪边照过来看鱼朝哪边：拍了一圈，挨着的两个方向按远近各取几成。
+    // 方向到这里才换成角度：在顶点上换的话，朝左的鱼从 180° 跳到 -180°，那一段里灯会转上一整圈。
+    float count = lights.get_array_size(), turn = fract(atan2(in.ahead.y, in.ahead.x) / (2 * M_PI_F) + 1) * count;
+    uint one = uint(turn) % uint(count), two = (one + 1) % uint(count);
+    float4 a = lights.sample(skin_, in.uv, one), b = lights.sample(skin_, in.uv, two);
+    float grey = mix(a.r / max(a.a, 0.02f), b.r / max(b.a, 0.02f), fract(turn));
+    return wet(coat, linear_(float3(min(grey, 1.0f))).r * 1.3f, in.at, in.deep, in.seen, w, net_);
+}
+fragment float4 paddle(Scale in [[stage_in]], constant Water &w [[buffer(0)]], texture2d_array<float> fins [[texture(0)]], texture2d<float> net_ [[texture(2)]]) {
+    float4 coat = fins.sample(skin_, in.uv, in.coat);
+    if (coat.a * in.seen < 0.004f) discard_fragment();
+    return wet(coat, 0.94f, in.at, in.deep, in.seen, w, net_);
+}
+
+// MARK: 隔着水面看
+
+fragment float4 top(Screen in [[stage_in]], constant Water &w [[buffer(0)]], texture2d<float> under [[texture(0)]], texture2d<float> slopes_ [[texture(1)]]) {
+    float2 uv = in.at / w.size, tilt = slopes_.sample(smooth_, uv).rg;
+    float3 color = under.sample(smooth_, uv - tilt * 3.4f / w.size).rgb;
+    // 朝着光的波面亮一点，背着光的暗一点；涟漪靠它看得出一圈圈。
+    float facing = dot(tilt, float2(-0.49f, -0.87f));
+    float glint = smoothstep(0.42f, 1.15f, facing);
+    float3 day = color + float3(0.030f, 0.028f, 0.028f) * clamp(facing, -1.6f, 1.6f) + float3(0.20f, 0.18f, 0.18f) * glint;
+    float3 night = color + float3(0.010f, 0.016f, 0.018f) * clamp(facing, -1.2f, 1.6f) + float3(0.13f, 0.18f, 0.19f) * glint;
+    // 屏幕只有 256 档深浅，夜里慢慢变暗的水面会看出一圈圈的台阶，撒一点看不见的噪点。
+    float grain = (hash(in.position.xy) - 0.5f) / 255;
+    return float4(saturate(mix(day, night, w.night) + grain), 1);
+}

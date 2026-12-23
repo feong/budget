@@ -9,6 +9,11 @@ public protocol Skin: Sendable {
     var id: SkinID { get }
     var palette: Palette { get }
     var store: StoreKind { get }
+    /// 没有容器，整块屏幕都是水，今天的几份和存下的都在里面自己游（锦鲤）。App 里它们在哪、点中了谁都归 `Lagoon` 管，
+    /// 下面这些固定的位置只给不会动的地方用：小组件、换样子的卡片。
+    var openWater: Bool { get }
+    /// 不会动的地方，板子底下铺满的一张（锦鲤的水），见 `Backdrop`。nil 就是只有底色。
+    func scene(_ scheme: ColorScheme) -> Photo?
 
     /// 每一份的中心。数组长度必须等于 `count`。
     func spots(count: Int) -> [CGPoint]
@@ -26,8 +31,8 @@ public protocol Skin: Sendable {
 
     /// 一份，连同它落在下面的影子。
     func piece(_ index: Int, of count: Int) -> Photo
-    /// 垫在所有份下面、不能花的部分，比如橘子皮。花掉后露出的空位也拍在里面。
-    func back(count: Int, scheme: ColorScheme) -> Photo
+    /// 垫在所有份下面、不能花的部分，比如橘子皮。花掉后露出的空位也拍在里面。没有容器的（锦鲤）是 nil。
+    func back(count: Int, scheme: ColorScheme) -> Photo?
     /// 挡在所有份前面的部分，比如钱包的袋口。
     func front(count: Int) -> Photo?
     /// 还没轮到的那一天盖着什么：整个的橘子、合上的皮夹……轮到那天时打开。
@@ -42,19 +47,15 @@ public protocol Skin: Sendable {
 
     /// 手指按住时抬起的位移。
     func lift(_ index: Int, of count: Int) -> CGSize
-    /// 花掉时往哪里走。
+    /// 花掉时往哪里走，放回时照原路退回来。
     func exit(_ index: Int, of count: Int) -> Exit
-    /// 放回时从哪里来。nil 是照花掉时走的路退回来；倒着走不像话的（鱼）从别处来。
-    func entry(_ index: Int, of count: Int) -> Exit?
     /// 闲着时自己会动的一份（草地上的羊）：头怎么动。不会动的是 nil。
     func head(_ index: Int, of count: Int) -> Head?
-    /// 在水里的一份（盆里的鱼）：怎么待着，闲着时、游走时顺着它摆尾。不在水里的是 nil。
-    func swim(_ index: Int, of count: Int) -> Swim?
-    /// 池塘里单独一条（`token`）怎么待着，照片自己的坐标，照片边长算 1。
-    func swim(token variant: Int) -> Swim?
 }
 
 public extension Skin {
+    var openWater: Bool { false }
+    func scene(_ scheme: ColorScheme) -> Photo? { nil }
     var hub: Hub? { nil }
     var drawsUp: Bool { false }
     func scale(count: Int) -> CGFloat { 1 }
@@ -73,10 +74,7 @@ public extension Skin {
     var feel: Feel { Feel() }
     var shade: Shade { Shade(offset: CGVector(dx: 0.055, dy: 0.1), blur: 8, strength: 0.3) }
     func lift(_ index: Int, of count: Int) -> CGSize { CGSize(width: 0, height: -7) }
-    func entry(_ index: Int, of count: Int) -> Exit? { nil }
     func head(_ index: Int, of count: Int) -> Head? { nil }
-    func swim(_ index: Int, of count: Int) -> Swim? { nil }
-    func swim(token variant: Int) -> Swim? { nil }
 
     /// 单独一份有八个样子，存放处里轮着用，堆在一起才不会个个一样。`variant` 随便给，`dim` 是暗几档。
     /// `part` 是整张照片，还是只要东西本身、只要影子（罐子里分开画）。
@@ -179,11 +177,11 @@ public struct Cover: Sendable {
     }
 }
 
-/// 存下的放在哪：水果进玻璃罐，羊进羊圈，鱼进池塘，钞票进保险柜。
+/// 存下的放在哪：水果进玻璃罐，羊进羊圈，钞票进保险柜，鱼就在水里，没有装它的东西。
 public enum StoreKind: CaseIterable, Sendable {
-    case jar, pen, pond, safe
+    case jar, pen, water, safe
 
-    /// 里面的东西跟着手机动：玻璃罐里的滚，羊圈里的羊走，池塘里的鱼游（`Jostle`）。保险柜里一捆捆码好的钞票不动。
+    /// 里面的东西跟着手机动：玻璃罐里的滚，羊圈里的羊走（`Jostle`），水里的鱼游（`Lagoon`）。保险柜里一捆捆码好的钞票不动。
     public var moves: Bool { self != .safe }
 }
 
@@ -194,12 +192,15 @@ public struct Palette: Sendable {
     public var accent: Color
     /// 深色模式下照在东西上的光。白的就是和白天一样。
     var night: UInt32
+    /// 次要的小字写多实，0 到 1。字底下有鱼游过的（锦鲤）要写实一点才读得清。
+    public var quiet: Double
 
-    public init(backdrop: UInt32, dark: UInt32, accent: UInt32, night: UInt32 = 0xFFFFFF) {
+    public init(backdrop: UInt32, dark: UInt32, accent: UInt32, night: UInt32 = 0xFFFFFF, quiet: Double = 0.55) {
         backdropLight = Color(hex: backdrop)
         backdropDark = Color(hex: dark)
         self.accent = Color(hex: accent)
         self.night = night
+        self.quiet = quiet
     }
 
     public func light(_ scheme: ColorScheme) -> Color { Color(hex: scheme == .dark ? night : 0xFFFFFF) }

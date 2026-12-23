@@ -34,7 +34,7 @@ struct Film {
 
 /// 影棚：把场景编译好，交给 GPU 一轮一轮地曝光。
 @MainActor final class Stage {
-    private let device: MTLDevice
+    let device: MTLDevice
     private let queue: MTLCommandQueue
     private let shaders: URL
     private var scenes: [String: MTLComputePipelineState] = [:]

@@ -23,7 +23,8 @@ while !words.isEmpty {
 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 setvbuf(stdout, nil, _IOLBF, 0)
 
-let list = Assignments(stage: try Stage(), care: care).all.filter { job in
+let stage = try Stage(), paint = await LagoonPaint.make(stage.device)
+let list = Assignments(stage: stage, care: care, paint: paint).all.filter { job in
     names.isEmpty || names.contains { $0.hasSuffix("$") ? job.file == $0.dropLast() : job.file.hasPrefix($0) }
 }
 let started = Date()

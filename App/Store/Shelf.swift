@@ -28,6 +28,7 @@ struct Shelf: View {
     var ink: Color
     /// 点了一个月；点的是正看着的那个，翻回这个月，给 nil。
     var choose: (Day?) -> Void
+    @Environment(\.quiet) private var quiet
 
     /// 小罐子多大，和存放处一样的比例。
     static func jar(compact: Bool) -> CGSize {
@@ -81,7 +82,7 @@ struct Shelf: View {
             (name(month) + Text(verbatim: " " + month.amount.money(currency)))
                 .font(.system(size: 11, weight: .medium, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(ink.opacity(0.6))
+                .foregroundStyle(ink.opacity(max(quiet, 0.6)))
                 .lineLimit(1)
                 .fixedSize()
         }

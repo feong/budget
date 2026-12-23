@@ -21,6 +21,7 @@ struct StoreScreen: View, Equatable {
 
     @Environment(Budget.self) private var budget
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.quiet) private var quiet
     /// 曲线往前翻了几个月；往后翻（看提前用掉的日子）时是负数。
     @State private var monthsBack = 0
 
@@ -80,7 +81,7 @@ struct StoreScreen: View, Equatable {
                         .accessibilityIdentifier("saved-total")
                     Text("store.total.portions \(total.portions)")
                         .font(.system(size: 15, weight: .medium, design: .rounded))
-                        .opacity(0.55)
+                        .opacity(quiet)
                         .accessibilityHidden(true)
                     // 照这样花，月底还能剩多少（12-21 Feong）：提前用了几天时一眼看出撑不撑得到月底。算法在 `Ledger.monthEnd`。
                     if let monthEnd {
@@ -96,7 +97,7 @@ struct StoreScreen: View, Equatable {
                             }
                         }
                         .font(.system(size: 15, weight: .medium, design: .rounded))
-                        .opacity(0.55)
+                        .opacity(quiet)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                         .padding(.top, 2)
@@ -117,7 +118,7 @@ struct StoreScreen: View, Equatable {
                 if !months.isEmpty {
                     Text("store.month.saved \(Text(start.utcDate, format: Date.FormatStyle(timeZone: .gmt).month())) \(thisMonth.amount.money(currency))")
                         .font(.system(size: 15, weight: .medium, design: .rounded))
-                        .opacity(0.55)
+                        .opacity(quiet)
                         .padding(.top, 8)
                         .accessibilityIdentifier("saved-month")
                 }

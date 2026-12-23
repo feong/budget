@@ -38,11 +38,13 @@ struct Print {
         }
     }
 
-    /// 细碎的东西：落在上面的影子是什么颜色，要抹开多少像素才看不出一处处的碎。草地上偏绿；金箔上偏褐，折痕比草粗。
+    /// 落在上面的影子是什么颜色，要抹开多少像素才看不出一处处的碎。草地上偏绿；金箔上偏褐，折痕比草粗；水底的是深青色，
+    /// 和 App 里自己游的鱼的影子一样，要比夜里的水还深，不然深色模式下影子反倒亮起来。
     struct Rough {
         var color: SIMD3<Float>
         var reach: Int
         static let grass = Rough(color: SIMD3(0.05, 0.10, 0.03), reach: 7), foil = Rough(color: SIMD3(0.17, 0.08, 0.02), reach: 14)
+        static let water = Rough(color: SIMD3(0.02, 0.10, 0.12), reach: 3)
     }
 
     /// 一份，连同它落在底下的影子。`empty` 是拿走以后的样子，两张一比就知道底下暗了多少、染上了什么颜色。
@@ -59,7 +61,7 @@ struct Print {
             if let rough {
                 let left = below[index].brightness / below[index].w / (bare[index].brightness / bare[index].w)
                 let alpha = max(1 - pow(min(left, 1), 1 / 2.2) - 0.02, 0) * (1 - own.w) * near[index] * negative.inset(index)
-                return front + SIMD4(rough.color, 1) * alpha
+                return front + SIMD4(rough.color, 1) * alpha * shade
             }
             let now = Develop.color(below[index]), before = Develop.color(bare[index])
             // 本来就很暗的通道（橘子皮几乎没有蓝色）不按比例算，不然一点噪点也会变成影子。
@@ -85,15 +87,36 @@ struct Print {
         }
     }
 
-    /// 只要反光（水面）：底下是黑的，看到多亮就盖多亮的一层白，别处透明。
-    static func shine(_ negative: Negative) -> Print {
+    /// 只要本色（着色器里标志位 512 拍的），不打灯，也不洗：App 里自己打光的标本用。
+    static func coat(_ negative: Negative) -> Print {
         Print(negative) { index in
             let film = negative.portion[index]
             guard film.w > 0.0005 else { return .zero }
-            // 整个水面都有的那一点灰去掉，只留波上一道道的亮光。
-            let light = (Develop.color(film) - 0.16).clamped(lowerBound: .zero, upperBound: .one) / 0.84
-            return SIMD4(light, light.max()) * film.w
+            return SIMD4(Develop.encoded(film / film.w), 1) * film.w
         }
+    }
+
+    /// 只要深浅：每一处比摊平在灯下的桌面（`open`，也是 0.8 的白）亮几成。白是 `Lagoon` 那边的 `Specimen.brightest`。
+    static func tone(_ negative: Negative, open: Float, brightest: Float) -> Print {
+        Print(negative) { index in
+            let film = negative.portion[index]
+            guard film.w > 0.0005 else { return .zero }
+            let shade = film.brightness / film.w / open / brightest
+            return SIMD4(Develop.encoded(SIMD4(repeating: shade)), 1) * film.w
+        }
+    }
+
+    /// 已经画好的一张图，满满一块，没有透明的地方。
+    init(_ picture: CGImage) throws {
+        width = picture.width
+        height = picture.height
+        guard let space = CGColorSpace(name: CGColorSpace.displayP3),
+              let canvas = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
+                                     bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue), let bytes = canvas.data
+        else { throw Trouble("画不进去") }
+        canvas.draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let dots = bytes.assumingMemoryBound(to: UInt8.self)
+        pixels = (0..<width * height).map { SIMD4(Float(dots[$0 * 4]), Float(dots[$0 * 4 + 1]), Float(dots[$0 * 4 + 2]), 255) / 255 }
     }
 
     /// 几格从左到右拼成一条。每格一样大。
@@ -169,6 +192,16 @@ enum Develop {
         for channel in 0..<3 {
             let x = max(light[channel] / light.w * exposure, 0), knee: Float = 0.72
             let y = x < knee ? x : knee + (1 - knee) * tanh((x - knee) / (1 - knee) * 0.82)
+            out[channel] = y <= 0.0031308 ? y * 12.92 : 1.055 * pow(y, 1 / 2.4) - 0.055
+        }
+        return out
+    }
+
+    /// 线性的值换成屏幕上的，不调亮暗。
+    static func encoded(_ light: SIMD4<Float>) -> SIMD3<Float> {
+        var out = SIMD3<Float>()
+        for channel in 0..<3 {
+            let y = min(max(light[channel], 0), 1)
             out[channel] = y <= 0.0031308 ? y * 12.92 : 1.055 * pow(y, 1 / 2.4) - 0.055
         }
         return out

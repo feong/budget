@@ -29,11 +29,10 @@ struct TodayView: View {
 /// 小号：一块板，底下是还剩多少钱和一行字，右上角是回退。
 private struct Small: View {
     var glance: Glance
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         TodayPanel(glance: glance)
-            .containerBackground(for: .widget) { Skins.skin(glance.plate(glance.front).skin).palette.backdrop(scheme) }
+            .containerBackground(for: .widget) { Backdrop(skin: Skins.skin(glance.plate(glance.front).skin), detail: 0.6) }
     }
 }
 
@@ -125,7 +124,7 @@ private struct Medium: View {
             }
             .frame(maxHeight: .infinity)
         }
-        .containerBackground(for: .widget) { skin.palette.backdrop(scheme) }
+        .containerBackground(for: .widget) { Backdrop(skin: skin, detail: 0.6) }
     }
 }
 

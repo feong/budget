@@ -59,7 +59,7 @@ struct OrangeSkin: Skin {
         return Photo(Cell("orange-\(count)", index, of: count), of: mine, frame: frame)
     }
 
-    func back(count: Int, scheme: ColorScheme) -> Photo {
+    func back(count: Int, scheme: ColorScheme) -> Photo? {
         Photo(Cell("orange-peel-\(count)"), of: CGRect(around: center, width: radius * 2, height: radius * 2), left: 22, top: 22, right: 42, bottom: 57)
     }
 
