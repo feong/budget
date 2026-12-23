@@ -2,7 +2,7 @@ import BiteCore
 import BiteSkins
 import SwiftUI
 
-/// 设置：只从存放处的齿轮进来。五行：每月能花多少（右边写每天约多少）、分成几份、货币、样子，各改各的；
+/// 设置：只从存放处的齿轮进来。六行：每月能花多少（右边写每天约多少）、分成几份、货币、样子、标签（12-23），各改各的；
 /// 最后是晚上提醒，一个开关，开着时旁边能改几点（`Evening`）。
 /// 改分法从第一个还没动过的日子起生效，已经花过的日子不变。
 struct SettingsView: View, Equatable {
@@ -11,6 +11,7 @@ struct SettingsView: View, Equatable {
     var editCount: () -> Void
     var pickCurrency: () -> Void
     var pickSkin: () -> Void
+    var editTags: () -> Void
     var close: () -> Void
 
     @Environment(Budget.self) private var budget
@@ -65,6 +66,10 @@ struct SettingsView: View, Equatable {
                 }
                 row(title: "settings.skin", id: "settings-skin", action: pickSkin) {
                     Text(ledger.skin.name)
+                }
+                // 各个标签挨着写，放不下的省略，字不缩小。
+                row(title: "settings.tags", id: "settings-tags", shrinks: false, action: editTags) {
+                    Text(verbatim: ledger.tagChoices.isEmpty ? "–" : ledger.tagChoices.map(\.title).formatted(.list(type: .and, width: .narrow)))
                 }
                 evening
             }
@@ -150,14 +155,14 @@ struct SettingsView: View, Equatable {
         notificationsDenied = await Evening.permission() == .denied
     }
 
-    private func row(title: LocalizedStringKey, id: String, action: @escaping () -> Void, @ViewBuilder value: () -> Text) -> some View {
+    private func row(title: LocalizedStringKey, id: String, shrinks: Bool = true, action: @escaping () -> Void, @ViewBuilder value: () -> Text) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(.headline)
                     value().font(.subheadline.weight(.medium)).opacity(0.6)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.75)
+                        .minimumScaleFactor(shrinks ? 0.75 : 1)
                 }
                 Spacer()
                 Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).opacity(0.35)

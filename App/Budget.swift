@@ -106,9 +106,82 @@ final class Budget {
     /// 刚才这一次连着点掉的一共多少钱，和过了什么时候就不算这一次了。最后一份过了一分钟，或者这一次全退回去了，是 nil。
     /// 跟着时间变，不跟着账变的那一下要画布自己到点再看一次（见 `CanvasView.reading`）。
     /// `last` 是最后一份点下去的时刻。
-    var currentPurchase: (amount: Decimal, last: Date, ends: Date)? {
+    var currentPurchase: (purchase: Purchase, amount: Decimal, last: Date, ends: Date)? {
         guard let purchase = ledger.currentPurchase(today: today, now: clock.now) else { return nil }
-        return (ledger.amount(of: purchase.slots), purchase.end, purchase.end.addingTimeInterval(Ledger.purchaseGap))
+        return (purchase, ledger.amount(of: purchase.slots), purchase.end, purchase.end.addingTimeInterval(Ledger.purchaseGap))
+    }
+
+    // MARK: 标签
+
+    /// 给一次花钱记上标签，nil 是拿掉。
+    func mark(_ purchase: Purchase, as tag: String?) {
+        change { $0.mark(purchase, as: tag) }
+    }
+
+    /// 加一个标签，返回它的编号。名字和已经有的一样就用那一个，删掉过的再拿回来；空的、没存成是 nil。
+    @discardableResult
+    func addTag(named text: String) -> String? {
+        guard let name = Self.tagName(text) else { return nil }
+        let same = ledger.allTags.filter { $0.title == name }
+        if let old = same.first(where: { $0.removed != true }) ?? same.first {
+            if old.removed == true { change { $0.restoreTag(old.id) } }
+            return old.id
+        }
+        let tag = SpendTag(id: UUID().uuidString, name: name)
+        return change { $0.addTag(tag) } == nil ? nil : tag.id
+    }
+
+    /// 改名。空的、和别的重名的不改。
+    func renameTag(_ tag: SpendTag, to text: String) {
+        guard let name = Self.tagName(text), name != tag.title, !ledger.tagChoices.contains(where: { $0.title == name }) else { return }
+        change { $0.renameTag(tag.id, to: name) }
+    }
+
+    func removeTag(_ id: String) { change { $0.removeTag(id) } }
+
+    func moveTag(_ id: String, to place: Int) { change { $0.moveTag(id, to: place) } }
+
+    /// 标签的名字去掉两头的空格，太长的截掉：一排要放得下好几个。空的是 nil。
+    private static func tagName(_ text: String) -> String? {
+        let name = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(12))
+        return name.isEmpty ? nil : name
+    }
+
+    // MARK: 退款
+
+    /// 刚退过的一次：退回来的去了哪里，到什么时候还能撤销。
+    struct Refunded {
+        var refund: Refund
+        var ends: Date
+        fileprivate var before: Ledger
+        fileprivate var after: Ledger
+    }
+
+    private var lastRefund: Refunded?
+
+    /// 刚退过、还能撤销的那一次。过了 `Ledger.undoWindow` 秒，或者后来账又动过，是 nil。
+    /// 跟着时间变的那一下要画面自己到点再看一次。
+    var refunded: Refunded? {
+        lastRefund.flatMap { $0.after == ledger && clock.now < $0.ends ? $0 : nil }
+    }
+
+    /// 退掉一次花钱里的几份，见 `Ledger.refund`。账上已经没有这一次、或者没存成是 nil。
+    @discardableResult
+    func refund(_ purchase: Purchase, count: Int) -> Refund? {
+        let done = change { [today] ledger in
+            let before = ledger
+            return ledger.refund(purchase, count: count, today: today).map { (refund: $0, before: before) }
+        } ?? nil
+        guard let done else { return nil }
+        lastRefund = Refunded(refund: done.refund, ends: clock.now.addingTimeInterval(Ledger.undoWindow), before: done.before, after: ledger)
+        return done.refund
+    }
+
+    /// 撤销刚才的退款：账本回到退之前的样子。文件里的账要是后来又动过（在小组件上花了一份），就不动它。
+    func undoRefund() {
+        guard let last = refunded else { return }
+        change { if $0 == last.after { $0 = last.before } }
+        lastRefund = nil
     }
 
     /// 离 `date` 还有几秒，按这里的钟（调试时可能调过）。

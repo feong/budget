@@ -9,13 +9,15 @@ import SwiftUI
 /// 同一个数只写一次（12-19）：一共存下多少写在最上面；罐子底下写这个月存下多少，只在有以前的月份、和上面的数不一样时才写；
 /// 原来罐子底下的「这一期」和曲线上面的「这个月存下」都去掉了。以前的月份一个月一个小罐子，排在罐子底下的架子上（`Shelf`），
 /// 点一个曲线翻到那个月。空出来的地方给曲线。
-/// 存下的没有取出的入口。设置的齿轮只放在这里。
+/// 存下的没有取出的入口。设置的齿轮只放在这里，它左边是消费历史（`HistoryView`，12-23 Feong）。
 struct StoreScreen: View, Equatable {
     var skin: any Skin
     /// 镜头上下走到哪了。回到今天以后，曲线翻回这个月。
     var rise: Track
     var close: () -> Void
     var settings: () -> Void
+    /// 打开消费历史，停在哪天。nil 是从最近的看起。
+    var history: (Day?) -> Void
     /// 报出罐子该放的位置（本画面的坐标）。罐子本身由 `CanvasView` 画，好和今天底下露出的那截是同一个。
     var placed: (CGRect) -> Void = { _ in }
 
@@ -60,6 +62,15 @@ struct StoreScreen: View, Equatable {
                         .accessibilityLabel("store.close")
                         .accessibilityIdentifier("store-close")
                         Spacer()
+                        Button { history(nil) } label: {
+                            Image(systemName: "list.bullet")
+                                .font(.system(size: 18, weight: .semibold))
+                                .frame(width: 48, height: 48)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.steady)
+                        .accessibilityLabel("history.title")
+                        .accessibilityIdentifier("history")
                         Button(action: settings) {
                             Image(systemName: "gearshape")
                                 .font(.system(size: 19, weight: .semibold))
@@ -134,7 +145,7 @@ struct StoreScreen: View, Equatable {
                     MonthHeader(ledger: ledger, today: today, monthsBack: $monthsBack)
                         .padding(.horizontal, 16)
                     MonthChart(ledger: ledger, days: ledger.month(of: first, today: today), today: today, first: first, currency: currency,
-                               ink: ink, mark: skin.palette.accent, rise: rise)
+                               ink: ink, mark: skin.palette.accent, rise: rise) { history($0) }
                         // 换了月份就是另一条线，按月份认，停着的那天不带过去。
                         .id(first)
                         .padding(.horizontal, 24)

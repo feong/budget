@@ -11,17 +11,20 @@ public struct StoreView: View {
     var open: Bool
     var arrival: Arrival?
     var jostle: Jostle?
+    var lift: CGFloat
 
     @Environment(\.colorScheme) private var scheme
 
     /// `open` 时罐盖掀开、羊圈的门拉开、保险柜的门打开。零点结算时先开着，`arrival` 那几份落进去再关上。
     /// `jostle` 装着同样的东西时，玻璃罐里的每一份、羊圈里的每一只照它算出来的样子画（跟着手机滚、走）。
-    public init(skin: any Skin, portions: Int, open: Bool = false, arrival: Arrival? = nil, jostle: Jostle? = nil) {
+    /// `lift` 是罐盖掀开时往上抬多高，上面紧挨着字的地方抬低一点。
+    public init(skin: any Skin, portions: Int, open: Bool = false, arrival: Arrival? = nil, jostle: Jostle? = nil, lift: CGFloat = 20) {
         self.skin = skin
         self.portions = portions
         self.open = open
         self.arrival = arrival
         self.jostle = jostle
+        self.lift = lift
     }
 
     public var body: some View {
@@ -37,7 +40,7 @@ public struct StoreView: View {
                 // 盖子从左边掀起。掀开时在最后面，不挡着往里落的；盖上时压在最前面。
                 PhotoView(photo: photos[2])
                     .rotationEffect(.degrees(open ? -9 : 0), anchor: Self.anchor(36, 62))
-                    .offset(y: open ? -20 : 0)
+                    .offset(y: open ? -lift : 0)
                     .zIndex(open ? -1 : 1)
             case .pen:
                 heap

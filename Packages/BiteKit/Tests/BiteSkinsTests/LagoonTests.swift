@@ -70,6 +70,48 @@ import Testing
         #expect(hidden / looks / Double(count) < 0.01, "\(hidden / looks / Double(count))")
     }
 
+    /// 花完以后那一排标签的地方。
+    static let strip = CGRect(x: 0, y: 725, width: 402, height: 34)
+
+    static func tagged(_ count: Int, on day: Day, shown: Bool = false) -> Lagoon {
+        let lagoon = Lagoon()
+        lagoon.arrange(tags(shown))
+        lagoon.lens.along = Double(day.number)
+        lagoon.fill(.init(pages: [.init(day: day, count: count, gone: [])], stored: 0))
+        return lagoon
+    }
+
+    static func tags(_ shown: Bool) -> Lagoon.Layout {
+        .init(size: size, leaf: CGPoint(x: 201, y: 340), leafRadius: 165, words: words, signs: signs + (shown ? [strip] : []), later: [strip],
+              clear: CGRect(x: 0, y: 200, width: 402, height: 330), floor: size.height)
+    }
+
+    /// 刚打开时不把鱼摆在会出来标签的地方：减弱动态效果时鱼不动，盖住了就点不到。
+    @Test(arguments: 3...10) func startsClearOfTheTags(count: Int) {
+        for ahead in 0..<12 {
+            // 点得到的是脊背旁边 26 点以内：正中那一节不在标签底下就行。
+            for one in Self.tagged(count, on: Self.today + ahead).fish {
+                #expect(!Self.strip.insetBy(dx: 0, dy: -10).contains(CGPoint(x: one.at.x, y: one.at.y)), "\(ahead) \(one.at)")
+            }
+        }
+    }
+
+    /// 标签出来几秒以后，鱼几乎不在底下：偶尔有一条横穿过去，各种份数合起来不到百分之一的时候。没有标签时是 2% 左右。
+    @Test func leavesTheTagsAlone() {
+        var under = 0.0, looks = 0.0
+        for count in 3...10 {
+            let lagoon = Self.tagged(count, on: Self.today), watch = Watch()
+            watch.run(lagoon, 20)
+            lagoon.arrange(Self.tags(true))
+            watch.run(lagoon, 5)
+            watch.run(lagoon, 25) {
+                looks += Double(count)
+                under += Double(lagoon.fish.count { Self.strip.contains(CGPoint(x: $0.at.x, y: $0.at.y)) })
+            }
+        }
+        #expect(under / looks < 0.01, "\(under / looks)")
+    }
+
     @Test func bodyFollowsTheHeadWithoutKinks() {
         let lagoon = Self.lagoon(), watch = Watch()
         var last = lagoon.fish.map(\.spine)

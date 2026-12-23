@@ -43,7 +43,7 @@ extension Ledger {
 
     /// 在 `day` 这天（按 `timeZone`）点下去的每一次花钱，从早到晚。一次连着用掉了以后几天的份，也是这天的一整次。
     public func purchases(madeOn day: Day, in timeZone: TimeZone = .current) -> [Purchase] {
-        Self.group(moments(from: day, before: day + 1, in: timeZone))
+        group(moments(from: day, before: day + 1, in: timeZone))
     }
 
     /// `start` 到 `end`（不含）之间每天点下去一共花了多少钱。每份按它那天一份的钱算，月底把那天花完的那份含零头。
@@ -53,16 +53,10 @@ extension Ledger {
         }
     }
 
-    /// 点下去的时刻落在 `start` 到 `end`（不含）之间的每一份。
-    /// 只能花今天和以后的，所以一份点下去的那天不会比它自己那天晚；时区换过时可能差一天，往前多看一天。
+    /// 点下去的时刻落在 `start` 到 `end`（不含）之间的每一份。占的是哪天不管：退过款以后，后来花的可能挪到了前面的日子里（见 `refund`）。
     private func moments(from start: Day, before end: Day, in timeZone: TimeZone) -> [(slot: Slot, at: Date)] {
-        spent.keys.filter { $0 >= start - 1 }.flatMap { day in
-            spentIndexes(on: day).compactMap { index -> (slot: Slot, at: Date)? in
-                guard let at = spent[day]?[index] else { return nil }
-                let made = Day(at, in: timeZone)
-                return made >= start && made < end ? (slot: Slot(day, index), at: at) : nil
-            }
-        }
+        let from = start.start(in: timeZone), to = end.start(in: timeZone)
+        return taps { $1 >= from && $1 < to }
     }
 }
 

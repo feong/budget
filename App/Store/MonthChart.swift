@@ -24,6 +24,8 @@ struct MonthChart: View {
     var ink: Color
     var mark: Color
     var rise: Track
+    /// 点了明细里几点花了多少那一行：打开消费历史，停在那天。
+    var open: (Day) -> Void
 
     /// 曲线最矮、最高多高。空出来的地方多就高一点，小屏幕上也不会挤得看不清。
     static let shortest: CGFloat = 64
@@ -36,7 +38,8 @@ struct MonthChart: View {
     /// 旁白一格一格读到的那天。
     @State private var spoken: Day?
 
-    init(ledger: Ledger, days: [DayMoney], today: Day, first: Day, currency: String, ink: Color, mark: Color, rise: Track) {
+    init(ledger: Ledger, days: [DayMoney], today: Day, first: Day, currency: String, ink: Color, mark: Color, rise: Track,
+         open: @escaping (Day) -> Void) {
         self.ledger = ledger
         self.days = days
         self.today = today
@@ -45,6 +48,7 @@ struct MonthChart: View {
         self.ink = ink
         self.mark = mark
         self.rise = rise
+        self.open = open
         _selected = State(initialValue: Self.home(days, today: today))
     }
 
@@ -63,7 +67,7 @@ struct MonthChart: View {
         let scale = Scale(days)
         let shown = selected.flatMap { day in days.first { $0.day == day } }
         VStack(alignment: .leading, spacing: 10) {
-            DayDetail(ledger: ledger, day: shown, today: today, first: first, currency: currency, ink: ink)
+            DayDetail(ledger: ledger, day: shown, today: today, first: first, currency: currency, ink: ink, open: open)
             GeometryReader { proxy in
                 let size = proxy.size
                 ZStack(alignment: .topLeading) {
@@ -176,7 +180,8 @@ private struct Clearing: ViewModifier {
 
 /// 曲线上面那一块：停着的那天的明细（原来是月历上点开、后来是曲线上弹出的小框）。高度固定，换一天、收起来，曲线都不跳。
 /// 第一行是日期和那天用的皮肤；第二行大字是那天存下多少（还没过完的今天是还剩多少，以后提前用过的日子是提前用了多少），右边小字是到那天累计多少；
-/// 第三行是那天几点花了多少钱：连着点的几份合成一次（和今天画面上“这一次花了多少”同一个规则），只写金额，不写几份。
+/// 第三行是那天几点花了多少钱：连着点的几份合成一次（和今天画面上“这一次花了多少”同一个规则），记过标签的写上标签，只写金额，不写几份。
+/// 一行放不下的后面省略，点一下打开消费历史看那天的全部（12-23，以前花得多的日子后面几次看不到）。
 /// 过去和今天按点下去的那天算（`Ledger.purchases(madeOn:)`），一次用掉以后几天的份也整笔写在点下去的那天；
 /// 以后提前用过的日子写那天的份是哪几次用掉的（`Ledger.purchases(on:)`），点下去的时刻在前面的日子，连日期一起写。
 /// 什么都没停着时，这个月只淡淡写一句怎么看；翻到别的月份，大字写那个月存下多少，免得以为还是这个月。
@@ -187,6 +192,7 @@ struct DayDetail: View {
     var first: Day
     var currency: String
     var ink: Color
+    var open: (Day) -> Void
     @Environment(\.quiet) private var quiet
 
     static let height: CGFloat = 70
@@ -252,12 +258,24 @@ struct DayDetail: View {
             if date <= today { Text("store.detail.none") }
         } else {
             let time = Date.FormatStyle.dateTime.hour().minute()
-            list.enumerated().reduce(Text(verbatim: "")) { line, item in
-                let (index, purchase) = item
-                return line + Text(verbatim: index == 0 ? "" : "  ·  ")
-                    + Text(purchase.start, format: Day(purchase.start) == date ? time : time.month().day())
-                    + Text(verbatim: " " + ledger.amount(of: purchase.slots).money(currency))
+            // 以后的日子提前用过的，是在前面哪天花的就打开哪天。
+            let made = list.last.map { Day($0.start) } ?? date
+            HStack(spacing: 4) {
+                list.enumerated().reduce(Text(verbatim: "")) { line, item in
+                    let (index, purchase) = item
+                    let tag = ledger.title(ofTag: purchase.tag).map { " " + $0 } ?? ""
+                    return line + Text(verbatim: index == 0 ? "" : "  ·  ")
+                        + Text(purchase.start, format: Day(purchase.start) == date ? time : time.month().day())
+                        + Text(verbatim: tag + " " + ledger.amount(of: purchase.slots).money(currency))
+                }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { open(made) }
+                .accessibilityIdentifier("day-history")
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).accessibilityHidden(true)
             }
+            // 字只有一行高，按得到的地方上下都宽一点。
+            .contentShape(Rectangle().inset(by: -10))
+            .onTapGesture { open(made) }
         }
     }
 

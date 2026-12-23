@@ -18,6 +18,8 @@ public struct Purchase: Hashable, Sendable {
     /// 第一份和最后一份点下去的时刻。
     public var start: Date
     public var end: Date
+    /// 记了什么标签（`SpendTag.id`）。没记是 nil。
+    public var tag: String?
 }
 
 /// 在 `until` 这天之前用的皮肤选择。
@@ -39,7 +41,9 @@ public struct Ledger: Equatable, Codable, Sendable {
 
     public internal(set) var version = Ledger.currentVersion
     public private(set) var plans: [Plan] = []
-    public private(set) var spent: [Day: [Int: Date]] = [:]
+    /// 哪天的第几份、什么时候点掉的。一份平时占的是点的那天或者以后的日子；退过款以后，后来花的可能挪到前面空出来的日子里（见 `refund`），
+    /// 所以哪天花的要看时刻，不能看它占的是哪天。
+    public internal(set) var spent: [Day: [Int: Date]] = [:]
     /// 现在选的皮肤。换皮肤用 `choose(_:today:)`，好把以前的日子用过什么记下来。
     public private(set) var skin: SkinChoice = .fixed(.orange)
     /// 以前用过的皮肤：每一项是 `until` 这天之前用的选择，按日子从早到晚排。
@@ -56,6 +60,11 @@ public struct Ledger: Equatable, Codable, Sendable {
     /// 哪个月（那个月的 1 号）的月初回顾已经点掉了，那个月不再出现（见 `recap(today:in:)`）。只影响画面，不影响账。
     /// 旧账本里没有这一项，所以是可选的。
     public internal(set) var recapSeen: Day?
+    /// 消费标签，按显示的先后，删掉的也留着（见 `SpendTag`）。没动过是 nil，就是一开始就有的那几个。
+    /// 旧账本里没有这一项，所以是可选的。
+    public internal(set) var tags: [SpendTag]?
+    /// 记过标签的几次花钱（见 `Mark`）。旧账本里没有这一项，所以是可选的。
+    public internal(set) var marks: Marks?
 
     public init() {}
 
@@ -155,10 +164,15 @@ public struct Ledger: Equatable, Codable, Sendable {
     /// 记下的时刻一份比一份晚至少一毫秒，一次滑过几份也分得出先后，回退时才能倒着一份一份来。
     private func moment(_ now: Date, today: Day) -> Date {
         func whole(_ date: Date) -> Double { (date.timeIntervalSince1970 * 1000).rounded() }
+        var latest = -Double.infinity
+        // 刚花的可能因为退款挪到前面的日子去了，也不能和它们同一刻：标签、退款都靠时刻认是哪一份。
+        // 前面的日子只看到现在为止的（一次滑过几份会记到几毫秒以后）：手机的钟拨快过一次的话，记错的那几份不会一直拖着后面的。
+        let soon = now.addingTimeInterval(1)
+        for (day, slots) in spent {
+            for at in slots.values where day >= today || at <= soon { latest = max(latest, whole(at)) }
+        }
         // 提前存下的时刻也排进去，回退时才分得清先存的还是先花的。
-        let spends = spent.filter { $0.key >= today }.flatMap(\.value.values)
-        let closes = (closedEarly ?? [:]).filter { $0.key >= today }.map(\.value)
-        let latest = (spends + closes).max().map(whole) ?? -.infinity
+        for (day, at) in closedEarly ?? [:] where day >= today { latest = max(latest, whole(at)) }
         return Date(timeIntervalSince1970: max(whole(now), latest + 1) / 1000)
     }
 
@@ -184,11 +198,11 @@ public struct Ledger: Equatable, Codable, Sendable {
     @discardableResult
     public mutating func putBack(_ slot: Slot, today: Day) -> Bool {
         guard slot.day >= today, !isClosedEarly(slot.day), let times = spent[slot.day], let at = times[slot.index] else { return false }
-        if let latest = times.max(by: { ($0.value, $0.key) < ($1.value, $1.key) }), latest.key != slot.index {
-            spent[slot.day]?[latest.key] = at
-        }
+        let latest = times.max { ($0.value, $0.key) < ($1.value, $1.key) }
+        if let latest, latest.key != slot.index { spent[slot.day]?[latest.key] = at }
         spent[slot.day]?.removeValue(forKey: slot.index)
         if spent[slot.day]?.isEmpty == true { spent[slot.day] = nil }
+        dropMark(at: latest?.value ?? at)
         return true
     }
 
@@ -353,15 +367,32 @@ public struct Ledger: Equatable, Codable, Sendable {
     /// 某一天的份是在哪几次花掉的，从早到晚。连着点的几份合成一次（见 `purchaseGap`）。
     /// 提前用掉的那几份记的是真正点下去的时刻，可能在前面的日子。
     public func purchases(on day: Day) -> [Purchase] {
-        Self.group(moments(on: day))
+        group(moments(on: day))
     }
 
     /// 刚才这一次连着花掉的：今天和以后的份里最近的一次，最后一份离 `now` 也不到 `purchaseGap`。
     /// 回退的份已经不在账上，所以退一份这一次就少一份，全退完就没有了。
-    public func currentPurchase(today: Day, now: Date) -> Purchase? {
-        let slots = spent.keys.filter { $0 >= today }.flatMap(moments(on:))
-        guard let last = Self.group(slots).last, now.timeIntervalSince(last.end) < Self.purchaseGap else { return nil }
+    /// 今天点的、因为退款挪到前面日子去的也算（按 `timeZone` 里今天零点以后点的）。
+    public func currentPurchase(today: Day, now: Date, in timeZone: TimeZone = .current) -> Purchase? {
+        let midnight = today.start(in: timeZone)
+        guard let last = group(taps { $0 >= today || $1 >= midnight }).last,
+              now.timeIntervalSince(last.end) < Self.purchaseGap else { return nil }
         return last
+    }
+
+    /// 账上点掉的每一份和点下去的时刻，只要 `wanted`（占的是哪天、什么时刻点的）的那些。
+    func taps(where wanted: (Day, Date) -> Bool) -> [(slot: Slot, at: Date)] {
+        var found: [(slot: Slot, at: Date)] = []
+        for (day, slots) in spent {
+            // 一天几份要算一次除法，有要的才算。
+            var whole: Int?
+            for (index, at) in slots where wanted(day, at) {
+                let count = whole ?? portions(on: day)
+                whole = count
+                if index < count { found.append((slot: Slot(day, index), at: at)) }
+            }
+        }
+        return found
     }
 
     /// 那天花掉的每一份和点下去的时刻。
@@ -393,16 +424,26 @@ public struct Ledger: Equatable, Codable, Sendable {
         return !times.contains { $0.key < whole && ($0.value, $0.key) > (at, slot.index) }
     }
 
+    /// 点下去的先后。
+    static func earlier(_ a: (slot: Slot, at: Date), _ b: (slot: Slot, at: Date)) -> Bool {
+        (a.at, a.slot.day, a.slot.index) < (b.at, b.slot.day, b.slot.index)
+    }
+
     /// 按时刻排好，离上一份不到 `purchaseGap` 的并进上一次。
-    static func group(_ slots: [(slot: Slot, at: Date)]) -> [Purchase] {
-        var result: [Purchase] = []
-        for (slot, at) in slots.sorted(by: { ($0.at, $0.slot.day, $0.slot.index) < ($1.at, $1.slot.day, $1.slot.index) }) {
-            if let last = result.last, at.timeIntervalSince(last.end) < purchaseGap {
+    /// 记过标签的照记的起止算一次（见 `Mark`），隔多久都不拆开，也不和前后的并在一起。
+    func group(_ taps: [(slot: Slot, at: Date)]) -> [Purchase] {
+        let taps = taps.sorted(by: Self.earlier)
+        var result: [Purchase] = [], marks = marks?.from(taps.first?.at) ?? [], open: Mark?
+        for (slot, at) in taps {
+            while let next = marks.first, next.end < at { marks.removeFirst() }
+            let mark = marks.first.flatMap { $0.start <= at ? $0 : nil }
+            if let last = result.last, mark == open, mark != nil || at.timeIntervalSince(last.end) < Self.purchaseGap {
                 result[result.count - 1].slots.append(slot)
                 result[result.count - 1].end = at
             } else {
-                result.append(Purchase(slots: [slot], start: at, end: at))
+                result.append(Purchase(slots: [slot], start: at, end: at, tag: mark?.tag))
             }
+            open = mark
         }
         return result
     }

@@ -89,39 +89,55 @@ public struct LedgerStore: Sendable {
         let moment = Int((date.timeIntervalSince1970 * 1000).rounded())
         let day = Day(number: Int((Double(moment) / 86_400_000).rounded(.down)))
         let rest = moment - day.number * 86_400_000, parts = day.parts
-        func pad(_ value: Int, _ width: Int = 2) -> String {
-            let digits = String(value)
-            return String(repeating: "0", count: max(width - digits.count, 0)) + digits
+        // 直接往字节里填。一段段拼字符串的话，一个时刻要一微秒多，一年的账就是好几毫秒。
+        return String(unsafeUninitializedCapacity: 24) { bytes in
+            func put(_ value: Int, at start: Int, _ width: Int = 2, then mark: Unicode.Scalar) {
+                var value = value
+                for place in (start..<start + width).reversed() {
+                    bytes[place] = UInt8(48 + value % 10)
+                    value /= 10
+                }
+                bytes[start + width] = UInt8(ascii: mark)
+            }
+            put(parts.year, at: 0, 4, then: "-")
+            put(parts.month, at: 5, then: "-")
+            put(parts.day, at: 8, then: "T")
+            put(rest / 3_600_000, at: 11, then: ":")
+            put(rest / 60_000 % 60, at: 14, then: ":")
+            put(rest / 1000 % 60, at: 17, then: ".")
+            put(rest % 1000, at: 20, 3, then: "Z")
+            return 24
         }
-        return "\(pad(parts.year, 4))-\(pad(parts.month))-\(pad(parts.day))"
-            + "T\(pad(rest / 3_600_000)):\(pad(rest / 60_000 % 60)):\(pad(rest / 1000 % 60)).\(pad(rest % 1000, 3))Z"
     }
 
     /// 拆开上面写的样子。第 1 版的时刻只到秒，没有小数。别的写法返回 nil。
     static func moment(_ text: String) -> Date? {
         var text = text
-        return text.withUTF8 { bytes in
-            func number(_ start: Int, _ count: Int) -> Int? {
-                var value = 0
-                for byte in bytes[start..<start + count] {
-                    guard case 48...57 = byte else { return nil }
-                    value = value * 10 + Int(byte) - 48
-                }
-                return value
-            }
-            func mark(_ index: Int, _ character: Unicode.Scalar) -> Bool { bytes[index] == UInt8(ascii: character) }
+        return text.withUTF8 { moment($0[...]) }
+    }
 
-            let size = bytes.count
-            guard size == 20 || size == 24 && mark(19, "."), mark(size - 1, "Z"),
-                  mark(4, "-"), mark(7, "-"), mark(10, "T"), mark(13, ":"), mark(16, ":"),
-                  let year = number(0, 4), let month = number(5, 2), let day = number(8, 2),
-                  let hour = number(11, 2), let minute = number(14, 2), let second = number(17, 2),
-                  let milliseconds = size == 24 ? number(20, 3) : 0,
-                  1...12 ~= month, 1...Day.daysInMonth(year: year, month: month) ~= day, hour < 24, minute < 60, second < 60
-            else { return nil }
-            let seconds = ((Day(year, month, day).number * 24 + hour) * 60 + minute) * 60 + second
-            return Date(timeIntervalSince1970: Double(seconds * 1000 + milliseconds) / 1000)
+    /// 同上，直接看字节。
+    static func moment(_ bytes: Slice<UnsafeBufferPointer<UInt8>>) -> Date? {
+        let first = bytes.startIndex, size = bytes.count
+        func number(_ start: Int, _ count: Int) -> Int? {
+            var value = 0
+            for index in start..<start + count {
+                guard case 48...57 = bytes[first + index] else { return nil }
+                value = value * 10 + Int(bytes[first + index]) - 48
+            }
+            return value
         }
+        func mark(_ index: Int, _ character: Unicode.Scalar) -> Bool { bytes[first + index] == UInt8(ascii: character) }
+
+        guard size == 20 || size == 24 && mark(19, "."), mark(size - 1, "Z"),
+              mark(4, "-"), mark(7, "-"), mark(10, "T"), mark(13, ":"), mark(16, ":"),
+              let year = number(0, 4), let month = number(5, 2), let day = number(8, 2),
+              let hour = number(11, 2), let minute = number(14, 2), let second = number(17, 2),
+              let milliseconds = size == 24 ? number(20, 3) : 0,
+              1...12 ~= month, 1...Day.daysInMonth(year: year, month: month) ~= day, hour < 24, minute < 60, second < 60
+        else { return nil }
+        let seconds = ((Day(year, month, day).number * 24 + hour) * 60 + minute) * 60 + second
+        return Date(timeIntervalSince1970: Double(seconds * 1000 + milliseconds) / 1000)
     }
 
     private static func date(from decoder: any Decoder) throws -> Date {

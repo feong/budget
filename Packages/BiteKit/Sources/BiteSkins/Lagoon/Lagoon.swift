@@ -56,18 +56,23 @@ import simd
         public var words: CGRect
         /// 今天那一页上的按钮（回退、提前存下……）。鱼绕着走：在按钮底下的话，想点鱼会点到按钮。
         public var signs: [CGRect]
+        /// 过一会儿会出来按钮的地方（花完以后的那排标签）。平时照常游过去，只是刚打开时不摆在那里：
+        /// 减弱动态效果时鱼一直待在原处，按钮出来就把它盖住了，点不到。
+        public var later: [CGRect]
         /// 存放处里空着的那一块，存下的鱼多半在这里转。
         public var clear: CGRect
         /// 鱼的肩膀最高、最低能到哪里。上面让开刘海；下面平时到屏幕底，第一次设置时下半截是按钮，只到板子底边。
         public var roof: CGFloat
         public var floor: CGFloat
 
-        public init(size: CGSize, leaf: CGPoint, leafRadius: CGFloat, words: CGRect, signs: [CGRect] = [], clear: CGRect, roof: CGFloat = 40, floor: CGFloat) {
+        public init(size: CGSize, leaf: CGPoint, leafRadius: CGFloat, words: CGRect, signs: [CGRect] = [], later: [CGRect] = [],
+                    clear: CGRect, roof: CGFloat = 40, floor: CGFloat) {
             self.size = size
             self.leaf = leaf
             self.leafRadius = leafRadius
             self.words = words
             self.signs = signs
+            self.later = later
             self.clear = clear
             self.roof = roof
             self.floor = floor
@@ -474,7 +479,9 @@ import simd
             for _ in 0..<40 {
                 let spot = SIMD2(dice.between(page.minX, page.maxX), dice.between(page.minY, page.maxY))
                 var near = found.map { simd_distance($0.at, spot) }.min() ?? 300
-                if layout.words.insetBy(dx: -10, dy: -length * 0.2).contains(CGPoint(x: spot.x, y: spot.y)) || signed(spot, within: length * 0.4) { near *= 0.3 }
+                let point = CGPoint(x: spot.x, y: spot.y)
+                if layout.words.insetBy(dx: -10, dy: -length * 0.2).contains(point) || signed(spot, within: length * 0.4)
+                    || layout.later.contains(where: { $0.insetBy(dx: -length * 0.4, dy: -length * 0.4).contains(point) }) { near *= 0.3 }
                 if near > most { (best, most) = (spot, near) }
             }
             // 头大致朝着页面里面，一打开不会就冲着边去。

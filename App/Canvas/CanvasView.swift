@@ -3,14 +3,14 @@ import BiteSkins
 import SwiftUI
 import UIKit
 
-/// 整个 App 的画布：中间是今天，右边露出明天，下面露出存放处。往上就是存放处，设置从那里进。
+/// 整个 App 的画布：中间是今天，右边露出明天，下面露出存放处。往上就是存放处，设置和消费历史从那里进。
 struct CanvasView: View {
     @Environment(Budget.self) private var budget
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private enum Screen { case today, store, settings, editMoney, editCount, currency }
+    private enum Screen { case today, store, settings, history, editMoney, editCount, currency, tags }
 
     /// 镜头对着今天往后第几天。
     @State private var focus = 0
@@ -32,6 +32,16 @@ struct CanvasView: View {
     @State private var purchaseCheck = 0
     /// 回退按钮到点收起时让画面重看一次（见 `reading` 里的 `.task(id: budget.undoEnds)`）。
     @State private var undoCheck = 0
+    /// 选好标签、过一小会儿收起来的那一次：它最后一份是什么时候点的。又花了就是新的一次，标签照样出来。
+    @State private var tagsPutAway: Date?
+    @State private var puttingTagsAway: Task<Void, Never>?
+    /// 锦鲤：鱼已经从标签那一排底下让开、标签摆出来了的那一次，它第一份是什么时候点的。
+    @State private var tagsCleared: Date?
+    /// 点了几次标签，只用来触发手感。
+    @State private var tagged = 0
+    /// 标签那一排放不下、能左右滑：从它上面左右拖不翻页。
+    @State private var tagsSlide = false
+    @State private var naming: TagNaming.Request?
     /// 离开今天这一页、或者退到后台时，回退按钮那一刻的收起时间。再花一份或退一步，收起时间就换了，按钮照样出来。
     @State private var undoPutAway: Date?
     /// 设置的最后一步正在试的分法。今天的橘子先按它来画，点"开始"后还是同一个橘子。
@@ -45,13 +55,15 @@ struct CanvasView: View {
     @State private var stage = Track()
     /// 这次在换样子页上的拖动不算返回。
     @State private var stageIgnored = false
-    /// 镜头停在哪：今天、存放处、设置、改每月能花多少、改分成几份、选货币。
+    /// 镜头停在哪：今天、存放处、设置、消费历史、改每月能花多少、改分成几份、选货币、标签。
     @State private var screen = Screen.today
     /// 新一天第一次打开时正在播的那一段，见 `beginNewDay`。
     @State private var ceremony: Ceremony?
     @State private var ceremonyRun: Task<Void, Never>?
     /// 存放处的盖子（羊圈的门、柜门）开着：新一天收昨天剩下的时候。
     @State private var lidOpen = false
+    /// 盖子掀低一点：在存放处那一页掀开时，它上面紧挨着「照这样花，月底还能剩」那行字。
+    @State private var lidLow = false
     /// 换月时上个月的罐子走开、这个月的罐子进来走到哪了：0 是还没换，1 是换好了。只在新一天那一段里有用。
     @State private var swap: CGFloat = 0
     /// 换月那一段播完以后，份数下面那行再写几秒上个月一共存下多少，换罐子那一下太快，来不及看。
@@ -65,8 +77,14 @@ struct CanvasView: View {
     @State private var revealing: Task<Void, Never>?
     /// 镜头在今天（0）和存放处（1）之间的位置。今天、存放处和罐子都只看它。
     @State private var rise = Track()
-    /// 镜头在存放处（0）和设置（1）之间的位置，像镜头往右移：存放处整页往左走，设置从右边跟进来。
+    /// 镜头在存放处（0）和它右边那一页（1，设置或者消费历史）之间的位置，像镜头往右移：存放处整页往左走，那一页从右边跟进来。
     @State private var side = Track()
+    /// 存放处右边现在是消费历史，不是设置。滑回存放处的路上也还是，走完才收掉。
+    @State private var browsing = false
+    /// 打开消费历史时停在哪天，nil 是从最近的看起。每打开一次换一页新的（`editID`）。
+    @State private var browseFrom: Day?
+    /// 打开消费历史的时候罐子里有几份。在那里退了款、多存下几份的，回到存放处看着它们落进去。
+    @State private var storedBefore = 0
     /// 左右拖着看几天时，镜头离正看着的那天几格，往后为正。
     @State private var pan = Track(-1...1)
     /// 存放处、设置两页摆出来了没有，见 `setUpPages`。
@@ -82,6 +100,8 @@ struct CanvasView: View {
     @State private var editPart: SetupView.Editing.Part?
     /// 设置里点进去的是选货币那一页。和 `editPart` 一样，滑回设置走完才收掉。
     @State private var choosingCurrency = false
+    /// 设置里点进去的是标签那一页。同上。
+    @State private var editingTags = false
     /// 每点进去一次加一，换一页新的，上次没存的不会留下来。
     @State private var editID = 0
     /// 这次在点进去那一页的拖动先往别的方向走了，不算返回。
@@ -179,7 +199,8 @@ struct CanvasView: View {
                         .present(!away && !picking)
                     // 存放处一直留着，平时就等在今天底下。手指一动才去摆的话，第一下会卡住。
                     if storeReady {
-                        StoreScreen(skin: skin, rise: rise) { go(.today) } settings: { go(.settings) } placed: { storeSlot = $0 }
+                        StoreScreen(skin: skin, rise: rise) { go(.today) } settings: { go(.settings) } history: { browse(from: $0) }
+                            placed: { storeSlot = $0 }
                             .equatable()
                             // 点一下水，水面荡开一圈，近处的鱼蹿开。按钮、曲线照旧归它们自己。
                             .gesture(SpatialTapGesture(coordinateSpace: .global).onEnded { lagoon.stir(at: $0.location, on: nil) }, isEnabled: skin.openWater)
@@ -194,7 +215,7 @@ struct CanvasView: View {
                     if settingsReady {
                         let fromSettings = screen == .settings
                         SettingsView(skin: skin) { go(.editMoney) } editCount: { go(.editCount) } pickCurrency: { go(.currency) }
-                            pickSkin: { pickSkin() } close: { go(.store) }
+                            pickSkin: { pickSkin() } editTags: { go(.tags) } close: { go(.store) }
                             .equatable()
                             // 点得到的范围和返回手势要放在位移和 present 里面：放在外面时，
                             // 按的是没挪开的整屏，等在画面外的设置页会把存放处（连齿轮）整个挡住。
@@ -205,7 +226,10 @@ struct CanvasView: View {
                                 swipeIgnored = false
                                 if self.side.held { turn(to: .settings) }
                             })
-                            .modifier(Page(rise: rise, side: self.side) { _, side in (CGSize(width: (1 - side) * size.width, height: 0), side) })
+                            // 右边现在是消费历史的话，设置就一直等在画面外。
+                            .modifier(Page(rise: rise, side: self.side) { _, side in
+                                browsing ? (CGSize(width: size.width, height: 0), 0) : (CGSize(width: (1 - side) * size.width, height: 0), side)
+                            })
                             .modifier(Shift(track: deep) { deep in (CGSize(width: -deep * size.width, height: 0), 1 - deep) })
                             // 从设置打开的换样子：设置往左走开，往右拖返回时从左边跟出来。从今天打开的，设置不动。
                             .modifier(Shift(track: stage) { stage in
@@ -214,6 +238,22 @@ struct CanvasView: View {
                             })
                             .present(screen == .settings && !picking, hushed: true)
                             // 进出存放处靠 `side`，进出改钱数、改份数、选货币靠 `deep`，进出换样子靠 `stage`。
+                            .zIndex(1)
+                    }
+                    // 消费历史也在存放处右边，进出和设置一模一样。每次打开都是新的一页，滑回去走完就收掉。
+                    if browsing {
+                        HistoryView(skin: skin, start: browseFrom) { refocus() } close: { go(.store) }
+                            .equatable()
+                            .id(editID)
+                            .contentShape(Rectangle())
+                            .modifier(Dragging(space: .global) { swipeBack($0, width: size.width) } ended: { endSwipe($0) } broken: {
+                                swipeIgnored = false
+                                if self.side.held { turn(to: .history) }
+                            })
+                            .modifier(Page(rise: rise, side: self.side) { _, side in (CGSize(width: (1 - side) * size.width, height: 0), side) })
+                            .present(screen == .history, hushed: true)
+                            .onChange(of: self.side.moving) { _, moving in if !moving && self.side.end == 0 { browsing = false } }
+                            .transition(.identity)
                             .zIndex(1)
                     }
                 }
@@ -249,6 +289,13 @@ struct CanvasView: View {
                         .modifier(Behind(track: stage))
                         // 等设置里的按钮退场了再出来。
                         .transition(.opacity.animation(Motion.camera.delay(0.16)))
+                        .present(!away && !picking)
+                    // 刚花完的一小会儿，「这一次花了 ¥252」和罐子中间出来一排标签，点一个就记上（12-23 Feong）。
+                    let bar = tagStrip(side: side, in: size)
+                    tagBar(height: bar.height)
+                        .position(x: size.width / 2, y: bar.midY)
+                        .modifier(Page(rise: rise, side: self.side) { rise, _ in (CGSize(width: 0, height: -rise * travel), 1 - rise) })
+                        .modifier(Behind(track: stage))
                         .present(!away && !picking)
                     // 看着以后的日子时，左上角出现“‹ 今天”，点一下回到今天。放在顶上像返回，带着字，
                     // 和数字旁边只有图标的回退按钮（放回刚花的一份）分开：一个管看哪天，一个管钱。
@@ -324,6 +371,21 @@ struct CanvasView: View {
                             .modifier(Shift(track: deep) { deep in (CGSize(width: (1 - deep) * size.width, height: 0), deep) })
                             .present(diving)
                             .onChange(of: deep.moving) { _, moving in if !moving && deep.end == 0 { choosingCurrency = false } }
+                            .transition(.identity)
+                            .zIndex(1.6)
+                    }
+                    // 标签也是，进出一样。
+                    if editingTags {
+                        TagsView(skin: skin) { go(.settings) }
+                            .id(editID)
+                            .contentShape(Rectangle())
+                            .modifier(Dragging(space: .global) { diveBack($0, width: size.width) } ended: { endDive($0) } broken: {
+                                diveIgnored = false
+                                if deep.held { deep.go(to: 1) }
+                            })
+                            .modifier(Shift(track: deep) { deep in (CGSize(width: (1 - deep) * size.width, height: 0), deep) })
+                            .present(diving)
+                            .onChange(of: deep.moving) { _, moving in if !moving && deep.end == 0 { editingTags = false } }
                             .transition(.identity)
                             .zIndex(1.6)
                     }
@@ -411,6 +473,8 @@ struct CanvasView: View {
             if let now { pasture.begin(Skins.skin(now.skin), count: now.count) } else { pasture.end() }
         }
         .modifier(Feel(picking: picking, undone: undone, landed: landing?.down ?? false, lidOpen: lidOpen))
+        .sensoryFeedback(.selection, trigger: tagged)
+        .modifier(TagNaming(request: $naming))
         // 退到后台时系统可能把读好的照片清掉，回来再读一遍；都还在的话几乎不花时间。
         .task(id: [skin.id.rawValue, "\(scheme)", "\(phase == .background)"] + counts.map(String.init)) {
             if phase != .background { await warmUp() }
@@ -568,9 +632,12 @@ struct CanvasView: View {
         let row = top + topRow(side: side, in: size)
         var signs = [CGRect(x: middle.x + 120, y: reading - 50, width: 48, height: 48), CGRect(x: size.width - 130, y: row, width: 130, height: 36)]
         if focus > 0 { signs.append(CGRect(x: 0, y: row, width: 100, height: 36)) }
+        // 刚花完时底下那一排标签：花掉第一条起鱼就让开，过一小会儿才摆出来（`tagBar`）。
+        let tags = tagStrip(side: side, in: size).offsetBy(dx: 0, dy: top)
+        if tagging != nil { signs.append(tags) }
         if settingUp { signs = [CGRect(x: 0, y: top, width: 60, height: 48)] }
         return .init(size: CGSize(width: size.width, height: height), leaf: middle, leafRadius: side * 0.47, words: words,
-                     signs: signs,
+                     signs: signs, later: settingUp ? [] : [tags],
                      clear: CGRect(x: 0, y: top + slot.minY, width: size.width, height: slot.height),
                      roof: top + 4,
                      // 第一次设置时下半截是按钮，鱼只在上半截游。
@@ -581,6 +648,8 @@ struct CanvasView: View {
     private func canSlide(from start: CGPoint, size: CGSize, side: CGFloat) -> Bool {
         guard screen == .today, homing == 0, leaping == 0, !picking, ceremony == nil, recap == nil,
               !budget.needsSetup, !budget.unreadable else { return false }
+        // 标签多得一排放不下时，在那一排上左右拖是滑标签。
+        if tagsSlide, tagging != nil, tagStrip(side: side, in: size).insetBy(dx: 0, dy: -4).contains(start) { return false }
         return !touchesPortion(start, size: size, side: side)
     }
 
@@ -732,7 +801,7 @@ struct CanvasView: View {
             return start.y < center - side / 2 || start.y > center + side / 2
         case .store:
             return true
-        case .settings, .editMoney, .editCount, .currency:
+        case .settings, .history, .editMoney, .editCount, .currency, .tags:
             return false
         }
     }
@@ -794,29 +863,76 @@ struct CanvasView: View {
         if (screen == .today && next == .store) || (screen == .store && next == .today) {
             return move(to: next)
         }
-        if (screen == .store && next == .settings) || (screen == .settings && next == .store) {
+        if (screen == .store && next == .settings) || ((screen == .settings || screen == .history) && next == .store) {
             return turn(to: next)
         }
-        if screen == .settings && (next == .editMoney || next == .editCount || next == .currency) { return dive(to: next) }
+        if screen == .settings && (next == .editMoney || next == .editCount || next == .currency || next == .tags) { return dive(to: next) }
         if diving && next == .settings { return surface() }
         goHome?.cancel()
         withAnimation(Motion.camera) { screen = next }
     }
 
-    // MARK: 存放处和设置之间
+    // MARK: 存放处和右边那一页（设置、消费历史）之间
 
-    /// 在存放处和设置之间走一段：点齿轮、点返回、往右拖松手、被打断都走这里，都从镜头现在的位置出发。
+    /// 在存放处和右边那一页之间走一段：点齿轮、点返回、往右拖松手、被打断都走这里，都从镜头现在的位置出发。
     private func turn(to next: Screen) {
         goHome?.cancel()
-        settingsReady = true
+        if next == .settings {
+            settingsReady = true
+            browsing = false
+        }
+        let leaving = screen == .history && next == .store
         screen = next
-        side.go(to: next == .settings ? 1 : 0)
+        side.go(to: next == .store ? 0 : 1)
+        if leaving { dropRefund() }
     }
 
-    /// 设置页往右拖返回，像系统里的返回手势：先横着往右走才算，设置页跟着手指往右走，存放处从左边跟出来；
-    /// 松手看拖了多远、甩得多快决定回存放处还是留在设置。先往别的方向走的这一次就不管了，按钮照常能点。
+    /// 打开消费历史：点存放处右上角那个进来从最近的看起，点曲线上面某天的明细进来直接停在那天。
+    private func browse(from day: Day?) {
+        guard screen == .store else { return }
+        editID += 1
+        browseFrom = day
+        browsing = true
+        storedBefore = stored
+        turn(to: .history)
+    }
+
+    /// 在消费历史里退了款（或者又撤销了）：能花的那天变了的话，今天那一页的镜头先挪过去，回到今天时正看着它。那一页在画面外，直接换。
+    private func refocus() {
+        let open = max(openAhead ?? 0, 0)
+        guard focus != open else { return }
+        var quiet = Transaction()
+        quiet.disablesAnimations = true
+        withTransaction(quiet) { focus = open }
+    }
+
+    /// 在消费历史里退了款、这个月多存下几份的，回到存放处，盖子掀开，看着它们落进罐子里。水里（锦鲤）没有罐子，它们自己游进来。
+    private func dropRefund() {
+        let count = stored - storedBefore
+        guard count > 0, !reduceMotion, !skin.openWater else { return }
+        var quiet = Transaction()
+        quiet.disablesAnimations = true
+        withTransaction(quiet) {
+            landing = Arrival(count: count, down: false, falls: true)
+            lidLow = true
+        }
+        closingRun?.cancel()
+        closingRun = Task {
+            // 等这一页滑到了再掀。中途又走开了，也得让它们落下去，不然罐子里少几份。
+            try? await Task.sleep(for: .seconds(0.45))
+            if !Task.isCancelled { withAnimation(Motion.close) { lidOpen = true } }
+            try? await Task.sleep(for: .seconds(0.3))
+            landing?.down = true
+            guard !Task.isCancelled else { return }
+            try? await Task.sleep(for: .seconds(max(Arrival.duration(count) - 0.25, 0)))
+            if !Task.isCancelled { withAnimation(Motion.close) { lidOpen = false } }
+        }
+    }
+
+    /// 设置页、消费历史往右拖返回，像系统里的返回手势：先横着往右走才算，那一页跟着手指往右走，存放处从左边跟出来；
+    /// 松手看拖了多远、甩得多快决定回存放处还是留下。先往别的方向走的这一次就不管了，按钮照常能点。
     private func swipeBack(_ value: DragGesture.Value, width: CGFloat) {
-        guard screen == .settings, !picking, !swipeIgnored else { return }
+        guard screen == .settings || screen == .history, !picking, !swipeIgnored else { return }
         let dx = value.translation.width
         if !side.held {
             guard dx > abs(value.translation.height) else { return swipeIgnored = true }
@@ -827,20 +943,21 @@ struct CanvasView: View {
 
     private func endSwipe(_ value: DragGesture.Value) {
         swipeIgnored = false
-        if side.held { turn(to: side.release(from: 1, at: value.time) == 0 ? .store : .settings) }
+        if side.held { turn(to: side.release(from: 1, at: value.time) == 0 ? .store : screen) }
     }
 
     // MARK: 设置和点进去的那一页之间
 
-    /// 镜头在设置里点进去的那一页：改钱数、改份数或选货币。
-    private var diving: Bool { screen == .editMoney || screen == .editCount || screen == .currency }
+    /// 镜头在设置里点进去的那一页：改钱数、改份数、选货币或标签。
+    private var diving: Bool { screen == .editMoney || screen == .editCount || screen == .currency || screen == .tags }
 
-    /// 从设置点进改钱数、改份数或选货币：设置往左走开，那一页从右边进来。每次都是新的一页。
+    /// 从设置点进改钱数、改份数、选货币或标签：设置往左走开，那一页从右边进来。每次都是新的一页。
     private func dive(to next: Screen) {
         goHome?.cancel()
         editID += 1
         editPart = next == .editMoney ? .money : next == .editCount ? .count : nil
         choosingCurrency = next == .currency
+        editingTags = next == .tags
         screen = next
         deep.go(to: 1)
     }
@@ -1020,7 +1137,7 @@ struct CanvasView: View {
         let pan = swapAt.map { rollover?.intoOld == true ? $0 + 0.5 : thrown + 0.1 } ?? thrown + 0.1
         let open = max(pan + 0.35, shut)
         var steps: [(at: Double, run: () -> Void)] = [
-            (lead, { withAnimation(Motion.close) { lidOpen = true } }),
+            (lead, { withAnimation(Motion.close) { (lidLow, lidOpen) = (false, true) } }),
             (toss, { ceremony?.tossed = true }),
             (fall, { landing?.down = true }),
             (shut, { withAnimation(Motion.close) { lidOpen = false } }),
@@ -1130,7 +1247,7 @@ struct CanvasView: View {
             withAnimation(.easeOut(duration: 0.3)) { landing?.down = true }
             return
         }
-        withAnimation(Motion.close) { lidOpen = true }
+        withAnimation(Motion.close) { (lidLow, lidOpen) = (false, true) }
         let fall = Stow.flight * 0.85, thrown = Stow.duration(count), fallen = fall + Arrival.duration(count)
         guard await wait(fall) else { return }
         landing?.down = true
@@ -1379,6 +1496,60 @@ struct CanvasView: View {
         return current.amount.money(ledger.currency ?? "CNY")
     }
 
+    // MARK: 标签
+
+    /// 这会儿能给哪一次记标签：数字底下写着「这一次花了 ¥252」的那一次。选好了过一小会儿就收起来，要改去消费历史。
+    private var tagging: Purchase? {
+        guard purchase != nil, let current = budget.currentPurchase, current.last != tagsPutAway else { return nil }
+        return current.purchase
+    }
+
+    /// 那一排标签在哪：最后一行小字和底下露出的罐子中间。小屏幕上中间很窄，标签跟着矮一点。
+    private func tagStrip(side: CGFloat, in size: CGSize) -> CGRect {
+        // 78 是大字中心到最后一行小字底下，10 是罐子的画从上边到盖子留的空。
+        let words = size.height * 0.385 + side / 2 + size.height * 0.115 + 78
+        let jar = size.height + Haul.drop - StoreView.size.height * Haul.peek / 2 + 10
+        let height = min(max(jar - words - 14, 26), 34)
+        return CGRect(x: 0, y: (words + jar - height) / 2, width: size.width, height: height)
+    }
+
+    /// 锦鲤的鱼到处游，标签一下子摆出来会盖在鱼身上，接着点下一条鱼就点到了标签：先等 1.2 秒，鱼让开了、手也停了再摆。
+    /// 摆出来以后，这一次接着花就一直摆着。
+    private func tagBar(height: CGFloat) -> some View {
+        let current = tagging, shown = current != nil && (!skin.openWater || current?.start == tagsCleared)
+        return ZStack {
+            if let current, shown {
+                TagBar(tags: budget.ledger.tagChoices, chosen: current.tag, skin: skin, height: height, slides: $tagsSlide) { tag($0) }
+                    add: { naming = .new(mark: current) }
+                    .transition(.opacity.combined(with: .offset(y: 8)))
+            }
+        }
+        .animation(Motion.portion, value: shown)
+        .task(id: current?.end) {
+            guard skin.openWater, let current, current.start != tagsCleared else { return }
+            try? await Task.sleep(for: .seconds(max(budget.seconds(until: current.end) + 1.2, 0)))
+            if !Task.isCancelled { tagsCleared = current.start }
+        }
+        // 选好了（点的，或者刚加了一个新的），过一小会儿收起来，点错了来得及换；又拿掉了就先不收。
+        .onChange(of: current?.tag, initial: true) { _, tag in putTagsAway(after: tag == nil ? nil : current?.end) }
+    }
+
+    /// 给刚花的这一次记上标签，再点一下拿掉。记上了这一次就算记完，接着花的是下一次。
+    private func tag(_ id: String) {
+        guard let current = budget.currentPurchase?.purchase else { return }
+        withAnimation(Motion.touch) { budget.mark(current, as: current.tag == id ? nil : id) }
+        tagged += 1
+    }
+
+    private func putTagsAway(after last: Date?) {
+        puttingTagsAway?.cancel()
+        guard let last else { return }
+        puttingTagsAway = Task {
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { tagsPutAway = last }
+        }
+    }
+
     /// 大字（还剩多少钱）下面那行：还剩几份，后面是那天一份多少钱；一份都不剩了就不写一份多少钱。
     /// 新一天收昨天剩下的时候，大字是这几天存下的钱，这行写这几天存下几份（「昨天存下 7 份」），下面那行空着，不再写一遍份数。
     private func countLine(left: Int, saving: Ceremony?, ink: Color) -> some View {
@@ -1492,8 +1663,15 @@ struct CanvasView: View {
         } else if let purchase {
             // 刚花完的这一次比“已提前用了几天”“点右边”这些提示要紧，先占着这一行，过一分钟再让回去。
             // 标记只挂在这一句上：没有这一次时那一行还占着地方，标记挂在外面的话，测试会以为它在。
-            Text("purchase.now \(purchase)")
-                .accessibilityIdentifier("purchase")
+            // 记了标签的写「网购花了 ¥252」。
+            Group {
+                if let tag = ledger.title(ofTag: budget.currentPurchase?.purchase.tag) {
+                    Text("purchase.tagged \(tag) \(purchase)")
+                } else {
+                    Text("purchase.now \(purchase)")
+                }
+            }
+            .accessibilityIdentifier("purchase")
         } else if focus == 0, let lastMonth {
             // 换月那一段播完了，上个月一共存下多少再留几秒（花了钱就让给这一次花了多少）。
             lastMonth.caption
@@ -1572,7 +1750,7 @@ struct CanvasView: View {
                     .transition(.opacity)
             }
             StoreView(skin: skin, portions: rollover == nil ? ceremony.map { max($0.after, $0.dropped) } ?? stored : ceremony?.after ?? stored,
-                      open: lidOpen && !intoOld && !reduceMotion, arrival: intoOld ? nil : landing, jostle: tilt.jostle)
+                      open: lidOpen && !intoOld && !reduceMotion, arrival: intoOld ? nil : landing, jostle: tilt.jostle, lift: lidLow ? 12 : 20)
                 .geometryGroup()
                 .offset(x: slides ? (1 - swap) * travel : 0)
                 .opacity(rollover != nil && reduceMotion ? swap : 1)
