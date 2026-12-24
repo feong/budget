@@ -22,6 +22,10 @@ enum Motion {
         let left = exp(-pull * time) * (1 + (pull - start) * time + ease * time * time)
         return (1 - left, left < 0.0003)
     }
+    /// 消费历史里展开一个月、折起来。不回弹：底下的月份跟着抽屉的底边走，一回弹屏幕底边会闪一下。
+    static let drawer = Animation.spring(slide)
+    /// 和 `drawer` 同一条曲线，自己一帧一帧算的时候用。
+    static let slide = SwiftUI.Spring(duration: 0.5, bounce: 0)
     /// 零点结算：盖上盖子、关门转拨盘。稍沉一点，几乎不回弹。
     static let close = Animation.spring(duration: 0.6, bounce: 0.1)
     /// 换月：上个月的罐子走开、这个月的进来。不回弹，`swapTime` 秒差不多走完。

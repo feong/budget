@@ -38,6 +38,9 @@ public struct Day: Hashable, Comparable, Sendable {
         return (yearOfEra + era * 400 + (month <= 2 ? 1 : 0), month, dayOfYear - (153 * shifted + 2) / 5 + 1)
     }
 
+    /// 这一天所在月份的 1 号。
+    public var firstOfMonth: Day { self - (parts.day - 1) }
+
     /// 1 = 星期日 … 7 = 星期六，与 `Calendar` 一致。
     public var weekday: Int {
         ((number + 4) % 7 + 7) % 7 + 1

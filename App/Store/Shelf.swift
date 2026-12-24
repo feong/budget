@@ -94,7 +94,7 @@ struct Shelf: View {
     }
 }
 
-/// 架子上的一个小罐子：存放处的样子缩小，存下的照样一份份画出来，压成一张来画，一排罐子也不费事。
+/// 架子上的一个小罐子：存放处的样子缩小，存下的照样一份份画出来，整个画成一张（`StorePrint`），攒了几年、一排几十个也不费事。
 private struct Jarlet: View, Equatable {
     var skin: any Skin
     var portions: Int
@@ -103,10 +103,7 @@ private struct Jarlet: View, Equatable {
     nonisolated static func == (a: Jarlet, b: Jarlet) -> Bool { a.skin.id == b.skin.id && a.portions == b.portions && a.size == b.size }
 
     var body: some View {
-        StoreView(skin: skin, portions: portions)
-            .scaleEffect(size.width / StoreView.size.width)
-            .frame(width: size.width, height: size.height)
-            .drawingGroup()
+        StorePrint(skin: skin, portions: portions, width: size.width)
             .accessibilityHidden(true)
     }
 }

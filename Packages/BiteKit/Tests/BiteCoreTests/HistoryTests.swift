@@ -143,6 +143,40 @@ import Testing
         #expect(history[1].list.map(\.id) == [at(today - 3, 20), at(today - 3, 9)])
     }
 
+    /// 按月归到一起（12-24 Feong）：先后不变，一天不多一天不少，没花过钱的月份不出现。
+    @Test func groupsByMonth() {
+        let first = Day(2026, 10, 30), today = Day(2027, 1, 5)
+        var ledger = makeLedger(today: first)
+        #expect(ledger.history(in: utc).byMonth().isEmpty)
+        for (day, count) in [(first, 1), (first + 1, 2), (Day(2026, 11, 1), 3), (Day(2027, 1, 1), 1), (today, 2)] {
+            ledger.spend(count, today: day, at: day.start(in: utc).addingTimeInterval(12 * 3600))
+        }
+        let history = ledger.history(in: utc), months = history.byMonth()
+        #expect(months.map(\.first) == [Day(2027, 1, 1), Day(2026, 11, 1), Day(2026, 10, 1)], "12 月一笔都没有")
+        #expect(months.map(\.days.count) == [2, 1, 2])
+        #expect(months.flatMap(\.days) == history)
+        #expect(months.map(\.amount) == [63, 66, 63], "11 月只有 30 天，一份贵一块")
+    }
+
+    /// 刚打开时展开着哪几个月（12-24 Feong）。
+    @Test func unfoldsWhatWasSpentLately() {
+        let january = Day(2027, 1, 1), december = Day(2026, 12, 1), november = Day(2026, 11, 1)
+        func months(_ firsts: Day...) -> [SpendingMonth] { firsts.map { SpendingMonth(first: $0, amount: 0, days: []) } }
+        let all = months(january, december, november)
+        #expect(all.unfolded(today: Day(2027, 1, 31)) == [january])
+        #expect(all.unfolded(today: Day(2027, 1, 7)) == [january])
+        #expect(all.unfolded(today: Day(2027, 1, 6)) == [january, december], "月初，前几天花的还在上个月")
+        #expect(all.unfolded(today: january) == [january, december])
+        #expect(months(december, november).unfolded(today: january) == [december], "这个月还没花过")
+        #expect(months(december, november).unfolded(today: Day(2027, 1, 20)) == [december])
+        #expect(months(november).unfolded(today: Day(2027, 3, 3)) == [november], "很久没花了，展开最近的那个月")
+        #expect(months().unfolded(today: january).isEmpty)
+        // 从曲线上点进来的，只展开那天所在的月份。
+        #expect(all.unfolded(today: january, start: Day(2026, 11, 5)) == [november])
+        #expect(all.unfolded(today: january, start: Day(2027, 1, 1)) == [january])
+        #expect(all.unfolded(today: Day(2027, 1, 20), start: Day(2026, 8, 5)) == [january], "那个月一笔都没有，和平常一样")
+    }
+
     /// 每一天、每一次都和存放处明细算的一样，月底带零头的也一样。
     @Test(arguments: 1...6) func agreesWithTheDayDetail(seed: Int) {
         var random = SplitMix(state: UInt64(seed))

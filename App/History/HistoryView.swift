@@ -6,6 +6,8 @@ import SwiftUI
 ///
 /// 一天一块，一次一行：几点、标签、几份、多少钱。点一行展开，能换标签、退款。以前哪天花的都能退，退回来的去哪里见 `Ledger.refund`；
 /// 退完底下写一句去了哪里，十秒里能撤销。标签只用来认出是哪一次，不做统计。
+///
+/// 历史多了按月折叠（12-24 Feong）：一打开只展开这个月（见 `[SpendingMonth].unfolded`），更早的一个月一行，写着一共花了多少，点一下展开，再点一下折起来。
 struct HistoryView: View, Equatable {
     var skin: any Skin
     /// 打开时停在哪天。nil 是从最近的看起。
@@ -14,20 +16,37 @@ struct HistoryView: View, Equatable {
     var refunded: () -> Void
     var close: () -> Void
 
+    /// 画布每次重算都会给一套新的回调，样子没变就不用跟着重算。账本变了它自己会知道。
+    nonisolated static func == (a: HistoryView, b: HistoryView) -> Bool { a.skin.id == b.skin.id && a.start == b.start }
+
+    var body: some View { HistoryPage(skin: skin, start: start, refunded: refunded, close: close) }
+}
+
+/// 历史那一页，状态都在这一层，不和上面那层并在一起：那层的 `==` 不看状态，并在一起时撞上过点开了一次、画面却不动的
+/// （12-24，去掉 `==` 就好；看来 SwiftUI 比新旧闭包时也用它，当成没变）。
+private struct HistoryPage: View {
+    var skin: any Skin
+    var start: Day?
+    var refunded: () -> Void
+    var close: () -> Void
+
     @Environment(Budget.self) private var budget
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 展开的是哪一次，一次只开一条。
     @State private var open: Date?
+    /// 展开着哪几个月（那个月的 1 号）。打开这一页时定下来，以后只有点了才变：退了款、过了零点都不会自己折起来。
+    @State private var unfolded: Set<Day>?
+    /// 点每个月的时候，屏幕上从它那一行到底边还有多高（见 `Drawer`）。
+    @State private var rooms: [Int: CGFloat] = [:]
     @State private var naming: TagNaming.Request?
     @State private var pages = Pages()
     /// 退了几次、撤销了几次，只用来触发手感。
     @State private var done = 0
 
-    /// 画布每次重算都会给一套新的回调，样子没变就不用跟着重算。账本变了它自己会知道。
-    nonisolated static func == (a: HistoryView, b: HistoryView) -> Bool { a.skin.id == b.skin.id && a.start == b.start }
-
     var body: some View {
-        let ledger = budget.ledger, book = pages.book(of: ledger), currency = ledger.currency ?? "CNY"
+        let ledger = budget.ledger, months = pages.months(of: ledger), currency = ledger.currency ?? "CNY"
+        let unfolded = unfolded ?? months.unfolded(today: budget.today, start: start)
         VStack(spacing: 0) {
             HStack {
                 Button(action: close) {
@@ -47,12 +66,12 @@ struct HistoryView: View, Equatable {
                     .font(.title2.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
                 // 每一行看着只是一行字，得说一声点了能做什么。
-                if !book.days.isEmpty {
+                if !months.isEmpty {
                     Text("history.edit").font(.footnote.weight(.medium)).opacity(0.45)
                 }
             }
             .padding(.bottom, 4)
-            if book.days.isEmpty {
+            if months.isEmpty {
                 Text("history.empty")
                     .font(.subheadline.weight(.medium))
                     .opacity(0.6)
@@ -64,23 +83,33 @@ struct HistoryView: View, Equatable {
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(spacing: 0) {
-                            ForEach(book.days) { day in
-                                VStack(spacing: 0) {
-                                    if let month = book.months[day.day] { monthLine(day.day, month, currency) }
-                                    DayCard(day: day, today: budget.today, ledger: ledger, currency: currency, skin: skin, open: $open,
-                                            mark: mark, name: { naming = .new(mark: $0) }, refund: refund)
+                        // 月份一共就几十行，都摆出来；一天一块的多，滚到哪摆到哪。
+                        VStack(spacing: 0) {
+                            ForEach(MonthPlace.all(months, unfolded: unfolded)) { place in
+                                MonthLine(place: place, currency: currency, skin: skin) { fold(months, place.at, unfolded, y: $0) }
+                                Drawer(open: place.open ? 1 : 0, room: rooms[place.id] ?? pages.height) {
+                                    LazyVStack(spacing: 0) {
+                                        ForEach(place.month.days) { day in
+                                            DayCard(day: day, today: budget.today, ledger: ledger, currency: currency, skin: skin, open: opening,
+                                                    mark: mark, name: { naming = .new(mark: $0) }, refund: refund)
+                                        }
+                                    }
                                 }
-                                .id(day.day)
                             }
                         }
                         .padding(.horizontal, 20)
                         // 退款以后底下那一条不挡住最后一行。
                         .padding(.bottom, 110)
+                        .background { Grip(pages: pages) }
                     }
-                    .onAppear { if let start { proxy.scrollTo(start, anchor: .top) } }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pages.height = $0 }
+                    .onAppear {
+                        self.unfolded = unfolded
+                        if let start { proxy.scrollTo(start, anchor: .top) }
+                    }
                     // 展开的在最底下时，往上挪到整个看得见。
                     .onChange(of: open) { _, open in
+                        pages.glide.stop()
                         if let open { withAnimation(Motion.portion) { proxy.scrollTo(open) } }
                     }
                 }
@@ -100,22 +129,31 @@ struct HistoryView: View, Equatable {
         .sensoryFeedback(.impact(flexibility: .soft), trigger: done)
     }
 
-    /// 一个月开头的一行：几月、这个月一共花了多少。
-    private func monthLine(_ day: Day, _ amount: Decimal, _ currency: String) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(day.utcDate, format: Date.FormatStyle(timeZone: .gmt).year().month(.wide))
-                .font(.title3.weight(.semibold))
-            Spacer()
-            Text("history.month \(amount.money(currency))")
-                .font(.subheadline.weight(.medium))
-                .monospacedDigit()
-                .opacity(0.6)
+    /// 展开一个月，或者折起来。`y` 是点在离这一页滚动的地方顶上多远。
+    private func fold(_ months: [SpendingMonth], _ at: Int, _ unfolded: Set<Day>, y: CGFloat) {
+        let month = months[at], height = pages.height
+        pages.glide.stop()
+        guard !unfolded.contains(month.first) else {
+            rooms[month.id] = height - y
+            return withAnimation(drawer) {
+                self.unfolded = unfolded.subtracting([month.first])
+                // 里面正开着的那一次也收掉，下次展开时都是收着的。
+                if month.days.contains(where: { $0.list.contains { $0.id == open } }) { open = nil }
+            }
         }
-        .padding(.horizontal, 6)
-        .padding(.top, 16)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
-        .accessibilityIdentifier("history-month-\(day.parts.year)-\(day.parts.month)")
+        // 靠下的月份一边展开一边往上挪，挪到离顶两成的地方，不然它的日子都在屏幕底下。
+        let goal = height * 0.2, lifts = y > height * 0.45
+        rooms[month.id] = height - (lifts ? goal : y)
+        withAnimation(drawer) { self.unfolded = unfolded.union([month.first]) }
+        if lifts { pages.lift(by: y - goal, still: reduceMotion) }
+    }
+
+    /// 减弱动态效果时不拉抽屉、不滚，直接换好，展开的那几天淡进来（见 `Drawer`）。
+    private var drawer: Animation? { reduceMotion ? nil : Motion.drawer }
+
+    /// 点开、收起一次。整页正往上挪的时候不算：手快点了两下月份，第二下会落在刚升上来的某一次上。
+    private var opening: Binding<Date?> {
+        Binding { open } set: { if CACurrentMediaTime() > pages.settles { open = $0 } }
     }
 
     private func mark(_ purchase: Purchase, _ tag: String) {
@@ -133,28 +171,200 @@ struct HistoryView: View, Equatable {
     }
 }
 
-/// 历史整页的数据。一年的账要算好几毫秒，账没变就用上次的：展开一行、改退几份都不用重算。
+/// 历史整页的数据。一年的账要算好几毫秒，账没变就用上次的：展开一行、改退几份、折起一个月都不用重算。
 @MainActor
 private final class Pages {
-    struct Book {
-        var days: [SpendingDay] = []
-        /// 每个月排在最前面的那天，和那个月一共花了多少。
-        var months: [Day: Decimal] = [:]
+    /// 滚动的地方有多高。
+    var height: CGFloat = 0
+    weak var scroll: UIScrollView?
+    let glide = Glide()
+    /// 往上挪到什么时候停稳。
+    var settles: CFTimeInterval = 0
+    private var ledger: Ledger?
+    private var months: [SpendingMonth] = []
+
+    func months(of ledger: Ledger) -> [SpendingMonth] {
+        guard ledger != self.ledger else { return months }
+        self.ledger = ledger
+        months = ledger.history().byMonth()
+        return months
     }
 
-    private var ledger: Ledger?
-    private var book = Book()
-
-    func book(of ledger: Ledger) -> Book {
-        guard ledger != self.ledger else { return book }
-        self.ledger = ledger
-        book = Book(days: ledger.history())
-        var head: Day?
-        for day in book.days {
-            if head.map({ ($0.parts.year, $0.parts.month) != (day.day.parts.year, day.day.parts.month) }) ?? true { head = day.day }
-            if let head { book.months[head, default: 0] += day.amount }
+    /// 展开靠下的月份时整页往上挪这么多，和抽屉走同一条曲线。日子拉出来多少才挪得了多少，不会挪过底：最早的那个月只有几天，就停在底上。
+    /// 手指拖起来就停，跟着手指走。
+    ///
+    /// 不用 SwiftUI 的滚动：它按还没拉开时的长度算，靠底的月份下面没东西，一点都挪不动（12-24）。
+    func lift(by distance: CGFloat, still: Bool) {
+        guard let scroll else { return }
+        let from = scroll.contentOffset.y, folded = scroll.contentSize.height
+        var start: Double?
+        settles = CACurrentMediaTime() + 0.6
+        glide.run { [weak self] time in
+            guard let scroll = self?.scroll, !scroll.isDragging else { return true }
+            // 抽屉拉开的头一帧要摆出好几天，慢一拍。等它真的拉开了再算时间，不然一起步就跳一截。
+            if start == nil, scroll.contentSize.height > folded { start = time }
+            guard let start else { return time > 1 }
+            let part = still ? 1 : Motion.slide.value(target: 1, time: time - start)
+            let bottom = scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height
+            scroll.contentOffset.y = max(from, min(from + distance * part, bottom))
+            return time - start > 0.8
         }
-        return book
+    }
+}
+
+/// 拿到包着它的 `UIScrollView`，见 `Pages.lift`。
+private struct Grip: UIViewRepresentable {
+    var pages: Pages
+
+    func makeUIView(context: Context) -> Finder {
+        let view = Finder()
+        view.pages = pages
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: Finder, context: Context) {}
+
+    final class Finder: UIView {
+        fileprivate weak var pages: Pages?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            pages?.scroll = sequence(first: self as UIView, next: \.superview).lazy.compactMap { $0 as? UIScrollView }.first
+        }
+    }
+}
+
+/// 一个月摆在什么样的地方：展开着没有，上下挨着的是什么样。
+private struct MonthPlace: Identifiable {
+    var month: SpendingMonth
+    /// 从最近的数起，第几个。
+    var at: Int
+    /// 能不能折。只有一个月时不能，也没有箭头。
+    var folds: Bool
+    var open: Bool
+    /// 上面、下面那个月展开着没有。没有那个月是 nil。
+    var above: Bool?
+    var below: Bool?
+    var id: Int { month.id }
+
+    static func all(_ months: [SpendingMonth], unfolded: Set<Day>) -> [MonthPlace] {
+        // 只有一个月就没什么好折的。
+        let folds = months.count > 1, open = months.map { !folds || unfolded.contains($0.first) }
+        return months.indices.map { at in
+            MonthPlace(month: months[at], at: at, folds: folds, open: open[at],
+                       above: at > 0 ? open[at - 1] : nil, below: at + 1 < months.count ? open[at + 1] : nil)
+        }
+    }
+}
+
+/// 拉开、推回的抽屉。底下的月份跟着它的底边走：拉开时让下去，推回时跟上来；里面的东西不动，露出到哪看到哪。
+///
+/// 一个月能有好几屏长，照全长走的话，看得见的那一屏一眨眼就过去了，剩下的时间都在屏幕外面。所以只走屏幕上看得见的那一截（`room`），
+/// 全拉开的那一下才换成全长，多出来的在屏幕外面，看不出来。
+private struct Drawer<Content: View>: View, Animatable {
+    /// 拉开了多少：0 是推进去了，1 是全拉开。
+    var open: CGFloat
+    var room: CGFloat
+    @ViewBuilder var content: Content
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    nonisolated var animatableData: CGFloat {
+        get { open }
+        set { open = newValue }
+    }
+
+    var body: some View {
+        Tray(open: open, room: room) {
+            if open > 0 { content.transition(reduceMotion ? .opacity.animation(.easeOut(duration: 0.3)) : .identity) }
+        }
+        .clipped()
+    }
+
+    private struct Tray: Layout {
+        var open: CGFloat
+        var room: CGFloat
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            guard let content = subviews.first else { return CGSize(width: proposal.width ?? 0, height: 0) }
+            let size = content.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+            return CGSize(width: size.width, height: open < 1 ? min(size.height, room) * max(open, 0) : size.height)
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: nil))
+        }
+    }
+}
+
+/// 一个月开头的一行：几月、这个月一共花了多少，右边的箭头是点一下能展开、能折起来。
+/// 展开着的是一行大字，底下接着一天一块。折起来的几个月挨着的连成一块，和一天里的几次一样。
+private struct MonthLine: View {
+    var place: MonthPlace
+    var currency: String
+    var skin: any Skin
+    /// 点在离顶上多远的地方。
+    var toggle: (CGFloat) -> Void
+
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let month = place.month, ink = skin.palette.ink(scheme), open = place.open, amount = month.amount.money(currency)
+        let joined = (above: !open && place.above == false, below: !open && place.below == false)
+        let name = Text(month.first.utcDate, format: Date.FormatStyle(timeZone: .gmt).year().month(.wide))
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            // 几个月挨着，名字要一样大。字大、屏幕窄的时候放不下，金额只写数字。
+            name.font(.title3.weight(.semibold)).layoutPriority(1)
+            Spacer(minLength: 0)
+            ViewThatFits(in: .horizontal) {
+                Text("history.month \(amount)")
+                Text(verbatim: amount)
+            }
+            .font(.subheadline.weight(.medium))
+            .monospacedDigit()
+            .contentTransition(.numericText())
+            .opacity(0.6)
+            if place.folds {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .rotationEffect(.degrees(open ? 90 : 0))
+                    .opacity(0.4)
+            }
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .padding(.horizontal, open ? 6 : 18)
+        .frame(minHeight: 50)
+        .background {
+            let top: CGFloat = joined.above ? 0 : 18, bottom: CGFloat = joined.below ? 0 : 18
+            UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom, bottomTrailingRadius: bottom, topTrailingRadius: top, style: .continuous)
+                .fill(ink.opacity(open ? 0 : 0.06))
+        }
+        .overlay(alignment: .top) { Rectangle().fill(ink.opacity(joined.above ? 0.07 : 0)).frame(height: 1).padding(.leading, 18) }
+        .contentShape(Rectangle())
+        .onTapGesture(coordinateSpace: .scrollView) { if place.folds { toggle($0.y) } }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(name + Text(verbatim: ", ") + Text("history.month \(amount)"))
+        .accessibilityValue(place.folds ? Text(open ? "history.unfolded" : "history.folded") : Text(verbatim: ""))
+        .accessibilityAddTraits(place.folds ? [.isHeader, .isButton] : .isHeader)
+        .accessibilityAction(.default) { if place.folds { toggle(0) } }
+        .accessibilityIdentifier("history-month-\(month.first.parts.year)-\(month.first.parts.month)")
+        .padding(.top, gap)
+        // 这一行为了好点，比字高出一截。展开着的底下接着一天一块，那截空的收回来，字和第一天还是挨着的。
+        .padding(.bottom, open ? -13 : 0)
+    }
+
+    /// 和上面隔开多少。
+    private var gap: CGFloat {
+        switch (place.open, place.above) {
+        case (true, nil): 3
+        case (true, true): 19
+        case (true, false): 11
+        case (false, nil): 16
+        case (false, true): 24
+        case (false, false): 0
+        }
     }
 }
 

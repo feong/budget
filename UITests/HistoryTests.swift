@@ -285,6 +285,85 @@ final class HistoryTests: XCTestCase {
         XCTAssertTrue(total.comesUp())
     }
 
+    /// 历史多了按月折叠（12-24 Feong）：一打开只展开这个月，更早的一个月一行，写着一共花了多少；点一下展开，再点一下折起来。
+    /// 靠下的月份展开时往上挪，里面的日子看得见；在旧的月份里照样能退款。
+    func testOlderMonthsAreFolded() {
+        // 示例数据：12 月 26 日到 1 月 9 日，12 月一共 29 份 ¥609，1 月 50 份 ¥1,050。
+        launch(now: "2027-01-10T12:00:00+08:00")
+        openHistory()
+        let january = any("history-month-2027-1"), december = any("history-month-2026-12"), bought = any("spending-2026-12-31-0")
+        XCTAssertEqual(january.value as? String, "已展开")
+        XCTAssertTrue(january.label.contains("花了 ¥1,050"), january.label)
+        XCTAssertTrue(any("spending-2027-01-09-0").isHittable)
+        reveal(december)
+        XCTAssertEqual(december.value as? String, "已折叠")
+        XCTAssertTrue(december.label.contains("花了 ¥609"), december.label)
+        XCTAssertFalse(bought.exists, "折着的不摆出来")
+        snapshot("folded")
+
+        december.tap()
+        XCTAssertTrue(bought.comesUp(), "展开的几天要看得见")
+        expect(december, "value == %@", "已展开")
+        XCTAssertLessThan(december.frame.midY, app.frame.height * 0.45, "靠下的月份往上挪")
+        snapshot("unfolded")
+        bought.tap()
+        XCTAssertTrue(any("refund").comesUp())
+        XCTAssertEqual(any("refund").label, "退 ¥105")
+        any("refund").tap()
+        expect(december, "label CONTAINS %@", "花了 ¥504")
+        XCTAssertFalse(bought.exists)
+        XCTAssertEqual(december.value as? String, "已展开", "退了款不会自己折起来")
+        app.buttons["refund-undo"].tap()
+        expect(december, "label CONTAINS %@", "花了 ¥609")
+        XCTAssertTrue(bought.waitForExistence(timeout: 3))
+
+        december.tap()
+        XCTAssertTrue(bought.waitForNonExistence(timeout: 3))
+        expect(december, "value == %@", "已折叠")
+        // 从月份那一行往右拖也是返回，不算点。
+        let start = december.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 60, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(december.value as? String, "已折叠", "拖不算点")
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 280, dy: 0)))
+        XCTAssertTrue(total.comesUp())
+    }
+
+    /// 1 号到 6 号，上个月的也展开着：昨天花的还在上个月，不用多点一下才找得到。
+    func testLastMonthStaysUnfoldedInTheFirstWeek() {
+        launch(now: "2027-01-03T12:00:00+08:00")
+        openHistory()
+        XCTAssertEqual(any("history-month-2027-1").value as? String, "已展开")
+        XCTAssertEqual(any("history-month-2026-12").value as? String, "已展开")
+        XCTAssertTrue(any("spending-2026-12-31-0").isHittable)
+    }
+
+    /// 从上个月的曲线点一天进来：只展开那个月，停在那天，这个月折着，在它上面。
+    func testOpeningAnOlderDayUnfoldsItsMonth() {
+        launch(now: "2027-01-10T12:00:00+08:00")
+        app.buttons["store"].tap()
+        XCTAssertTrue(app.buttons["shelf-2026-12-01"].comesUp())
+        app.buttons["shelf-2026-12-01"].tap()
+        any("month-chart").coordinate(withNormalizedOffset: CGVector(dx: 29.0 / 31, dy: 0.75)).tap() // 29 日
+        XCTAssertTrue(any("day-history").waitForExistence(timeout: 3))
+        any("day-history").tap()
+        XCTAssertTrue(app.buttons["history-close"].comesUp())
+        XCTAssertTrue(any("spending-2026-12-29-0").comesUp(), "停在 29 日")
+        let january = any("history-month-2027-1")
+        for _ in 0..<3 where !january.isHittable { app.swipeDown() }
+        XCTAssertEqual(january.value as? String, "已折叠")
+        XCTAssertEqual(any("history-month-2026-12").value as? String, "已展开")
+        january.tap()
+        XCTAssertTrue(any("spending-2027-01-09-0").comesUp())
+        XCTAssertEqual(any("history-month-2026-12").value as? String, "已展开", "展开一个，别的不动")
+    }
+
+    /// 往上滑到整个看得见、停稳。
+    private func reveal(_ element: XCUIElement) {
+        for _ in 0..<8 where !(element.exists && element.frame.maxY < app.frame.height - 40) { app.swipeUp(velocity: .slow) }
+        waitToStop(element)
+    }
+
     /// 从曲线上点一个早先的日子进来，直接停在那天。
     func testOpeningOneDayFromTheChart() {
         launch()

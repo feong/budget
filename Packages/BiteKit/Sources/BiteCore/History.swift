@@ -17,6 +17,45 @@ public struct SpendingDay: Hashable, Sendable, Identifiable {
     public var id: Day { day }
 }
 
+/// 消费历史里的一个月：一共花了多少，花过钱的每一天。
+public struct SpendingMonth: Hashable, Sendable, Identifiable {
+    /// 那个月的 1 号。
+    public var first: Day
+    public var amount: Decimal
+    /// 近的在前。
+    public var days: [SpendingDay]
+    /// 不用 1 号那天来认：同一个列表里一天一块就是按那天认的，会和 1 号花的那块认混。
+    public var id: Int { first.number }
+}
+
+extension [SpendingDay] {
+    /// 一个月一个月地归到一起，先后不变。没花过钱的月份不出现。
+    public func byMonth() -> [SpendingMonth] {
+        var months: [SpendingMonth] = []
+        for day in self {
+            let first = day.day.firstOfMonth
+            if months.last?.first != first { months.append(SpendingMonth(first: first, amount: 0, days: [])) }
+            months[months.count - 1].days.append(day)
+            months[months.count - 1].amount += day.amount
+        }
+        return months
+    }
+}
+
+extension [SpendingMonth] {
+    /// 消费历史刚打开时，哪几个月展开着（那个月的 1 号），别的都折成一行（12-24 Feong：历史多了，按月折叠）。
+    ///
+    /// 平时只展开这个月。1 号到 6 号连上个月的一起，不然一换月，昨天花的就折起来了，要改标签、退款还得多点一下。
+    /// 这几天都没花过，就展开最近花过钱的那个月，不会一打开全是折着的。
+    /// `start` 是从曲线上某一天点进来的：只展开那天所在的月份，来看的就是它。
+    public func unfolded(today: Day, start: Day? = nil) -> Set<Day> {
+        func here(_ days: [Day]) -> Set<Day> { Set(days.map(\.firstOfMonth)).intersection(map(\.first)) }
+        if let start, case let month = here([start]), !month.isEmpty { return month }
+        let recent = here([today, today - 6])
+        return recent.isEmpty ? Set(prefix(1).map(\.first)) : recent
+    }
+}
+
 extension Ledger {
     /// 消费历史：花过钱的每一天，近的在前（12-23 Feong 要的单独一页）。
     /// 哪天花的按点下去的时刻在 `timeZone` 里是哪天算，和曲线一样；提前用了以后几天的也整笔在点下去的那天。跨过零点的算两天的两次。
