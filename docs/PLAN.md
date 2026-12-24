@@ -383,7 +383,7 @@ swift run -c release SkinStudio --draft --cells 2 --out <文件夹> 'strawberry$
 
 ### 第 7 步：开源准备
 
-中英文 README、皮肤贡献指南（写明不画真钞、不做苹果）、issue 模板、MIT 许可证、隐私清单、CI。公开仓库的 CI 用 GitHub 托管机器，不要用自托管机器，否则外部 PR 能在上面执行代码。
+中英文 README、皮肤贡献指南（写明不画真钞、不做苹果）、issue 模板、MIT 许可证、~~隐私清单~~（已写，`App/Resources/PrivacyInfo.xcprivacy`，App 和小组件共用）、CI。公开仓库的 CI 用 GitHub 托管机器，不要用自托管机器，否则外部 PR 能在上面执行代码。
 
 ## 7. 还没验证的
 
