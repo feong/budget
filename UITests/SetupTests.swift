@@ -1,6 +1,6 @@
 import XCTest
 
-/// 第一次打开：填完四步就能开始用，挑的皮肤也记住了。
+/// 第一次打开：填完三步、看过（这里是跳过）引导就能开始用，挑的皮肤也记住了。引导本身在 `GuideTests`。
 @MainActor
 final class SetupTests: XCTestCase {
     func testFirstLaunchLeadsToTodayAndIsRemembered() {
@@ -46,6 +46,8 @@ final class SetupTests: XCTestCase {
         let board = app.descendants(matching: .any)["board"]
         XCTAssertTrue(board.waitForExistence(timeout: 5))
         XCTAssertEqual(board.value as? String, "9 份，¥189")
+        XCTAssertTrue(app.buttons["guide-skip"].comesUp(), "设置好了接着是引导")
+        app.buttons["guide-skip"].tap()
         XCTAssertTrue(app.buttons["close-early"].waitForExistence(timeout: 2), "刚设置好、中午就能「提前存下」：点错了能撤销，不限时间")
         snapshot("5")
 

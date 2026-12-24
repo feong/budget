@@ -354,6 +354,21 @@ import Testing
         for one in Self.sheep(meadow) { #expect(one.at.y > 40 && one.at.y < 874 && abs(one.size - Meadow.size(of: 6, in: Self.size)) < 0.05, "\(one.at) \(one.size)") }
     }
 
+    /// 引导练完，换回真的账：练的时候今天的全存下了，真的账上有两只早就花掉了。它们不留在存放处，退回来照样跑回来。
+    @Test func sheepAlreadySpentDoNotStayInTheStore() {
+        let meadow = Self.meadow(stored: 10), watch = Watch()
+        watch.run(meadow, 1)
+        meadow.fill(Self.stock(stowed: true, stored: 16))
+        watch.run(meadow, 3.2)
+        meadow.fill(Self.stock(gone: [0, 3], stored: 10))
+        watch.run(meadow, 3.2)
+        #expect(Self.sheep(meadow, .store).count == 10)
+        #expect(Set(Self.sheep(meadow).compactMap(\.tag?.slot)) == [1, 2, 4, 5])
+        meadow.fill(Self.stock(gone: [0], stored: 10))
+        watch.run(meadow, 3.2)
+        #expect(Set(Self.sheep(meadow).compactMap(\.tag?.slot)) == [1, 2, 3, 4, 5])
+    }
+
     @Test func sheepTakenBackAfterRelaunchComeFromTheStore() {
         // 存下以后重开过 App：不知道是哪几只，随便领几只上来，存放处里的数不变多也不变少。
         let meadow = Meadow(), watch = Watch()

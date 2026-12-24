@@ -65,13 +65,14 @@ final class SkinTests: XCTestCase {
         board.press(forDuration: 1)
         let orange = app.buttons["skin-orange"], cash = app.buttons["skin-cash"], sheep = app.buttons["skin-sheep"]
         XCTAssertTrue(orange.waitForExistence(timeout: 5))
-        app.bring(cash)
-        cash.tap()
+        // 照卡片的先后换，一路往右：滑远了的卡片不在画面里，`bring` 找不回左边的。
         app.bring(sheep)
         sheep.tap()
-        XCTAssertTrue(sheep.isSelected)
+        app.bring(cash)
+        cash.tap()
+        XCTAssertTrue(cash.isSelected)
         app.buttons["picker-undo"].tap()
-        // 回到进来时的橘子，不是上一次点的钱包，橘子也挪回中间。回去了撤销就收起来，页面还开着。
+        // 回到进来时的橘子，不是上一次点的小羊，橘子也挪回中间。回去了撤销就收起来，页面还开着。
         let back = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: orange)
         XCTAssertEqual(XCTWaiter().wait(for: [back], timeout: 3), .completed)
         XCTAssertTrue(app.buttons["picker-undo"].waitForNonExistence(timeout: 3))
@@ -81,12 +82,12 @@ final class SkinTests: XCTestCase {
     func testTheCardThatStopsInTheMiddleIsChosen() {
         launch(seed: true)
         board.press(forDuration: 1)
-        let orange = app.buttons["skin-orange"], blueberry = app.buttons["skin-blueberry"]
+        let orange = app.buttons["skin-orange"], koi = app.buttons["skin-koi"]
         XCTAssertTrue(orange.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["picker-undo"].exists)
-        // 往左滑一张，不点：停在中间的蓝莓就换上了。
+        // 往左滑一张，不点：停在中间的锦鲤就换上了。
         app.swipeLeft(velocity: .slow)
-        let chosen = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: blueberry)
+        let chosen = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: koi)
         XCTAssertEqual(XCTWaiter().wait(for: [chosen], timeout: 5), .completed)
         XCTAssertFalse(orange.isSelected)
         XCTAssertTrue(app.buttons["picker-undo"].comesUp())

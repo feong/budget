@@ -88,6 +88,8 @@ import simd
                 fish.removeAll { $0.home == .day(page.day) }
                 for index in fish.indices where fish[index].tag?.day == page.day { fish[index].tag = nil }
             }
+            // 存放处里有几条其实早就花掉了（引导练完，换回真的账）：拿掉，下面重新当成花掉的。
+            fish.removeAll { one in one.home == .store && one.tag.map { $0.day == page.day && page.gone.contains($0.slot) } == true }
             // 取回来，可是认不出是哪几条（存下以后重开过 App）：从存放处里随便领几条上来。
             if before?.stowed == true, !page.stowed {
                 for slot in 0..<page.count where !page.gone.contains(slot) && !fish.contains(where: { $0.tag == .init(day: page.day, slot: slot) }) {

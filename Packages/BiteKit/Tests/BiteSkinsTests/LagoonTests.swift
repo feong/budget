@@ -199,6 +199,21 @@ import Testing
         for one in Self.here(lagoon) { #expect(one.at.y > 0 && one.at.y < 874 && one.length > 120) }
     }
 
+    /// 引导练完，换回真的账：练的时候今天的全存下了，真的账上有两条早就花掉了。它们不留在存放处，退回来照样浮上来。
+    @Test func fishAlreadySpentDoNotStayInTheStore() {
+        let lagoon = Self.lagoon(stored: 10), watch = Watch()
+        watch.run(lagoon, 1)
+        lagoon.fill(Self.stock(stowed: true, stored: 16))
+        watch.run(lagoon, 2.2)
+        lagoon.fill(Self.stock(gone: [0, 3], stored: 10))
+        watch.run(lagoon, 2.2)
+        #expect(lagoon.fish.filter { $0.home == .store && $0.alive }.count == 10)
+        #expect(Set(Self.here(lagoon).compactMap(\.tag?.slot)) == [1, 2, 4, 5])
+        lagoon.fill(Self.stock(gone: [0], stored: 10))
+        watch.run(lagoon, 2.2)
+        #expect(Set(Self.here(lagoon).compactMap(\.tag?.slot)) == [1, 2, 3, 4, 5])
+    }
+
     @Test func fishTakenBackAfterRelaunchComeFromTheStore() {
         // 存下以后重开过 App：不知道是哪几条，随便领几条上来，存放处里的数不变多也不变少。
         let lagoon = Lagoon(), watch = Watch()

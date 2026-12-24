@@ -6,7 +6,10 @@ import WidgetKit
 /// 界面看到的账本。所有改动都经过文件，再把文件里的结果拿回来显示。
 @MainActor @Observable
 final class Budget {
-    private(set) var ledger = Ledger()
+    /// 平时是文件里那本，跟着引导练的时候是练手的那本（见 `lesson`）。
+    var ledger: Ledger { practice?.ledger ?? real }
+    /// 文件里那本。
+    private var real = Ledger()
     private(set) var today: Day
     /// 最近一次保存失败。界面弹提示后清掉。
     var saveFailed = false
@@ -33,14 +36,17 @@ final class Budget {
 
     /// 回到前台、跨过零点，或者小组件改过账本之后调用。
     func refresh() {
-        today = Day(clock.now)
+        let day = Day(clock.now)
+        // 练着练着过了零点：不练了，新的一天照常开始。没走完的引导等新一天那一段播完再从头来。
+        if day != today { practice = nil }
+        today = day
         guard let store else { return }
         do {
-            ledger = try store.read()
+            real = try store.read()
             unreadable = false
             planEvening()
         } catch {
-            unreadable = ledger.plans.isEmpty
+            unreadable = real.plans.isEmpty
         }
     }
 
@@ -51,9 +57,12 @@ final class Budget {
         } ?? 0
     }
 
-    /// 从第一个还没动过的日子起用新的分法。
+    /// 从第一个还没动过的日子起用新的分法。第一次设置好，接着走一遍引导。
     func adopt(_ plan: Plan) {
-        change { [today] in $0.adopt(plan, today: today) }
+        change { [today] in
+            if $0.plans.isEmpty { $0.guideDue = true }
+            $0.adopt(plan, today: today)
+        }
     }
 
     /// 换货币。只换显示的符号，金额不换算，以前的日子也一起换。
@@ -201,13 +210,78 @@ final class Budget {
         change { [today, now = clock.now] in $0.undo(today: today, at: now) }
     }
 
+    // MARK: 引导
+
+    /// 新用户的引导（12-24 Feong）：第一次设置好以后，在真的今天上练三步。
+    enum Lesson {
+        /// 花了钱，点掉一份。
+        case spend
+        /// 点错了，放回去。
+        case putBack
+        /// 没花完的，零点存下。
+        case save
+    }
+
+    /// 练手的那本账，和练到哪一步。只在内存里：花、放回、存下都照平时的规矩，可是不写文件、不动小组件、不重排提醒。
+    private struct Practice {
+        var lesson = Lesson.spend
+        var ledger: Ledger
+    }
+
+    private var practice: Practice?
+
+    /// 引导练到哪一步。没在练是 nil。
+    var lesson: Lesson? { practice?.lesson }
+
+    /// 有一遍引导等着走：第一次设置好，或者在设置里点了问号。今天一份都分不出来（很旧的分法）就先不走。
+    var guideDue: Bool { practice == nil && real.guideDue == true && real.portions(on: today) > 0 }
+
+    /// 在设置里点了问号：回到今天再走一遍。
+    func askForGuide() {
+        change { $0.guideDue = true }
+    }
+
+    func beginGuide() {
+        guard guideDue else { return }
+        practice = Practice(ledger: real.practice(today: today))
+    }
+
+    /// 练完了，或者跳过：回到真的账。
+    func endGuide() {
+        guard practice != nil else { return }
+        practice = nil
+        guideSeen()
+    }
+
+    /// 引导走过了，不再自己出来。没写成也不要紧，大不了下次打开再走一遍。
+    private func guideSeen() {
+        guard real.guideDue == true else { return }
+        real.guideDue = nil
+        if let fresh = try? store?.update({ $0.guideDue = nil }).ledger { real = fresh }
+    }
+
+    /// 练的时候改的是练手的那本。真点掉了一份、真放回了一份，就到下一步；看到最后一步就算走过了，这时关掉 App，下次不再从头来。
+    private func practise<Result>(_ body: (inout Ledger) -> Result) -> Result? {
+        guard var next = practice else { return nil }
+        let before = next.ledger.left(on: today), result = body(&next.ledger), after = next.ledger.left(on: today)
+        switch next.lesson {
+        case .spend where after < before: next.lesson = .putBack
+        case .putBack where after > before: next.lesson = .save
+        default: break
+        }
+        practice = next
+        if next.lesson == .save { guideSeen() }
+        return result
+    }
+
     @discardableResult
     private func change<Result>(_ body: (inout Ledger) -> Result) -> Result? {
+        if practice != nil { return practise(body) }
         guard let store, let (fresh, result) = try? store.update(body) else {
             saveFailed = true
             return nil
         }
-        ledger = fresh
+        real = fresh
         reloadWidgets()
         planEvening()
         return result
@@ -215,7 +289,7 @@ final class Budget {
 
     /// 按现在的账重排晚上的提醒（`Evening`）。账一改、设置里开关或改时刻时都要排一次。
     func planEvening() {
-        Evening.plan(ledger, now: clock.now)
+        Evening.plan(real, now: clock.now)
     }
 
     @ObservationIgnored private var widgetsDue: Task<Void, Never>?
@@ -259,6 +333,7 @@ struct Clock: Sendable {
 /// 示例数据默认已经结算到今天；加 `-unsettled 3` 就是最近 3 天还没播结算。`-hold 8` 让结算先停 8 秒再开始落。
 /// `-skin cash` 让示例数据用这种皮肤。
 /// 示例数据默认已经看过这个月的月初回顾；加 `-recap 1` 就还没看过，`-now` 在下个月时打开就有上个月的那张卡片。
+/// 示例数据默认不走引导；加 `-guide 1` 一打开就是引导的第一步。
 enum DebugLaunch {
     static var clock: Clock {
         guard let text = UserDefaults.standard.string(forKey: "now"), let date = try? Date(text, strategy: .iso8601) else { return Clock() }
@@ -303,6 +378,7 @@ enum DebugLaunch {
             }
             ledger.settledBefore = today - options.integer(forKey: "unsettled")
             if !options.bool(forKey: "recap") { ledger.dismissRecap(today: today) }
+            if options.bool(forKey: "guide") { ledger.guideDue = true }
             if let skin = options.string(forKey: "skin").flatMap(SkinID.init) { ledger.choose(.fixed(skin), today: today - history.count) }
         }
     }

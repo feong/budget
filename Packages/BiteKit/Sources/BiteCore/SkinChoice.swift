@@ -1,7 +1,9 @@
 import Foundation
 
+/// 按给人挑时的先后排（第一次设置、换样子都用它）：默认的橘子打头，接着是整块屏幕会动的锦鲤，往后颜色、种类都和挨着的错开。
+/// 换先后不影响「每天随机」，那边有自己的一份（`SkinChoice.eras`）。
 public enum SkinID: String, CaseIterable, Codable, Sendable {
-    case orange, blueberry, strawberry, pomegranate, sheep, cash, flower, koi, chocolate
+    case orange, koi, flower, sheep, chocolate, strawberry, blueberry, pomegranate, cash
 }
 
 /// 固定一种皮肤，或者每天随机一种。

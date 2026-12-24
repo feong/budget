@@ -22,8 +22,9 @@ struct DayBoard: View, Equatable {
     var stow: Stow? = nil
     /// 整块屏幕的水、草地（锦鲤、小羊）：几份不在板子上，在里面到处走，整块屏幕都点得到。这里只画锦鲤盖着的荷叶。
     var wild: (any Habitat)? = nil
-    /// 按住不动一会儿：换皮肤。只有今天的画面才有。
-    var longPressed: (() -> Void)? = nil
+    /// 按住不动一会儿能不能换皮肤：只有今天的画面能，跟着引导练的时候不能。
+    var holds = false
+    var longPressed: () -> Void
     var spent: () -> Void
     var blocked: () -> Void
 
@@ -51,6 +52,7 @@ struct DayBoard: View, Equatable {
     nonisolated static func == (a: DayBoard, b: DayBoard) -> Bool {
         a.skin.id == b.skin.id && a.day == b.day && a.side == b.side && a.lane == b.lane && a.active == b.active
             && a.spendable == b.spendable && a.draft == b.draft && a.closed == b.closed && a.stow == b.stow && a.wild === b.wild
+            && a.holds == b.holds
     }
 
     var body: some View {
@@ -77,7 +79,7 @@ struct DayBoard: View, Equatable {
         .accessibilityAdjustableAction(adjust)
         .accessibilityActions {
             // 不靠长按也能换皮肤。
-            if let longPressed { Button("board.action.skin", action: longPressed) }
+            if holds { Button("board.action.skin", action: longPressed) }
         }
         .accessibilityIdentifier(active ? "board" : "board-\(day)")
         .accessibilityHidden(!active)
@@ -182,7 +184,7 @@ struct DayBoard: View, Equatable {
 
     /// 按住不动 0.5 秒：抬起的那份落回去，这次触摸作废，打开换皮肤。松手时什么都不花。
     private func waitForLongPress() {
-        guard let longPressed else { return }
+        guard holds else { return }
         pressing?.cancel()
         pressing = Task {
             try? await Task.sleep(for: .seconds(0.5))

@@ -44,6 +44,8 @@ struct CanvasView: View {
     @State private var naming: TagNaming.Request?
     /// 离开今天这一页、或者退到后台时，回退按钮那一刻的收起时间。再花一份或退一步，收起时间就换了，按钮照样出来。
     @State private var undoPutAway: Date?
+    /// 引导最后一步，剩下的都存进去了：底下摆出「开始用」。
+    @State private var guideDone = false
     /// 设置的最后一步正在试的分法。今天的橘子先按它来画，点"开始"后还是同一个橘子。
     @State private var draft: Plan?
     /// 设置最后一步正在试的皮肤。点"开始"时才记进账本。
@@ -207,7 +209,7 @@ struct CanvasView: View {
                     if settingsReady {
                         let fromSettings = screen == .settings
                         SettingsView(skin: skin) { go(.editMoney) } editCount: { go(.editCount) } pickCurrency: { go(.currency) }
-                            pickSkin: { pickSkin() } editTags: { go(.tags) } close: { go(.store) }
+                            pickSkin: { pickSkin() } editTags: { go(.tags) } guide: { replayGuide() } close: { go(.store) }
                             .equatable()
                             // 点得到的范围和返回手势要放在位移和 present 里面：放在外面时，
                             // 按的是没挪开的整屏，等在画面外的设置页会把存放处（连齿轮）整个挡住。
@@ -286,6 +288,11 @@ struct CanvasView: View {
                     let bar = tagStrip(side: side, in: size)
                     tagBar(height: bar.height)
                         .position(x: size.width / 2, y: bar.midY)
+                        .modifier(Page(rise: rise, side: self.side) { rise, _ in (CGSize(width: 0, height: -rise * travel), 1 - rise) })
+                        .modifier(Behind(track: stage))
+                        .present(!away && !picking)
+                    // 新用户的引导（12-24 Feong）：顶上两行字、底下一个按钮，练的就是中间真的今天。
+                    guide(side: side, in: size)
                         .modifier(Page(rise: rise, side: self.side) { rise, _ in (CGSize(width: 0, height: -rise * travel), 1 - rise) })
                         .modifier(Behind(track: stage))
                         .present(!away && !picking)
@@ -458,6 +465,7 @@ struct CanvasView: View {
                 putUndoAway()
             }
         }
+        .onChange(of: guideReady, initial: true) { _, ready in if ready { beginGuide() } }
         .onChange(of: shaking, initial: true) { _, now in
             if let now { tilt.begin(Skins.skin(now.skin), count: now.count) } else { tilt.end() }
         }
@@ -534,7 +542,7 @@ struct CanvasView: View {
     // MARK: 几天并排
 
     private func days(side: CGFloat, in size: CGSize) -> some View {
-        let settingUp = budget.needsSetup, today = budget.today
+        let settingUp = budget.needsSetup, today = budget.today, guided = self.guided
         // 平时过去的日子不显示。新一天那一段播着的时候，昨天也摆出来：有剩的收进存放处，没剩的跟着淡掉。
         // 按日子认每一块：午夜时正看着的那块原地不动，变成昨天；右边露出的明天变成今天。
         let first = ceremony == nil ? 0 : -1, saving = (ceremony?.dropped ?? 0) > 0
@@ -543,7 +551,7 @@ struct CanvasView: View {
             DayBoard(skin: skin, day: day, side: side, lane: Self.beside...max(size.width - Self.beside, Self.beside),
                      active: ahead == focus && ahead >= 0 && !saving, spendable: spendable(day), draft: draft,
                      closed: sealed(day), stow: stow(day, side: side, in: size), wild: wild,
-                     longPressed: ahead == 0 ? { pickSkin() } : nil) {
+                     holds: ahead == 0 && !guided, longPressed: pickSkin) {
                 afterSpending(on: ahead)
             } blocked: {
                 refuse()
@@ -553,7 +561,7 @@ struct CanvasView: View {
                 view.offset(x: x)
             } animation: { _ in .spring(duration: 0.14, bounce: 0) }
             .overlay {
-                if abs(ahead - focus) == 1, ahead >= 0, ceremony == nil {
+                if abs(ahead - focus) == 1, ahead >= 0, ceremony == nil, !guided {
                     Button { if !paging { look(towards: ahead) } } label: { Color.clear.contentShape(Rectangle()) }
                         .allowsHitTesting(shows(day, beside: focusDay))
                         .accessibilityLabel(ahead > focus ? "board.next" : "board.back")
@@ -562,8 +570,10 @@ struct CanvasView: View {
                         .transition(.identity)
                 }
             }
-            .opacity(settingUp && (ahead > 0 || draft == nil) ? 0 : 1)
-            .allowsHitTesting(!settingUp)
+            // 设置和引导的时候只摆今天。
+            .opacity(settingUp && draft == nil || (settingUp || guided) && ahead > 0 ? 0 : 1)
+            // 引导最后一步看着剩下的存进去，不能再点。
+            .allowsHitTesting(!settingUp && budget.lesson != .save)
             .accessibilityHidden(settingUp)
             .modifier(Berth(ahead: ahead - focus, pan: pan, step: peek(side: side, width: size.width), page: step(side: side, width: size.width),
                             middle: CGPoint(x: size.width / 2, y: size.height * 0.385)))
@@ -635,6 +645,10 @@ struct CanvasView: View {
         // 这些字和按钮底下不开花。第一次设置时下半截全是。
         let plain = settingUp ? [CGRect(x: 0, y: middle.y + side / 2 - 10, width: size.width, height: height)] : Array(signs.prefix(2)) + [back, tags]
         if tagging != nil { signs.append(tags) }
+        // 引导顶上的两行字（连同它上面到屏幕边）、底下的按钮。引导等着走、还没开始时就让开，字出来时底下已经空了。
+        if budget.lesson != nil || budget.guideDue {
+            signs += [CGRect(x: 0, y: 0, width: size.width, height: middle.y - side / 2 - Self.guideLift), CGRect(x: middle.x - 100, y: tags.midY - 26, width: 200, height: 52)]
+        }
         if settingUp { signs = [CGRect(x: 0, y: top, width: 60, height: 48)] }
         return .init(size: CGSize(width: size.width, height: height), leaf: middle, leafRadius: side * 0.47, words: words,
                      signs: signs, later: settingUp ? [] : [tags], plain: plain,
@@ -646,7 +660,7 @@ struct CanvasView: View {
 
     /// 能不能从这里开始左右拖。两边露出的几天和板子上下的空白都算，板子上只有按在还能花的一份上不算。
     private func canSlide(from start: CGPoint, size: CGSize, side: CGFloat) -> Bool {
-        guard screen == .today, homing == 0, leaping == 0, !picking, ceremony == nil, recap == nil,
+        guard screen == .today, homing == 0, leaping == 0, !picking, ceremony == nil, recap == nil, !guided,
               !budget.needsSetup, !budget.unreadable else { return false }
         // 标签多得一排放不下时，在那一排上左右拖是滑标签。
         if tagsSlide, tagging != nil, tagStrip(side: side, in: size).insetBy(dx: 0, dy: -4).contains(start) { return false }
@@ -741,7 +755,7 @@ struct CanvasView: View {
     /// 不用一天天滑过去；要看今天点左上角的“‹ 今天”。今天还能花就什么都不动。
     /// 正在存放处、设置里、挑皮肤、播新一天的那一段、手指拖着时不动：回到今天的画面不算打开。
     private func land() {
-        guard screen == .today, !picking, ceremony == nil, !budget.needsSetup, !pan.held, !paging,
+        guard screen == .today, !picking, ceremony == nil, !guided, !budget.needsSetup, !pan.held, !paging,
               let target = openAhead, target > 0, focus != target else { return }
         goHome?.cancel()
         var quiet = Transaction()
@@ -807,6 +821,7 @@ struct CanvasView: View {
     }
 
     private func drag(_ value: DragGesture.Value, size: CGSize, side: CGFloat, travel: CGFloat) {
+        guard !confined else { return }
         let start = value.startLocation, dx = value.translation.width, dy = value.translation.height
         if !paging && abs(dx) > 8 { paging = true }
         // 一次拖动只走一个方向：先竖着走就是上下，先横着走就是左右看几天。
@@ -877,6 +892,8 @@ struct CanvasView: View {
     /// 在存放处和右边那一页之间走一段：点齿轮、点返回、往右拖松手、被打断都走这里，都从镜头现在的位置出发。
     private func turn(to next: Screen) {
         goHome?.cancel()
+        // 引导最后一步去存放处看了一眼，又从那里进设置、消费历史：那里都是真的账，引导就到这里。
+        if next != .store { finishGuide() }
         if next == .settings {
             settingsReady = true
             browsing = false
@@ -890,6 +907,8 @@ struct CanvasView: View {
     /// 打开消费历史：点存放处右上角那个进来从最近的看起，点曲线上面某天的明细进来直接停在那天。
     private func browse(from day: Day?) {
         guard screen == .store else { return }
+        // 正在引导的最后一步：先换回真的账，下面记的才是罐子里真有的。
+        finishGuide()
         editID += 1
         browseFrom = day
         browsing = true
@@ -1259,7 +1278,7 @@ struct CanvasView: View {
     /// 12-19 试过只在傍晚 6 点以后、设置当天不摆，又改回来：点错了用回退按钮就能取回，不用限制。
     /// 用点按手势而不用 Button，理由同回退按钮。
     private var closeButton: some View {
-        let shown = focus == 0 && ceremony == nil && !picking && budget.canCloseEarly
+        let shown = focus == 0 && ceremony == nil && !picking && !guided && budget.canCloseEarly
         let ink = skin.palette.ink(scheme)
         return ZStack {
             if shown {
@@ -1292,7 +1311,7 @@ struct CanvasView: View {
     /// 能花的那天在右边时箭头朝右，翻过头了在左边时箭头朝左。用点按手势而不用 Button，理由同回退按钮。
     private var openDayButton: some View {
         let open = openAhead ?? 0
-        let shown = open > 0 && focus != open && ceremony == nil && !picking && !budget.needsSetup
+        let shown = open > 0 && focus != open && ceremony == nil && !picking && !guided && !budget.needsSetup
         let ahead = open > focus
         let ink = skin.palette.ink(scheme)
         return ZStack {
@@ -1399,6 +1418,8 @@ struct CanvasView: View {
         guard !paging, undoShown, let step = budget.lastStep else { return }
         guard case .spend(let last) = step else {
             closingRun?.cancel()
+            // 一份都还没落进罐子就退回来了：再藏着的就是罐子里原来的几份，马上露出来。
+            if landing?.down == false { landing = nil }
             if lidOpen { withAnimation(Motion.close) { lidOpen = false } }
             if focus != 0 { withAnimation(Motion.camera) { focus = 0 } }
             withAnimation(Motion.portion) { budget.undo() }
@@ -1415,12 +1436,28 @@ struct CanvasView: View {
 
     // MARK: 数字
 
+    /// 大字写的不是还剩多少，是刚存下多少的时候。
+    private struct Saving {
+        var portions: Int
+        var amount: String
+        /// 大字下面那行：「昨天存下 7 份」。
+        var caption: Text
+    }
+
+    /// 新一天收昨天剩下的时候（镜头还在昨天），读的是这几天存下的；引导最后一步演的就是它，也这样读。
+    private var saving: Saving? {
+        if focus < 0, let ceremony, ceremony.dropped > 0 {
+            return Saving(portions: ceremony.dropped, amount: ceremony.amount, caption: ceremony.caption)
+        }
+        guard budget.lesson != nil, budget.ledger.isClosedEarly(budget.today) else { return nil }
+        let kept = budget.ledger.closedEarlySaving(since: budget.today, before: budget.today + 1)
+        return Saving(portions: kept.portions, amount: kept.amount.money(budget.ledger.currency ?? "CNY"), caption: Text("guide.saved \(kept.portions)"))
+    }
+
     private var reading: some View {
-        let ledger = budget.ledger
-        // 新一天收昨天剩下的时候（镜头还在昨天），读的是这几天存下的。
-        let saving = focus < 0 && (ceremony?.dropped ?? 0) > 0 ? ceremony : nil
+        let ledger = budget.ledger, saving = self.saving
         // 提前存下了的今天还剩 0 份能花，0 元。
-        let left = saving?.dropped ?? ledger.usable(on: focusDay)
+        let left = saving?.portions ?? ledger.usable(on: focusDay)
         let money = ledger.leftAmount(on: focusDay)
         // 水里的鱼会游到字底下，草地上的羊会走到字边上，手指要穿过字点得到。回退按钮照样点得到。
         let ink = skin.palette.ink(scheme), purchase = self.purchase, solid = wild == nil
@@ -1460,6 +1497,7 @@ struct CanvasView: View {
                 .allowsHitTesting(solid)
         }
         .animation(Motion.portion, value: left)
+        .animation(Motion.portion, value: saving == nil)
         .animation(Motion.portion, value: purchase)
         // 换月以后上个月一共存下多少写几秒就收起来。
         .task(id: lastMonth?.month) {
@@ -1487,7 +1525,7 @@ struct CanvasView: View {
     private var purchase: String? {
         _ = purchaseCheck
         let ledger = budget.ledger, today = budget.today
-        guard focus >= 0, ceremony == nil, let current = budget.currentPurchase else { return nil }
+        guard focus >= 0, ceremony == nil, !guided, let current = budget.currentPurchase else { return nil }
         // 今天花完接着用以后的日子时，镜头在那一天，这一次也照样写，不让给日期：看着的是今天到正在花的那天之间就写。
         // 再往后、还没轮到的日子只是翻过去看看，照旧写日期。
         guard focus == 0 || focusDay <= (ledger.openDay(today: today) ?? today) else { return nil }
@@ -1504,13 +1542,17 @@ struct CanvasView: View {
         return current.purchase
     }
 
-    /// 那一排标签在哪：最后一行小字和底下露出的罐子中间。小屏幕上中间很窄，标签跟着矮一点。
-    private func tagStrip(side: CGFloat, in size: CGSize) -> CGRect {
+    /// 最后一行小字和底下露出的罐子中间空着的一条，从哪到哪。
+    private func gap(side: CGFloat, in size: CGSize) -> (top: CGFloat, height: CGFloat) {
         // 78 是大字中心到最后一行小字底下，10 是罐子的画从上边到盖子留的空。
         let words = size.height * 0.385 + side / 2 + size.height * 0.115 + 78
-        let jar = size.height + Haul.drop - StoreView.size.height * Haul.peek / 2 + 10
-        let height = min(max(jar - words - 14, 26), 34)
-        return CGRect(x: 0, y: (words + jar - height) / 2, width: size.width, height: height)
+        return (words, size.height + Haul.drop - StoreView.size.height * Haul.peek / 2 + 10 - words)
+    }
+
+    /// 那一排标签在哪：最后一行小字和底下露出的罐子中间。小屏幕上中间很窄，标签跟着矮一点。
+    private func tagStrip(side: CGFloat, in size: CGSize) -> CGRect {
+        let gap = gap(side: side, in: size), height = min(max(gap.height - 14, 26), 34)
+        return CGRect(x: 0, y: gap.top + (gap.height - height) / 2, width: size.width, height: height)
     }
 
     /// 锦鲤、小羊到处走，标签一下子摆出来会盖在它们身上，接着点下一只就点到了标签：先等 1.2 秒，它们让开了、手也停了再摆。
@@ -1552,7 +1594,7 @@ struct CanvasView: View {
 
     /// 大字（还剩多少钱）下面那行：还剩几份，后面是那天一份多少钱；一份都不剩了就不写一份多少钱。
     /// 新一天收昨天剩下的时候，大字是这几天存下的钱，这行写这几天存下几份（「昨天存下 7 份」），下面那行空着，不再写一遍份数。
-    private func countLine(left: Int, saving: Ceremony?, ink: Color) -> some View {
+    private func countLine(left: Int, saving: Saving?, ink: Color) -> some View {
         let plan = budget.ledger.plan(on: focusDay)
         let currency = plan?.currency ?? "CNY"
         // 一份的钱。月底只剩最后一份时写它真正的钱（含这个月的零头），和大字一样（12-21 Feong）。
@@ -1614,6 +1656,8 @@ struct CanvasView: View {
     /// 过了很久再点到它多半是误触，所以过时就收起来（12-21 Feong）。
     private var undoShown: Bool {
         _ = undoCheck
+        // 引导教放回的那一步一直留着，别的时候都不要。
+        if guided { return budget.lesson == .putBack }
         guard ceremony == nil, budget.canUndo, let ends = budget.undoEnds else { return false }
         return ends != undoPutAway
     }
@@ -1654,7 +1698,9 @@ struct CanvasView: View {
     @ViewBuilder private func caption(purchase: String?) -> some View {
         let ledger = budget.ledger
         let used = ledger.borrowed(today: budget.today), ahead = ledger.daysAhead(today: budget.today)
-        if let rollover = ceremony?.rollover, rollover.swapped {
+        if guided {
+            Text("guide.practice")
+        } else if let rollover = ceremony?.rollover, rollover.swapped {
             // 换月：换罐子的时候写上个月一共存下多少，一直到播完。
             rollover.caption
         } else if focus < 0, ceremony != nil {
@@ -1712,6 +1758,91 @@ struct CanvasView: View {
         day == budget.today + 1 ? Text("day.tomorrow.inline") : Text(day.utcDate, format: Date.FormatStyle(timeZone: .gmt).month().day())
     }
 
+    // MARK: 引导
+
+    /// 该走引导了：有一遍等着走，人在今天这一页，新一天那一段、上个月的回顾都看完了。
+    private var guideReady: Bool {
+        budget.guideDue && screen == .today && !picking && ceremony == nil && !budget.unreadable && budget.unsettled == nil && budget.recap == nil
+    }
+
+    /// 引导正在走，或者这就开始：今天这一页只留练得到的东西。连开始前的头一帧也算，免得「提前存下」、明天先露一下又收起来。
+    private var guided: Bool { budget.lesson != nil || guideReady }
+
+    /// 跟着引导练、剩下的还没存进去的时候：只能点份，翻不了页，也去不了存放处。存进去了，就能照那句话往上拖去看。
+    private var confined: Bool { budget.lesson != nil && !budget.ledger.isClosedEarly(budget.today) }
+
+    /// 顶上两行字的底边离板子上沿多高。皮夹比别的都高，会从板子上沿再冒出去 8 点。
+    private static let guideLift: CGFloat = 20
+
+    /// 顶上两行字和底下的按钮（`Guide.swift`）。每一步的字从右边进来、往左边走，和第一次设置那几步一样，接着往下说。
+    private func guide(side: CGFloat, in size: CGSize) -> some View {
+        let lesson = budget.lesson, gap = gap(side: side, in: size)
+        return ZStack(alignment: .top) {
+            if let lesson {
+                GuideWords(lesson: lesson, skin: skin)
+                    .allowsHitTesting(false)
+                    // 贴着板子上沿往上排：小屏幕、大字号时往上长，不压到板子上。
+                    .frame(height: max(size.height * 0.385 - side / 2 - Self.guideLift, 0), alignment: .bottom)
+                    .id(lesson)
+                    .transition(reduceMotion ? .opacity : .asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity),
+                                                                      removal: .move(edge: .leading).combined(with: .opacity)))
+                if lesson != .save || guideDone {
+                    GuideButton(done: guideDone, skin: skin, height: min(max(gap.height - 20, 34), 52), tap: finishGuide)
+                        .position(x: size.width / 2, y: gap.top + gap.height / 2)
+                        .id(guideDone)
+                        .transition(.opacity)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .animation(Motion.camera, value: lesson)
+        .animation(Motion.camera, value: guideDone)
+        .task(id: lesson) {
+            guideDone = false
+            guard lesson == .save else { return }
+            // 先让人读完那句话，再看着剩下的一份接一份存进去，和真的零点一样。都进去了才摆出「开始用」。
+            try? await Task.sleep(for: .seconds(1.2))
+            guard !Task.isCancelled else { return }
+            let count = budget.ledger.left(on: budget.today)
+            closeEarly()
+            try? await Task.sleep(for: .seconds(Stow.duration(count) + (wild?.trek ?? 0) + 0.6))
+            if !Task.isCancelled { guideDone = true }
+        }
+    }
+
+    private func beginGuide() {
+        goHome?.cancel()
+        // 从设置里来的，今天那一页的镜头可能还停在以后的哪天。那一页在画面外，直接换。
+        if focus != 0 {
+            var quiet = Transaction()
+            quiet.disablesAnimations = true
+            withTransaction(quiet) { focus = 0 }
+        }
+        budget.beginGuide()
+    }
+
+    /// 走完了，或者点了跳过：回到真的账。抛进存放处的几份原路飞回板子上，和回退提前存下一样。
+    private func finishGuide() {
+        guard budget.lesson != nil else { return }
+        withAnimation(Motion.portion) { budget.endGuide() }
+        // 早就在用的人重看一遍，今天可能已经不能花了：照打开 App 的规矩，停到最近还能花的那天。
+        guard screen == .today else { return refocus() }
+        let open = max(openAhead ?? 0, 0)
+        if focus != open { slide(to: open) }
+    }
+
+    /// 设置右上角的问号：原路退回今天，到了那里引导自己开始（`guideReady`）。
+    private func replayGuide() {
+        budget.askForGuide()
+        turn(to: .store)
+        goHome = Task {
+            // 等设置快走完了再往上走，一次只动一样。中途点了别的，就留在那里。
+            try? await Task.sleep(for: .seconds(0.4))
+            guard !Task.isCancelled, screen == .store else { return }
+            move(to: .today)
+        }
+    }
+
     // MARK: 存放处露出的一截
 
     /// 去存放处的入口：水面上漂着的几片小荷叶；草地上是一丛高草，跟着草地一起画（`Meadow.clump`），这里只有点得到的地方。
@@ -1724,11 +1855,11 @@ struct CanvasView: View {
             .onTapGesture { go(.store) }
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction { go(.store) }
-            .allowsHitTesting(screen == .today)
+            .accessibilityAction { if !confined { go(.store) } }
+            .allowsHitTesting(screen == .today && !confined)
             .accessibilityLabel("store.open")
             .accessibilityIdentifier("store")
-            .accessibilityHidden(away)
+            .accessibilityHidden(away || confined)
     }
 
     /// 存放处的罐子（保险柜）。镜头在今天时只在画面底下露出一截，在存放处时停在那一页的空位里，中间按比例走。
@@ -1761,12 +1892,12 @@ struct CanvasView: View {
             .onTapGesture { go(.store) }
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction { go(.store) }
+            .accessibilityAction { if !confined { go(.store) } }
             .modifier(Haul(rise: rise, side: side, size: size, slot: storeSlot ?? StoreScreen.estimatedSlot(in: size)))
-            .allowsHitTesting(screen == .today)
+            .allowsHitTesting(screen == .today && !confined)
             .accessibilityLabel("store.open")
             .accessibilityIdentifier("store")
-            .accessibilityHidden(away)
+            .accessibilityHidden(away || confined)
     }
 }
 

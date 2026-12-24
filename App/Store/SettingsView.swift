@@ -2,7 +2,7 @@ import BiteCore
 import BiteSkins
 import SwiftUI
 
-/// 设置：只从存放处的齿轮进来。六行：每月能花多少（右边写每天约多少）、分成几份、货币、样子、标签（12-23），各改各的；
+/// 设置：只从存放处的齿轮进来。右上角的问号回到今天，再走一遍新用户的引导（12-24）。六行：每月能花多少（右边写每天约多少）、分成几份、货币、样子、标签（12-23），各改各的；
 /// 最后是晚上提醒，一个开关，开着时旁边能改几点（`Evening`）。
 /// 改分法从第一个还没动过的日子起生效，已经花过的日子不变。
 struct SettingsView: View, Equatable {
@@ -12,6 +12,7 @@ struct SettingsView: View, Equatable {
     var pickCurrency: () -> Void
     var pickSkin: () -> Void
     var editTags: () -> Void
+    var guide: () -> Void
     var close: () -> Void
 
     @Environment(Budget.self) private var budget
@@ -43,6 +44,15 @@ struct SettingsView: View, Equatable {
                 .accessibilityLabel("settings.close")
                 .accessibilityIdentifier("settings-close")
                 Spacer()
+                Button(action: guide) {
+                    Image(systemName: "questionmark.circle")
+                        .font(.system(size: 19, weight: .semibold))
+                        .frame(width: 48, height: 48)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.steady)
+                .accessibilityLabel("settings.guide")
+                .accessibilityIdentifier("settings-guide")
             }
             .padding(.horizontal, 8)
             Text("settings.title")

@@ -65,6 +65,9 @@ public struct Ledger: Equatable, Codable, Sendable {
     public internal(set) var tags: [SpendTag]?
     /// 记过标签的几次花钱（见 `Mark`）。旧账本里没有这一项，所以是可选的。
     public internal(set) var marks: Marks?
+    /// 有一遍新用户的引导等着走（见 App 里的 `Budget.lesson`）：第一次设置好时记上，走过了拿掉。只影响画面，不影响账。
+    /// 旧账本里没有这一项，所以是可选的；没有就是不用走，早就在用的人更新以后不会突然看到它。
+    public var guideDue: Bool?
 
     public init() {}
 
@@ -446,6 +449,17 @@ public struct Ledger: Equatable, Codable, Sendable {
             open = mark
         }
         return result
+    }
+
+    // MARK: 引导
+
+    /// 跟着引导练手用的一本：以前的日子照旧，今天和以后的当作一份都没动过。只在内存里用，不写进文件。
+    public func practice(today: Day) -> Ledger {
+        var copy = self
+        copy.spent = spent.filter { $0.key < today }
+        copy.closedEarly = closedEarly?.filter { $0.key < today }
+        copy.lastUndo = nil
+        return copy
     }
 
     // MARK: 皮肤

@@ -117,6 +117,8 @@ import simd
             flock.removeAll { $0.home == home }
             for index in flock.indices where flock[index].tag?.day == page.day { flock[index].tag = nil }
         }
+        // 存放处里有几只其实早就花掉了（引导练完，换回真的账）：拿掉，下面重新当成花掉的。
+        flock.removeAll { one in one.home == .store && one.tag.map { $0.day == page.day && page.gone.contains($0.slot) } == true }
         // 取回来，可是认不出是哪几只（存下以后重开过 App）：从存放处里随便领几只上来。
         if before?.stowed == true, !page.stowed {
             for slot in 0..<page.count where !page.gone.contains(slot) && !flock.contains(where: { $0.tag == .init(day: page.day, slot: slot) }) {
