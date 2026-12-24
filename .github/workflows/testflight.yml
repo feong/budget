@@ -1,0 +1,189 @@
+# Manual TestFlight archive/upload for Leave a Bite.
+# Never submits for App Store review and never changes testers or groups.
+name: TestFlight
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_number:
+        description: CFBundleVersion. Leave empty to use the next App Store Connect build number.
+        required: false
+        type: string
+      marketing_version:
+        description: CFBundleShortVersionString. Leave empty to use MARKETING_VERSION from project.yml.
+        required: false
+        type: string
+      upload:
+        description: Upload to App Store Connect for TestFlight processing. Does not submit for App Store review or change testers/groups.
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testflight-upload
+  cancel-in-progress: false
+
+jobs:
+  testflight:
+    # Standard GitHub-hosted macOS arm64 runner. The app is developed against the
+    # iOS 27 SDK (Xcode 27 / LastUpgradeCheck 2700); macos-26 and macos-latest
+    # currently ship Xcode 26. Not self-hosted, and not a paid larger runner.
+    runs-on: xcode-27
+    env:
+      APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+      APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      APP_STORE_CONNECT_API_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_API_PRIVATE_KEY }}
+      APP_STORE_CONNECT_APP_ID: ${{ secrets.APP_STORE_CONNECT_APP_ID }}
+      APP_STORE_TEAM: ${{ secrets.APP_STORE_TEAM }}
+      BUNDLE_PREFIX: ${{ secrets.BUNDLE_PREFIX }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Validate required secrets
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in \
+            APP_STORE_CONNECT_KEY_ID \
+            APP_STORE_CONNECT_ISSUER_ID \
+            APP_STORE_CONNECT_API_PRIVATE_KEY \
+            APP_STORE_CONNECT_APP_ID \
+            APP_STORE_TEAM \
+            BUNDLE_PREFIX
+          do
+            value="${!name-}"
+            if [ -z "${value//[[:space:]]/}" ]; then
+              echo "Missing required secret: ${name}"
+              missing=1
+            else
+              echo "Found required secret: ${name}"
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "Add the missing secrets in the repository settings. Values are never printed."
+            exit 1
+          fi
+          case "$BUNDLE_PREFIX" in
+            *[!A-Za-z0-9.-]*|"")
+              echo "BUNDLE_PREFIX contains unexpected characters."
+              exit 1
+              ;;
+          esac
+          case "$APP_STORE_TEAM" in
+            *[!A-Za-z0-9]*|"")
+              echo "APP_STORE_TEAM contains unexpected characters."
+              exit 1
+              ;;
+          esac
+
+      - name: Write Config/Local.xcconfig
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          Path("Config/Local.xcconfig").write_text(
+              "// Generated at runtime from GitHub secrets. Do not commit.\n"
+              f"BUNDLE_PREFIX = {os.environ['BUNDLE_PREFIX']}\n"
+              f"DEVELOPMENT_TEAM = {os.environ['APP_STORE_TEAM']}\n"
+          )
+          PY
+          chmod 600 Config/Local.xcconfig
+
+      - name: Install XcodeGen
+        run: |
+          set -euo pipefail
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install xcodegen
+          fi
+          xcodegen --version
+          xcodebuild -version
+
+      - name: Write App Store Connect API key
+        run: |
+          set -euo pipefail
+          umask 077
+          key_path="${RUNNER_TEMP}/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8"
+          python3 - "$key_path" <<'PY'
+          import os, sys
+          path = sys.argv[1]
+          raw = os.environ.get("APP_STORE_CONNECT_API_PRIVATE_KEY", "")
+          text = raw.replace("\r\n", "\n").replace("\r", "\n")
+          if "\\n" in text and "\n" not in text.strip():
+              text = text.replace("\\n", "\n")
+          if "BEGIN" not in text or "PRIVATE KEY" not in text:
+              sys.stderr.write("APP_STORE_CONNECT_API_PRIVATE_KEY is not a PEM private key.\n")
+              sys.exit(1)
+          if not text.endswith("\n"):
+              text += "\n"
+          with open(path, "w", encoding="utf-8") as fh:
+              fh.write(text)
+          os.chmod(path, 0o600)
+          PY
+          chmod 600 "$key_path"
+          echo "APP_STORE_CONNECT_AUTH_KEY_PATH=${key_path}" >> "$GITHUB_ENV"
+
+      - name: Resolve marketing version and build number
+        env:
+          INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
+          INPUT_MARKETING_VERSION: ${{ inputs.marketing_version }}
+        run: |
+          set -euo pipefail
+          marketing="${INPUT_MARKETING_VERSION}"
+          if [ -z "$marketing" ]; then
+            marketing="$(python3 - <<'PY'
+          import pathlib, re, sys
+          text = pathlib.Path("project.yml").read_text()
+          match = re.search(r'(?m)^\s*MARKETING_VERSION:\s*"([^"]+)"', text)
+          if not match:
+              sys.exit("MARKETING_VERSION not found in project.yml")
+          print(match.group(1))
+          PY
+          )"
+          fi
+          fallback="$(python3 - <<'PY'
+          import pathlib, re, sys
+          text = pathlib.Path("project.yml").read_text()
+          match = re.search(r'(?m)^\s*CURRENT_PROJECT_VERSION:\s*"([^"]+)"', text)
+          if not match:
+              sys.exit("CURRENT_PROJECT_VERSION not found in project.yml")
+          print(match.group(1))
+          PY
+          )"
+          build="${INPUT_BUILD_NUMBER}"
+          if [ -z "$build" ]; then
+            export MARKETING_VERSION="$marketing"
+            build="$(python3 scripts/next-testflight-build.py --fallback "$fallback")"
+          fi
+          echo "MARKETING_VERSION=${marketing}" >> "$GITHUB_ENV"
+          echo "CURRENT_PROJECT_VERSION=${build}" >> "$GITHUB_ENV"
+          echo "Using version ${marketing} (${build})"
+
+      - name: Archive and optionally upload
+        env:
+          UPLOAD_TO_TESTFLIGHT: ${{ inputs.upload }}
+        run: |
+          set -euo pipefail
+          if [ "$UPLOAD_TO_TESTFLIGHT" = "true" ]; then
+            scripts/archive-testflight.sh --upload
+          else
+            scripts/archive-testflight.sh
+          fi
+
+      - name: Remove Config/Local.xcconfig
+        if: always()
+        run: rm -f Config/Local.xcconfig
+
+      - name: Remove App Store Connect API key
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ -n "${APP_STORE_CONNECT_AUTH_KEY_PATH:-}" ]; then
+            rm -f "$APP_STORE_CONNECT_AUTH_KEY_PATH"
+          fi
+          rm -f "${RUNNER_TEMP}"/AuthKey_*.p8
