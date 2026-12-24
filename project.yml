@@ -57,6 +57,8 @@ targets:
       base:
         PRODUCT_NAME: LeaveABite
         PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID)
+        # 只支持 iPhone。XcodeGen 的内置预设会给每个 target 写上 1,2，盖过最上面那行，所以这里再写一遍。
+        TARGETED_DEVICE_FAMILY: "1"
         INFOPLIST_FILE: App/Info.plist
         CODE_SIGN_ENTITLEMENTS: App/App.entitlements
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
@@ -83,6 +85,8 @@ targets:
       base:
         PRODUCT_NAME: LeaveABiteWidgets
         PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).widgets
+        # 和 App 一样只支持 iPhone，原因见上。
+        TARGETED_DEVICE_FAMILY: "1"
         INFOPLIST_FILE: Widgets/Info.plist
         CODE_SIGN_ENTITLEMENTS: Widgets/Widgets.entitlements
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"
