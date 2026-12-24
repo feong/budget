@@ -477,7 +477,7 @@ import simd
         case .travel where one.age >= 0: travel(&one, &will)
         case .travel: will.look = one.gaze * 0.6
         case .roam:
-            if one.home == .store { huddle(&one, &will) } else { roam(index, &one, &will) }
+            if one.home != .store { roam(index, &one, &will) } else if lift(one) > 0.001 { visit(&one, &will) } else { huddle(&one, &will) }
             if let cue = one.cue, one.mood != .sleep {
                 one.cue = cue > h ? cue - h : nil
                 if one.cue == nil { (one.hops, one.left) = (2, max(one.left, 1)) }
@@ -492,15 +492,24 @@ import simd
                 will = Penguin.Will(way: one.heading, hurry: 0.06, look: min(max(Penguin.turn(from: one.heading, to: -.pi / 2), -1.2), 1.2), flap: 0.22, squat: 1, quick: 14)
             }
         }
-        let up = one.aloft
+        let up = one.aloft, here = one.at
         one.go(will, over: h)
+        // 露头的在哪由镜头说了算（`perched`），自己只管姿势；自己的位置照旧空着等它。刚才在外面溜达的，慢慢归到那里。
+        if lift(one) > 0.001 {
+            one.at = here + (station(one, among: ones.count { $0.home == .store }) - here) * min(h / 0.20, 1)
+            (one.goal, one.trail) = (one.at, nil)
+            return
+        }
         if up, !one.aloft, one.prone { splash(one) }
         track(&one, since: before)
     }
 
+    /// 走出来的印子最多留几个。给今天底下那几行留着地方，左右两天各一份：挤掉了，那片景就没了。
+    static let mostSteps = SnowPaint.mostTracks - 2 * trail.count - 10
+
     /// 走过、滑过的地方留下印子。
     private func track(_ one: inout Penguin, since before: Double) {
-        if marks.count > SnowPaint.mostTracks - 40 { marks.removeFirst(60) }
+        if marks.count > Self.mostSteps { marks.removeFirst(60) }
         if one.slide.value > 0.55, one.lift < 3 {
             guard let last = one.trail else { return (one.trail, one.pressed) = (one.at, 0) }
             let way = Penguin.ground(one.at - last), far = simd_length(way)
@@ -747,39 +756,86 @@ import simd
         begin(&one, luck < 0.60 ? .look : luck < 0.84 ? .preen : .stretch)
     }
 
-    // MARK: 给画的那边
+    // MARK: 露头
 
-    /// 露在今天那一页最底下的几个脑袋：脚离屏幕正中、离屏幕底边多远，多大，朝哪边。点它们是去存放处（`Wild.gate`）。
-    private static let heads: [(x: Double, y: Double, size: Double, heading: Double)] = [
-        (-19, 38, 0.92, -1.7), (28, 37, 0.92, -1.2), (-43, 47, 0.96, -1.0), (51, 48, 0.98, -2.0), (3, 52, 1.0, -1.45), (-83, 58, 0.92, -0.7), (91, 60, 0.94, -2.3),
+    /// 镜头在今天时，那一团里靠上的几只跑上来，脑袋从屏幕底边探出来；镜头往下走，它们肚皮贴着雪滑回去。
+    static let perches: [Wild.Perch] = [
+        .init(x: 3, show: 30, size: 1.0), .init(x: -43, show: 32, size: 0.96), .init(x: 51, show: 32, size: 0.98), .init(x: -19, show: 38, size: 0.92), .init(x: 28, show: 39, size: 0.92),
+        .init(x: -83, show: 18, size: 0.92), .init(x: 91, show: 18, size: 0.94),
     ]
+    static func crown(_ size: Double) -> Double { 82 * size }
+    static var fan: Double { 0.75 }
+    /// 在上面的先去，近，也不用从别的中间穿过去。
+    func eager(_ one: Penguin) -> Double { -one.at.y }
+
+    /// 露头的跟着镜头走：走得急，扑倒了肚皮贴着雪滑；慢慢拖就迈着小步跟；停下来站直了，转过脸来看着你。
+    private func visit(_ one: inout Penguin, _ will: inout Penguin.Will) {
+        let way = Penguin.ground(one.peek.flow) / one.size, pace = simd_length(way), beat = roster.time + one.odd * 20
+        (one.mood, one.outing) = (.look, 0)
+        one.size += (one.whole - one.size) * min(Tempo.step / 0.6, 1)
+        guard pace > 14 else {
+            // 站成一排，都朝着看的人，两边的往中间转一点；时不时看看左右。
+            let turn = min(max(one.peek.nook.x / 90, -1), 1)
+            (will.way, will.agile) = (-.pi / 2 - 0.75 * turn, 6)
+            (will.look, will.nod) = (one.gaze * 0.62, -0.10 + 0.05 * sin(beat * 1.1))
+            return
+        }
+        // 翻到隔壁那天，它们也跟着往那边赶：站着快步走，不趴下，脑袋还露着。
+        let fast = abs(way.y) > abs(way.x) && pace > (one.prone ? 60 : 130)
+        one.heading += Penguin.turn(from: one.heading, to: atan2(way.y, way.x)) * min(Tempo.step / (fast ? 0.07 : 0.14), 1)
+        will.way = one.heading
+        if fast {
+            (will.slide, will.drop, will.flap, will.quick) = (1, 17, 0.55, 14)
+        } else {
+            (will.pace, will.hurry, will.flap, will.quick) = (min(pace, 95), 0.06, 0.10 + 0.4 * min(pace / 130, 1), 12)
+        }
+    }
+
+    /// 今天那一页底下的印子：有两只走到这儿，扑倒，肚皮贴着雪滑下去了。离那一页底边的正中多远；远处那头被雪盖住了，慢慢浅下去。
+    private static let trail: [Mark] = [(-25.0, 0.0, 0.4), (24, 17, 1.5)].flatMap { side, late, bend -> [Mark] in
+        // 路不直，左右弯一点。
+        func path(_ y: Double) -> SIMD2<Double> { SIMD2(side * (1 - 0.18 * eased((y + 60) / 260)) + 10 * sin(y / 74 + bend) + 2 * sin(y / 31 + bend), y) }
+        func way(_ a: SIMD2<Double>, _ b: SIMD2<Double>) -> (heading: Double, far: Double) {
+            let gap = Penguin.ground(b - a)
+            return (atan2(gap.y, gap.x), simd_length(gap))
+        }
+        let feet = (0..<5).map { step in
+            let y = Double(step) * 13 - 104 + late, foot = step % 2 == 0 ? 1.0 : -1.0, heading = way(path(y - 4), path(y + 4)).heading
+            return Mark(home: .store, at: path(y) + Penguin.screen(SIMD2(-sin(heading), cos(heading)) * 8 * foot), half: SIMD2(7.2, 4.8), heading: heading + 0.14 * foot, deep: 0.6 + 0.1 * Double(step), born: 0)
+        }
+        func deep(_ y: Double) -> Double { 0.95 * eased((y + 42 - late) / 26) * eased((260 - y) / 150) }
+        let slide = (0..<30).map { k in
+            let from = Double(k) * 10 - 42 + late, a = path(from), b = path(from + 10), way = way(a, b)
+            return Mark(home: .store, at: (a + b) / 2, half: SIMD2(way.far / 2, 14), heading: way.heading, deep: deep(from + 10), tail: deep(from), groove: true, born: 0)
+        }
+        return feet + slide
+    }
+
+    // MARK: 给画的那边
 
     /// 这一刻镜头里看到的。
     var shot: SnowPaint.Shot {
         let size = roster.layout?.size ?? .zero, wide = Double(size.width), high = Double(size.height), view = view, time = roster.time, sides = horizon
-        var birds = ones.compactMap { one -> SnowPaint.Bird? in
-            let at = one.at + view.origin(one.home), far = 70 * one.size, seen = one.seen * shown(one.home)
-            guard seen > 0.004, at.x > -far * 1.9, at.x < wide + far, at.y > -far, at.y < high + 1.9 * far else { return nil }
-            var dusk = 0.0
-            if case .day(let day) = one.home { dusk = roster.dusk[day] ?? 0 }
-            return one.drawn(at: at, seen: seen, dusk: dusk, time: time)
-        }
-        if let layout = roster.layout, layout.daily.floor >= layout.size.height {
-            // 往上拖一点就都蹲下去不见了：它们只是个路标，真的都在底下。
-            let shown = fade * (lens.flat ? 1 - lens.rise : 1), duck = lens.flat ? 0 : 66 * eased(lens.rise / 0.12)
-            for page in 0..<2 where shown > 0.004 && duck < 65 {
-                let middle = sides.first + (Double(page) + 0.5) * wide
-                guard middle > -170, middle < wide + 130 else { continue }
-                for (index, head) in Self.heads.enumerated() {
-                    let beat = time * 1.05 + Double(index) * 1.9
-                    var bird = SnowPaint.Bird(at: SIMD2(Float(middle + head.x), Float(high + head.y + duck)), size: Float(head.size), heading: Float(head.heading))
-                    (bird.roll, bird.look, bird.nod) = (Float(0.022 * sin(beat)), Float(0.5 * sin(beat * 0.5 + Double(index))), Float(0.06 * sin(beat)))
-                    (bird.seen, bird.odd, bird.dusk) = (Float(shown), Float(index) * 0.13, page == 0 ? sides.dusk.x : sides.dusk.y)
-                    birds.append(bird)
-                }
+        let birds = (ones + roster.parting).flatMap { one in
+            sights(one).compactMap { sight -> SnowPaint.Bird? in
+                let at = sight.at, far = 70 * sight.size
+                guard sight.seen > 0.004, at.x > -far * 1.9, at.x < wide + far, at.y > -far, at.y < high + 1.9 * far else { return nil }
+                // 露着头的，和脚底下的雪一样暗。
+                var dusk = sight.lift > 0 ? gloom(at: at.x) * sight.lift : 0, one = one
+                if case .day(let day) = one.home { dusk = roster.dusk[day] ?? 0 }
+                one.size = sight.size
+                return one.drawn(at: at, seen: sight.seen, dusk: dusk, time: time)
             }
         }
-        let tracks = still ? [] : marks.compactMap { mark -> SnowPaint.Track? in
+        // 今天底下的两行脚印、两道滑痕。
+        let steps = thresholds.flatMap { place in
+            Self.trail.compactMap { mark -> SnowPaint.Track? in
+                let at = place.at + mark.at * place.size
+                guard at.y > -30, at.y < high + 30, at.x > -30, at.x < wide + 30 else { return nil }
+                return SnowPaint.Track(at: SIMD2<Float>(at), half: SIMD2<Float>(mark.half * place.size), heading: Float(mark.heading), deep: Float(mark.deep * place.seen), tail: Float((mark.tail ?? mark.deep) * place.seen), groove: mark.groove)
+            }
+        }
+        let tracks = steps + (still ? [] : marks).compactMap { mark -> SnowPaint.Track? in
             let at = mark.at + view.origin(mark.home), left = 1 - (time - mark.born) / Self.lasting, far = mark.half.x + 30
             guard left > 0.01, at.x > -far, at.x < wide + far, at.y > -far, at.y < high + far else { return nil }
             let seen = min(left * 1.6, 1)

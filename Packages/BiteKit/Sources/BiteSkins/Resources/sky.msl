@@ -39,8 +39,8 @@ struct Basket {
     int look;
 };
 
-/// 点了一下天，冒出来的一小朵云。
-struct Puff { float2 at; float age, size; };
+/// 点了一下天，冒出来的一小朵云；今天那一页底下停着的几朵也是它。
+struct Puff { float2 at; float age, size, seen, odd; };
 
 static float4 placed(float2 at, constant Air &f) { return float4(at.x / f.size.x * 2 - 1, 1 - at.y / f.size.y * 2, 0, 1); }
 static float duskAt(float2 at, constant Air &f) {
@@ -398,8 +398,8 @@ vertex Wisp wisp(uint corner [[vertex_id]], uint id [[instance_id]], constant Ai
     float2 at = p.at + float2(7 * p.age, -3 * p.age) + out.e * float2(46, 25) * (0.35f + 0.75f * grow) * p.size;
     out.position = placed(at, f);
     out.page = at + f.scroll;
-    out.odd = fract(p.at.x * 0.013f + p.at.y * 0.007f);
-    out.thick = smoothstep(0.0f, 0.10f, p.age) * smoothstep(2.3f, 0.5f, p.age) * 0.92f;
+    out.odd = p.odd;
+    out.thick = smoothstep(0.0f, 0.10f, p.age) * smoothstep(2.3f, 0.5f, p.age) * 0.92f * p.seen;
     return out;
 }
 fragment float4 vapor(Wisp in [[stage_in]], constant Air &f [[buffer(0)]], texture2d<float> grain [[texture(1)]]) {

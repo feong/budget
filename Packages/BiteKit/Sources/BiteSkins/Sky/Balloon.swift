@@ -52,6 +52,7 @@ struct Balloon: Dweller {
     var aim = 0.0
     /// 再过多久轮到它喷一口火、跳一下：点一下谷地，一圈一圈传过去。
     var cue: Double?
+    var peek = Wild.Peek()
 
     init(home: Wild.Home, at: SIMD2<Double>, size: Double, look: Int, dice: inout Dice) {
         self.home = home

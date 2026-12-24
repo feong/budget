@@ -52,6 +52,7 @@ struct Jelly: Dweller {
     /// 再过多久轮到它亮一下、收一下：点一下存放处，一圈一圈传过去；轮到时往哪边窜开。
     var cue: Double?
     var kick = SIMD2<Double>.zero
+    var peek = Wild.Peek()
     /// 触手拖着的那条线，一节一节离伞口正中多远，点：横、竖挨着放。
     private(set) var tail: SIMD16<Float>
 
@@ -121,6 +122,8 @@ struct Jelly: Dweller {
         var gush = 1.0
         /// 水往哪边流，每秒几点：触手被带过去。
         var flow = SIMD2<Double>.zero
+        /// 跟着镜头走得多快：自己没游，触手也得拉直。
+        var rush = 0.0
         /// 手指按着，收成一团。
         var held = false
     }
@@ -138,7 +141,7 @@ struct Jelly: Dweller {
         let step = speed * (1 + (Self.surge(beat) - 1) * will.gush) * h + up * (0.30 * size * will.vigor * (will.held ? 0 : Self.bob(beat) - Self.bob(before)))
         at += step
 
-        taut += (min(simd_length(speed) / (8 * size), 1) - taut) * min(h / 0.15, 1)
+        taut += (min(max(simd_length(speed), will.rush) / (8 * size), 1) - taut) * min(h / 0.15, 1)
         turning += (Self.swing(from: turn, to: will.aim) * 30 * will.agile - 9.5 * will.agile.squareRoot() * turning) * h
         turn += turning * h
         lit += ((moored ? 0 : 1) - lit) * min(h / 0.40, 1)
@@ -181,6 +184,12 @@ struct Jelly: Dweller {
             (tail[2 * k], tail[2 * k + 1]) = (Float(at.x), Float(at.y))
         }
         return tail
+    }
+
+    /// 触手跟着长长、缩短。
+    mutating func swell(to size: Double) {
+        tail *= Float(size / self.size)
+        self.size = size
     }
 
     /// 直接就是这个样子，不用慢慢变过去。

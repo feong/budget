@@ -46,10 +46,14 @@ import simd
         }
     }
 
+    /// 一小朵云。
     struct Puff {
         var at: SIMD2<Float>
         var age: Float
         var size: Float
+        var seen: Float = 1
+        /// 哪一朵：长什么样照它挑。
+        var odd: Float
     }
 
     /// 一帧里要画的全部。
@@ -71,15 +75,17 @@ import simd
         var night: Double
         /// 从远的画起。
         var fleet: [Basket]
+        /// 点出来的几朵，在球前面；一直停着的几朵，在球后面。
         var puffs: [Puff] = []
+        var banks: [Puff] = []
         /// 今天那一页多高，天的颜色照它分。平时就是整块屏幕。
         var tall: Double?
         /// 照片：只要球，不画天，底下透明，夜里的光晕收在球外面多远以内（几个半径）。
         var bare: Double?
     }
 
-    /// 最多几只球、几朵小云一起画。
-    static let most = 96, mostPuffs = 8
+    /// 最多几只球、几朵点出来的小云、几朵停着的一起画。
+    static let most = 96, mostPuffs = 8, mostBanks = 12
     /// 天、地隔几点算一次；一格里最多一颗星，一格多大。和 `sky.msl` 的 `MESH`、`PLOT` 一样。
     private static let mesh = 4.0, plot = 13.0
 
@@ -87,7 +93,7 @@ import simd
     private let reel: Reel
 
     private init?(kit: Kit) {
-        guard let reel = Reel(kit.device, rooms: [Self.most * MemoryLayout<Basket>.stride, Self.mostPuffs * MemoryLayout<Puff>.stride]) else { return nil }
+        guard let reel = Reel(kit.device, rooms: [Self.most * MemoryLayout<Basket>.stride, (Self.mostPuffs + Self.mostBanks) * MemoryLayout<Puff>.stride]) else { return nil }
         (self.kit, self.reel) = (kit, reel)
     }
 
@@ -109,7 +115,7 @@ import simd
         var air = Air(size: SIMD2(Float(shot.size.width), Float(shot.size.height)), scroll: SIMD2<Float>(shot.scroll), dusk: shot.dusk, turned: Float(shot.turned), first: Float(shot.first),
                       fold: Float(shot.fold ?? -1), time: Float(shot.time), night: Float(shot.night), horizon: Float(shot.horizon), unit: Float(shot.unit), tall: Float(tall), bare: Float(shot.bare ?? 0))
         return reel.roll { buffer, rooms in
-            let count = rooms[0].fill(shot.fleet), puffs = rooms[1].fill(Array(shot.puffs.suffix(Self.mostPuffs)))
+            let count = rooms[0].fill(shot.fleet), banks = min(shot.banks.count, Self.mostBanks), puffs = rooms[1].fill(shot.banks.prefix(banks) + shot.puffs.suffix(Self.mostPuffs)) - banks
             let plan = MTLRenderPassDescriptor()
             plan.colorAttachments[0].texture = target
             plan.colorAttachments[0].loadAction = shot.bare == nil ? .dontCare : .clear
@@ -121,6 +127,14 @@ import simd
             encoder.setFragmentBuffer(rooms[0], offset: 0, index: 1)
             encoder.setFragmentTexture(kit.grain, index: 0)
             let wide = Double(shot.size.width), high = Double(shot.size.height)
+            func wisps(_ count: Int, from first: Int) {
+                guard count > 0 else { return }
+                encoder.setRenderPipelineState(kit.pipes.wisp)
+                encoder.setVertexBuffer(rooms[1], offset: 0, index: 1)
+                encoder.setFragmentTexture(kit.grain, index: 1)
+                encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: count, baseInstance: first)
+                encoder.setVertexBuffer(rooms[0], offset: 0, index: 1)
+            }
             if shot.bare == nil {
                 // 地平线在屏幕上哪里：地盖住的那一截，天就不用画了。
                 let line = shot.fold == nil ? tall + shot.horizon - shot.scroll.y : shot.horizon, land = shot.fold.map { $0 > 0 } ?? (line < high + 60)
@@ -138,6 +152,7 @@ import simd
                     encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: (Int(wide / 8) + 2) * 2, instanceCount: max(Int((high - line) / Self.mesh) + 2, 1))
                 }
             }
+            wisps(banks, from: 0)
             if count > 0 {
                 encoder.setRenderPipelineState(kit.pipes.pool)
                 encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: count)
@@ -150,12 +165,7 @@ import simd
                 encoder.setFragmentTexture(kit.grain, index: 1)
                 encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: count * 2)
             }
-            if puffs > 0 {
-                encoder.setRenderPipelineState(kit.pipes.wisp)
-                encoder.setVertexBuffer(rooms[1], offset: 0, index: 1)
-                encoder.setFragmentTexture(kit.grain, index: 1)
-                encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: puffs)
-            }
+            wisps(puffs, from: banks)
             encoder.endEncoding()
         }
     }

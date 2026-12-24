@@ -357,6 +357,27 @@ import Testing
         for one in Self.sheep(meadow) { #expect(one.at.y > 40 && one.at.y < 874 && abs(one.size - Meadow.size(of: 6, in: Self.size)) < 0.05, "\(one.at) \(one.size)") }
     }
 
+    /// 刚存下就反悔：还在路上的几只从半路掉头跑回来，不是一下跳到屏幕底边再上来。
+    @Test(arguments: [0.25, 0.6, 1.0]) func sheepCalledBackHalfWayTurnAround(after wait: Double) {
+        let meadow = Self.meadow(stored: 3), watch = Watch()
+        watch.run(meadow, 1)
+        meadow.fill(Self.stock(stowed: true, stored: 9))
+        watch.run(meadow, wait)
+        func places() -> [Int: SIMD2<Double>] {
+            Dictionary(uniqueKeysWithValues: meadow.flock.filter { $0.tag?.day == Self.today }.map { ($0.tag!.slot, $0.at + meadow.origin($0.home)) })
+        }
+        var last = places()
+        func check() {
+            let now = places()
+            for (slot, was) in last where was.y < 874 { #expect(simd_distance(now[slot]!, was) < 30, "\(slot) \(was) \(now[slot]!)") }
+            last = now
+        }
+        meadow.fill(Self.stock(stored: 3))
+        check()
+        watch.run(meadow, 4, each: check)
+        #expect(Set(Self.sheep(meadow).compactMap(\.tag?.slot)) == [0, 1, 2, 3, 4, 5])
+    }
+
     /// 引导练完，换回真的账：练的时候今天的全存下了，真的账上有两只早就花掉了。它们不留在存放处，退回来照样跑回来。
     @Test func sheepAlreadySpentDoNotStayInTheStore() {
         let meadow = Self.meadow(stored: 10), watch = Watch()

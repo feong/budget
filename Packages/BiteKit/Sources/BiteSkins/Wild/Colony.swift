@@ -27,13 +27,20 @@ protocol Dweller {
     var near: Double { get }
     /// `at` 要到屏幕底边下面多远，整只才都看不见。
     var hidden: Double { get }
+    /// 哪一只，0 到 1：各有各的节奏。
+    var odd: Double { get }
     /// 手指离它多远：身上不到 1，越往外越大。
     func reach(to point: SIMD2<Double>) -> Double
+    /// 存下的，从今天底下露着头（`Colony.perches`）。
+    var peek: Wild.Peek { get set }
+    /// 一下子画成这么大，身上别的长短跟着变。
+    mutating func swell(to size: Double)
 }
 
 extension Dweller {
     /// 手指点得到：没被花掉。
     var alive: Bool { act != .leave && act != .gone }
+    mutating func swell(to size: Double) { self.size = size }
 }
 
 extension Wild {
@@ -47,6 +54,34 @@ extension Wild {
         case back
         /// 换一页：存下的去存放处，取回来的回那一天。
         case travel
+    }
+
+    /// 今天底下露头的一处：离屏幕正中多远，头顶露出屏幕底边多高（负的是还在底边下面），画多大。
+    struct Perch {
+        var x: Double
+        var show: Double
+        var size: Double
+    }
+
+    /// 存下的一只去今天底下露头。镜头在今天时它在那里，镜头往下走，它跟着回自己的位置；都照镜头走到哪算，手指停它就停，往回拖它就再上来。
+    struct Peek {
+        /// 去第几处，没轮到它是 nil。
+        var spot: Int?
+        /// 这会儿那一处在哪、多大：换一处时慢慢挪过去。
+        var nook = SIMD3<Double>.zero
+        /// 从自己的位置上来了几成，负的是还要等一会儿。
+        var up = 0.0
+        /// 跟着镜头走得多快，每秒几点，照地上量：往前翻一天，地往左走，它就是在往右赶。刚才在哪。
+        var flow = SIMD2<Double>.zero
+        fileprivate var last: SIMD2<Double>?
+    }
+
+    /// 一只这会儿画在屏幕上哪里、多大、多实。`lift` 是离开自己的位置几成：1 是在今天底下露着头，0 是在那一群里。
+    struct Sight {
+        var at: SIMD2<Double>
+        var size: Double
+        var seen: Double
+        var lift = 0.0
     }
 }
 
@@ -68,6 +103,10 @@ struct Roster<One: Dweller> {
     var ready = false
 
     var ones: [One] = []
+    /// 存放处里已经没有它了，还露着头：先沉下去，看不见了再拿掉。
+    var parting: [One] = []
+    /// 今天底下那片景（一团云、一串脚印、几个气泡）出来了几成。第一次设置时没有。
+    var door = 0.0
     var stock: Wild.Stock?
     var layout: Wild.Layout?
     var time = 0.0
@@ -80,6 +119,8 @@ struct Roster<One: Dweller> {
     /// 画面挪了多远从哪天量起：从头一次看的那天。
     private(set) var epoch: Double?
     var sense = Sense()
+    /// 上次挑谁去露头是什么时候。
+    fileprivate var mustered = -1.0
 
     init(seed: UInt64) { dice = Dice(state: seed) }
 }
@@ -104,6 +145,17 @@ struct Roster<One: Dweller> {
     func bars(_ size: Double, on home: Wild.Home, first: Bool) -> [CGRect]
     /// 两只隔开几个「刚好挨着」。
     static func gap(_ at: SIMD2<Double>, _ size: Double, _ mate: SIMD2<Double>, _ other: Double) -> Double
+
+    /// 今天底下露头的几处，从正中往两边排：存得少时先用前面的。
+    static var perches: [Wild.Perch] { get }
+    /// 画这么大时，头顶在 `at` 上面多高。
+    static func crown(_ size: Double) -> Double
+    /// 走到半路往两边散开几成：挤成一排的趴下来更占地方。
+    static var fan: Double { get }
+    /// 存下的谁先去露头：大的先去。
+    func eager(_ one: One) -> Double
+    /// 挑好的几只各去哪一处。
+    func seats(_ chosen: [Int], in spots: [Int]) -> [Int: Int]
 
     /// 花掉的这只离开画面。
     func leave(_ index: Int)
@@ -190,6 +242,7 @@ extension Colony {
 
     func arranged() {}
     func tick() {}
+    static var fan: Double { 0 }
 
     // MARK: 镜头底下
 
@@ -213,6 +266,103 @@ extension Colony {
     func page(_ home: Wild.Home) -> Wild.Stock.Page? {
         guard case .day(let day) = home else { return nil }
         return roster.stock?.pages.first { $0.day == day }
+    }
+
+    // MARK: 露头
+
+    /// 离开自己的位置几成。镜头刚动时贴着手指走，快到存放处了才拐进那一群里，两头都不急；有的早一点动身，有的晚一点，不是一整块地搬。
+    func lift(_ one: One) -> Double { one.peek.spot == nil ? 0 : eased(one.peek.up) * (1 - eased((lens.rise - 0.18 * one.odd) / 0.82)) }
+
+    /// 露头的那一处，存放处那一页的坐标。
+    private func nook(_ one: One) -> SIMD2<Double> {
+        SIMD2(Double(roster.layout?.size.width ?? 402) / 2 + one.peek.nook.x, Self.crown(one.peek.nook.z) - one.peek.nook.y)
+    }
+
+    /// 从自己的位置到露头的那一处，走到了哪里、多大。个头变得早一点：进那一群里时已经和旁边的一样大。
+    func perched(_ one: One) -> (at: SIMD2<Double>, size: Double) {
+        let lift = lift(one), aside = SIMD2(4 * lift * (1 - lift) * Self.fan * one.peek.nook.x, 0)
+        return (one.at + (nook(one) - one.at) * lift + aside, one.size + (one.peek.nook.z - one.size) * eased((lift - 0.15) / 0.85))
+    }
+
+    /// 这一只画在哪里。平时就一处；减弱动态效果、又不是手指拖着走时，两页叠着换，露头的两处各画一个：一个跟着今天淡掉，一个跟着存放处淡入。
+    func sights(_ one: One) -> [Wild.Sight] {
+        // 正在换一页的不算站在隔壁那天边上：停在明天时把今天的叫回来，从眼前往左边去，一路都看得见。
+        let corner = origin(one.home), seen = one.seen * (one.act == .travel ? view.shown(one.home) : shown(one.home)), here = Wild.Sight(at: one.at + corner, size: one.size, seen: seen)
+        guard one.home == .store, one.peek.spot != nil else { return [here] }
+        guard lens.flat else {
+            let (at, size) = perched(one)
+            return [Wild.Sight(at: at + corner, size: size, seen: seen, lift: lift(one))]
+        }
+        let peeking = one.seen * fade * (1 - lens.rise) * min(max(one.peek.up, 0), 1)
+        return [here, Wild.Sight(at: nook(one) + SIMD2(0, Double(roster.layout?.size.height ?? 0)), size: one.peek.nook.z, seen: peeking, lift: 1)]
+    }
+
+    /// 露着头的这会儿看得见：镜头不在存放处，也没往右走开。
+    private var peeping: Bool { lens.rise < 1 && lens.aside < 1 && !lens.flat }
+
+    /// 今天底下那片景（一团云、一串脚印、几个气泡）在屏幕上哪里、多实：左右两天各一处，在那一页底边的正中，长在地上，跟着地一起走。
+    /// 一只都没存时，露头的地方就只有它。第一次设置时还没有存放处，也就没有它。
+    var thresholds: [Wild.Sight] {
+        guard let size = roster.layout?.size else { return [] }
+        let wide = Double(size.width), high = Double(size.height), first = horizon.first, seen = roster.door * fade * (lens.flat ? 1 - lens.rise : 1)
+        guard seen > 0.004 else { return [] }
+        return (0..<2).map { Wild.Sight(at: SIMD2(first + (Double($0) + 0.5) * wide, high * (1 - (lens.flat ? 0 : lens.rise))), size: zoom, seen: seen) }
+            .filter { $0.at.x > -wide / 2 && $0.at.x < 1.5 * wide }
+    }
+    private var doorway: Double { roster.layout.map { $0.daily.floor >= $0.size.height } == true ? 1 : 0 }
+
+    /// 照左右的先后一个对一个：路上谁也不用横穿过谁。
+    func seats(_ chosen: [Int], in spots: [Int]) -> [Int: Int] {
+        let from = chosen.sorted { ones[$0].at.x < ones[$1].at.x }, to = spots.prefix(chosen.count).sorted { Self.perches[$0].x < Self.perches[$1].x }
+        return Dictionary(uniqueKeysWithValues: zip(from, to))
+    }
+
+    private func seat(_ index: Int, at spot: Int, up: Double) {
+        roster.ones[index].peek = Wild.Peek(spot: spot, nook: Self.nook(of: spot), up: up)
+    }
+    private static func nook(of spot: Int) -> SIMD3<Double> { SIMD3(perches[spot].x, perches[spot].show, perches[spot].size) }
+
+    /// 存下的谁去露头。镜头停在存放处时谁都在自己的位置上，重新挑一遍也看不出来；别的时候只补空出来的。`now` 是一上来就露着，不用演。
+    private func gather(now: Bool = false) {
+        let mine = ones.indices.filter { ones[$0].home == .store && ones[$0].act == .roam }, spots = Array(0..<min(Self.perches.count, mine.count))
+        func first(_ some: [Int], _ many: Int) -> [Int] { Array(some.sorted { eager(ones[$0]) > eager(ones[$1]) }.prefix(many)) }
+        guard !now, lens.rise < 1 || lens.flat else {
+            for index in mine { roster.ones[index].peek = Wild.Peek() }
+            for (index, spot) in seats(first(mine, spots.count), in: spots) { seat(index, at: spot, up: 1) }
+            return
+        }
+        var free = spots.filter { spot in !mine.contains { ones[$0].peek.spot == spot } }
+        // 走了几只，边上的往中间补。
+        for index in mine {
+            guard let old = ones[index].peek.spot, old >= spots.count,
+                  let next = free.min(by: { abs(Self.perches[$0].x - Self.perches[old].x) < abs(Self.perches[$1].x - Self.perches[old].x) }) else { continue }
+            free.removeAll { $0 == next }
+            roster.ones[index].peek.spot = next
+            if still { roster.ones[index].peek.nook = Self.nook(of: next) }
+        }
+        guard !free.isEmpty else { return }
+        for (index, spot) in seats(first(mine.filter { ones[$0].peek.spot == nil }, free.count), in: free) { seat(index, at: spot, up: still ? 0 : -0.16 * Double(spot)) }
+    }
+
+    /// 露头的走一小步：上来，换一处时挪过去，记下跟着镜头走得多快。
+    private func follow(_ index: Int) {
+        var peek = ones[index].peek
+        guard let spot = peek.spot else { return }
+        peek.up = min(peek.up + Tempo.step / 0.75, 1)
+        peek.nook += (Self.nook(of: spot) - peek.nook) * min(Tempo.step / 0.20, 1)
+        let now = perched(ones[index]).at + SIMD2(lens.along * Double(roster.layout?.size.width ?? 0), 0)
+        if let last = peek.last { peek.flow += ((now - last) / Tempo.step - peek.flow) * min(Tempo.step / 0.05, 1) }
+        peek.last = now
+        roster.ones[index].peek = peek
+    }
+
+    /// 存放处里少了这几只。正露着头的先沉下去，看不见了再没。
+    private func dismiss(_ out: (One) -> Bool) {
+        var rest: [One] = []
+        for one in ones {
+            if !out(one) { rest.append(one) } else if one.peek.spot != nil, lens.rise < 1 { roster.parting.append(one) }
+        }
+        roster.ones = rest
     }
 
     /// 手指正按着它。
@@ -249,10 +399,13 @@ extension Colony {
             for _ in mine..<target { roster.ones.append(another(among: target)) }
         } else if mine > target {
             var extra = mine - target
-            roster.ones.removeAll { one in
-                guard extra > 0, one.home == .store, one.tag == nil else { return false }
-                extra -= 1
-                return true
+            // 没露头的先拿掉。
+            for peeking in [false, true] {
+                dismiss { one in
+                    guard extra > 0, one.home == .store, one.tag == nil, (one.peek.spot != nil) == peeking else { return false }
+                    extra -= 1
+                    return true
+                }
             }
         }
         arranged()
@@ -260,10 +413,12 @@ extension Colony {
             settle()
         } else if !fresh, next.passing > 0, old?.passing == 0 {
             for order in 0..<min(next.passing, 12) {
-                guard let index = ones.lastIndex(where: { $0.home == .store && $0.tag == nil && $0.act == .roam }) else { break }
+                guard let index = ones.lastIndex(where: { $0.home == .store && $0.tag == nil && $0.act == .roam && $0.peek.spot == nil }) else { break }
                 passBy(index, order: order)
             }
         }
+        gather(now: fresh)
+        if fresh || still { roster.door = doorway }
     }
 
     /// 一天的几只。
@@ -286,7 +441,7 @@ extension Colony {
             }
         }
         // 存放处里有几只其实早就花掉了（引导练完，换回真的账）：拿掉，下面重新当成花掉的。
-        roster.ones.removeAll { one in one.home == .store && one.tag.map { $0.day == page.day && page.gone.contains($0.slot) } == true }
+        dismiss { one in one.home == .store && one.tag.map { $0.day == page.day && page.gone.contains($0.slot) } == true }
         // 取回来，可是认不出是哪几只（存下以后重开过 App）：从存放处里随便领几只上来。
         if before?.stowed == true, !page.stowed {
             for slot in 0..<page.count where !page.gone.contains(slot) && !ones.contains(where: { $0.tag == .init(day: page.day, slot: slot) }) {
@@ -422,12 +577,24 @@ extension Colony {
 
     /// 换一页住：屏幕上看着的位置不变，换成那一页的坐标，再自己过去。
     private func send(_ index: Int, to home: Wild.Home, after wait: Double, as spot: One?) {
-        let from = origin(ones[index].home), to = origin(home), seen = sees(ones[index].home)
+        // 正露着头的，就从露头的地方动身。
+        let peeking = peeping && lift(ones[index]) > 0
+        if peeking {
+            let (at, size) = perched(ones[index])
+            roster.ones[index].at = at
+            roster.ones[index].swell(to: size)
+        }
+        roster.ones[index].peek = Wild.Peek()
+        let from = origin(ones[index].home), to = origin(home)
+        /// 正在路上：马上掉头，不排队。
+        let underway = ones[index].act == .travel && ones[index].age >= 0
+        /// 有人看着：它住的那一页在屏幕上，露着头，或者还没走到，半路上就又被叫回来。
+        let seen = peeking || sees(ones[index].home) || ones[index].at.y + from.y < Double(roster.layout?.size.height ?? 0) + ones[index].hidden
         roster.ones[index].home = home
         roster.ones[index].at += from - to
-        (roster.ones[index].act, roster.ones[index].age) = (.travel, -wait)
+        (roster.ones[index].act, roster.ones[index].age) = (.travel, underway ? 0 : -wait)
         setOut(index, to: spot)
-        // 取回来时存放处在屏幕底下，没人看见它在哪：从屏幕底边上来。真从那边来，要等一秒多才看得见第一只。
+        // 取回来时存放处在屏幕底下，别的几只没人看见在哪：从屏幕底边上来。真从那边来，要等一秒多才看得见第一只。
         if home != .store, !seen, let layout = roster.layout {
             let goal = ones[index].goal
             roster.ones[index].size = spot?.size ?? ones[index].size
@@ -440,6 +607,7 @@ extension Colony {
         roster.still = on
         guard !on else { return settle() }
         // 正淡掉的，不等了。
+        roster.parting = []
         roster.ones.removeAll { $0.act == .gone && $0.tag == nil }
         for index in ones.indices where ones[index].act == .gone { roster.ones[index].seen = 0 }
     }
@@ -457,6 +625,7 @@ extension Colony {
             }
             if ones[index].act != .gone { roster.ones[index].act = .roam }
             roster.ones[index].age = 0
+            if let spot = ones[index].peek.spot { (roster.ones[index].peek.nook, roster.ones[index].peek.flow, roster.ones[index].peek.last) = (Self.nook(of: spot), .zero, nil) }
             freeze(index)
         }
         roster.rings = []
@@ -523,11 +692,19 @@ extension Colony {
         roster.time += elapsed
         let time = roster.time
         roster.rings.removeAll { time - $0.born > 2.4 }
+        if lens.rise < 1 || time - roster.mustered > 0.5 {
+            roster.mustered = time
+            gather()
+        }
         for _ in 0..<roster.beat.steps(of: Tempo.step, over: elapsed) {
             tick()
-            // 看不见的那一页不用算，正在过去的除外。
-            let seen = Set(ones.map(\.home)).filter(sees)
-            for index in ones.indices where ones[index].act != .gone && (seen.contains(ones[index].home) || ones[index].act != .roam) {
+            roster.door = min(max(roster.door + (doorway * 2 - 1) * Tempo.step / 0.6, 0), 1)
+            for index in roster.parting.indices { roster.parting[index].peek.up -= Tempo.step / 0.5 }
+            roster.parting.removeAll { $0.peek.up <= 0 }
+            // 看不见的那一页不用算，正在过去的、露着头的除外。
+            let seen = Set(ones.map(\.home)).filter(sees), peeping = peeping
+            for index in ones.indices where ones[index].act != .gone && (seen.contains(ones[index].home) || ones[index].act != .roam || peeping && ones[index].peek.spot != nil) {
+                follow(index)
                 roster.ones[index].age += Tempo.step
                 if ones[index].act == .leave, (0..<Tempo.step).contains(ones[index].age) {
                     // 排着队走的，轮到它了。
@@ -540,15 +717,22 @@ extension Colony {
     }
 
     var fading: Bool {
-        still && (ones.contains { $0.seen != ($0.act == .gone ? 0 : 1) } || roster.stock?.pages.contains { roster.dusk[$0.day] != ($0.closed ? 1 : 0) } == true)
+        still && (ones.contains { $0.seen != ($0.act == .gone ? 0 : 1) || $0.peek.spot != nil && $0.peek.up != 1 } || !roster.parting.isEmpty
+            || roster.stock?.pages.contains { roster.dusk[$0.day] != ($0.closed ? 1 : 0) } == true)
     }
 
     /// 减弱动态效果时，花掉的淡出，放回的淡入，别的都不动。
     private func fadeStill(over elapsed: Double) {
-        for index in ones.indices {
-            let want: Double = ones[index].act == .gone ? 0 : 1, seen = ones[index].seen + (want - ones[index].seen) * min(elapsed / 0.12, 1)
-            roster.ones[index].seen = abs(want - seen) < 0.01 ? want : seen
+        func fade(_ seen: inout Double, to want: Double) {
+            seen += (want - seen) * min(elapsed / 0.12, 1)
+            if abs(want - seen) < 0.01 { seen = want }
         }
+        for index in ones.indices {
+            fade(&roster.ones[index].seen, to: ones[index].act == .gone ? 0 : 1)
+            if ones[index].peek.spot != nil { fade(&roster.ones[index].peek.up, to: 1) }
+        }
+        for index in roster.parting.indices { fade(&roster.parting[index].peek.up, to: 0) }
+        roster.parting.removeAll { $0.peek.up == 0 }
         roster.ones.removeAll { $0.act == .gone && $0.tag == nil && $0.seen == 0 }
     }
 
@@ -563,6 +747,12 @@ extension Colony {
             return Float(roster.dusk[low + min(max(number - low.number, 0), last - low)] ?? 0)
         }
         return (SIMD2(dark(Int(first)), dark(Int(first) + 1)), lens.along - first, (first - lens.along - (lens.flat ? 0 : lens.aside)) * Double(roster.layout?.size.width ?? 0))
+    }
+
+    /// 屏幕上从左往右 `x` 那么远的地方，地有多黑。和 `wild.msl` 的 `seam` 一样。
+    func gloom(at x: Double) -> Double {
+        let sides = horizon, middle = 1.03 - 0.06 * sides.turned, wide = 0.015 + 1.1 * sides.turned * (1 - sides.turned), along = (x - sides.first) / max(Double(roster.layout?.size.width ?? 1), 1)
+        return Double(sides.dusk.x) + Double(sides.dusk.y - sides.dusk.x) * eased((along - middle + wide) / (2 * wide))
     }
 
     /// 那一页上的字和按钮，要绕开的。`first`：刚摆出来时连过一会儿才有按钮的地方也空着。还没轮到的那天它们一直待在原处，

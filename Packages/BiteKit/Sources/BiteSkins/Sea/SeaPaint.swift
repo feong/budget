@@ -48,10 +48,14 @@ import simd
         }
     }
 
+    /// 一串气泡。
     struct Puff {
         var at: SIMD2<Float>
         var age: Float
         var size: Float = 1
+        var seen: Float = 1
+        /// 哪一串：几个气泡多大、偏在哪边照它挑。
+        var odd: Float
     }
 
     /// 一帧里要画的全部。
@@ -78,7 +82,7 @@ import simd
     }
 
     /// 最多几只水母、几串气泡一起画。
-    static let most = 96, mostPuffs = 6
+    static let most = 96, mostPuffs = 14
     /// 一只几根触手、几条口腕，一串几个气泡，隔几点算一次水色。和 `sea.msl` 的一样。
     private static let threads = 18, arms = 4, bubbles = 7, mesh = 4.0
 

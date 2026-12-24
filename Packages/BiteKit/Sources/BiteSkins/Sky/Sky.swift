@@ -288,6 +288,26 @@ import simd
         (one.goal, one.den) = (one.at, one.at)
     }
 
+    // MARK: 露头
+
+    /// 镜头在今天时，谷地里近处的几只升上来，伞顶从屏幕底边露出来；镜头往下走，它们慢慢降回谷地。
+    static let perches: [Wild.Perch] = [
+        .init(x: 13, show: 37, size: 47), .init(x: -58, show: 18, size: 40), .init(x: 83, show: 15, size: 43), .init(x: -109, show: -12, size: 30), .init(x: 133, show: -12, size: 32),
+    ]
+    static func crown(_ size: Double) -> Double { size }
+    /// 近处的先去：降回来时从远处的前面过，不会从谁身后钻出来。
+    func eager(_ one: Balloon) -> Double { one.pad.map { valley.pads[$0].y } ?? 0 }
+    /// 越近的越靠中间，中间的挡在两边的前面，和谷地里谁挡着谁一样；一左一右的两处照左右分。
+    func seats(_ chosen: [Int], in spots: [Int]) -> [Int: Int] {
+        var left = chosen.sorted { eager(ones[$0]) > eager(ones[$1]) }, seats: [Int: Int] = [:]
+        for ring in [[0], [1, 2], [3, 4]] {
+            let open = ring.filter(spots.contains).sorted { Self.perches[$0].x < Self.perches[$1].x }
+            for (index, spot) in zip(left.prefix(open.count).sorted { ones[$0].at.x < ones[$1].at.x }, open) { seats[index] = spot }
+            left.removeFirst(min(open.count, left.count))
+        }
+        return seats
+    }
+
     // MARK: 往前走
 
     func step(_ index: Int) {
@@ -414,6 +434,8 @@ import simd
                 one.climb = max(one.climb, 26)
             }
         }
+        // 露着头的不自己往上升：在哪由手指说了算，回来时吊篮正好挨着地。
+        if lift(one) > 0 { (one.aim, one.left) = (0, max(one.left, 1)) }
         if one.left <= 0 {
             if one.aim > 0 {
                 (one.aim, one.left) = (0, roster.dice.between(4, 12))
@@ -433,13 +455,17 @@ import simd
             if one.climb < -4 { one.swing += (one.odd - 0.5) * 0.02 * -one.climb }
             (one.high, one.climb) = (0, max(one.climb, 0))
         }
+        // 露头的跟着镜头走：升上去要一直喷火，快落地了也喷一口稳住；走得急，吊篮拖在后面。
+        let flow = one.peek.flow, push = (flow.x - one.speed.x) / h
+        one.speed = flow
+        if flow.y < -70 || flow.y > 90 && lift(one) < 0.35 { one.burn = max(one.burn, 0.1) }
         // 刚落下时不在正中，慢慢挪过去；存下的多了少了，慢慢变小变大。
         one.slip *= 1 - h / 0.5
         one.size += (one.whole - one.size) * min(h / 0.6, 1)
         // 风一阵阵从左往右扫过谷地，伞往右边歪，吊篮就在左边；手机往哪边歪，就往哪边吹。
         let foot = one.pad.map { valley.pads[$0].x } ?? one.at.x, gust = 0.026 + 0.034 * sin(roster.time * 0.9 - foot * 0.016) + 0.012 * sin(roster.time * 1.9 + one.odd * 40)
         let blown = roster.sense.downhill.x * 0.55
-        one.rock(0, wind: -(gust + min(max(blown, -0.42), 0.42)), over: h)
+        one.rock(push, wind: -(gust + min(max(blown, -0.42), 0.42)), over: h)
         // 挨着屏幕边的，再大的风也不歪出去。
         let wide = Double(roster.layout?.size.width ?? 402), reach = Balloon.foot * one.size, inside = 0.6 * one.size
         let lean = min(max(one.sway, asin(min(max((foot + one.slip.x - wide + inside) / reach, -1), 1))), asin(min(max((foot + one.slip.x - inside) / reach, -1), 1)))
@@ -447,54 +473,49 @@ import simd
         rest(&one)
     }
 
-    // MARK: 给画的那边
+    /// 今天那一页底下停着的几朵云，球就从它们前面升上来：离那一页底边的正中多远，多大，哪一朵。
+    private static let bank: [(x: Double, y: Double, size: Double, odd: Double)] = [(-76, -4, 1.45, 0.13), (80, -2, 1.4, 0.61), (4, -13, 1.95, 0.37)]
 
-    /// 露在今天那一页最底下的几个伞顶：离屏幕正中、离屏幕底边多远，多大，哪种花样。点它们是去存放处（`Wild.gate`）。
-    private static let tops: [(x: Double, y: Double, size: Double, look: Int)] = [(-109, 42, 30, 3), (133, 44, 32, 4), (-58, 22, 40, 1), (83, 28, 43, 11), (13, 10, 47, 10)]
+    // MARK: 给画的那边
 
     /// 这一刻镜头里看到的。
     var shot: SkyPaint.Shot {
-        let size = roster.layout?.size ?? .zero, wide = Double(size.width), high = Double(size.height), view = view, valley = valley
-        var fleet = ones.filter { $0.act != .gone || $0.seen > 0 }.sorted { ($0.home == .store ? 1 : 0, $0.near) < ($1.home == .store ? 1 : 0, $1.near) }.compactMap { one -> SkyPaint.Basket? in
-            let corner = view.origin(one.home), at = one.at + corner, far = 2.4 * one.size, seen = one.seen * shown(one.home)
-            guard seen > 0.004, at.x > -far, at.x < wide + far, at.y > -far, at.y < high + far else { return nil }
-            var basket = SkyPaint.Basket(at: SIMD2<Float>(at), size: Float(one.size), sway: Float(one.sway), yaw: Float(one.yaw), look: Int32(one.look))
-            (basket.fire, basket.lit, basket.seen, basket.odd) = (Float(one.fire), Float(one.lit), Float(seen), Float(one.odd))
-            if one.home == .store {
-                // 从今天往下去的，一路上慢慢地从平着看变成从上往下看。
-                let foot = one.foot.y, deep = (foot - valley.horizon) / valley.unit
-                basket.tilt = Float(deep < 0 ? 0.03 + 0.07 * eased((foot + 200) / (valley.horizon + 200)) : 0.10 + 0.30 * min(deep / 330, 1))
-                basket.fog = Float(deep < 0 ? 0 : 0.55 * exp(-deep / 60))
-                basket.ground = Float(one.act == .roam ? foot + corner.y : -9999)
-            } else {
-                basket.tilt = Float(-0.07 + 0.10 * one.at.y / max(high, 1))
-                basket.fog = Float(0.42 * min(max((44 * zoom - one.size) / (44 * zoom), 0), 1))
-                if case .day(let day) = one.home { basket.cloud = Float(roster.dusk[day] ?? 0) }
+        let size = roster.layout?.size ?? .zero, wide = Double(size.width), high = Double(size.height), valley = valley, corner = origin(.store)
+        let cast = (ones.filter { $0.act != .gone || $0.seen > 0 } + roster.parting).sorted { ($0.home == .store ? 1 : 0, $0.near) < ($1.home == .store ? 1 : 0, $1.near) }
+        let fleet = cast.flatMap { one in
+            sights(one).compactMap { sight -> SkyPaint.Basket? in
+                let at = sight.at, far = 2.4 * sight.size
+                guard sight.seen > 0.004, at.x > -far, at.x < wide + far, at.y > -far, at.y < high + far else { return nil }
+                var basket = SkyPaint.Basket(at: SIMD2<Float>(at), size: Float(sight.size), sway: Float(one.sway), yaw: Float(one.yaw), look: Int32(one.look))
+                (basket.fire, basket.lit, basket.seen, basket.odd) = (Float(one.fire), Float(one.lit), Float(sight.seen), Float(one.odd))
+                /// 天上的，小的远，淡一点。
+                let haze = 0.42 * min(max((44 * zoom - sight.size) / (44 * zoom), 0), 1)
+                if one.home == .store {
+                    // 从今天往下去的，一路上慢慢地从平着看变成从上往下看；露着头的也是。
+                    let foot = one.foot.y, deep = (foot - valley.horizon) / valley.unit, down = 1 - sight.lift
+                    basket.tilt = Float((deep < 0 ? 0.03 + 0.07 * eased((foot + 200) / (valley.horizon + 200)) : 0.10 + 0.30 * min(deep / 330, 1)) * down + 0.12 * sight.lift)
+                    // 地上的，落脚的地方离地平线越近越淡。往下飞的，从天上那样慢慢变过来；照它这会儿飞到哪算的话，经过地平线时谁都要先淡掉一下。
+                    let deepest = max((one.pad.map { valley.pads[$0].y } ?? foot) - valley.horizon, 0) / valley.unit, land = 0.55 * exp(-deepest / 60)
+                    basket.fog = Float((one.act == .travel ? haze + (land - haze) * eased(1.6 * foot / valley.horizon - 0.6) : land) * down)
+                    basket.ground = Float(one.act == .roam && !(lens.flat && sight.lift > 0) ? foot + corner.y : -9999)
+                } else {
+                    basket.tilt = Float(-0.07 + 0.10 * one.at.y / max(high, 1))
+                    basket.fog = Float(haze)
+                    if case .day(let day) = one.home { basket.cloud = Float(roster.dusk[day] ?? 0) }
+                }
+                return basket
             }
-            return basket
         }
         let sides = horizon
-        if let layout = roster.layout, layout.daily.floor >= layout.size.height {
-            // 往上拖一点就淡掉：它们只是个路标，真的都在底下。
-            let shown = fade * (lens.flat ? 1 - lens.rise : 1 - eased((lens.rise - 0.03) / 0.19))
-            for page in 0..<2 where shown > 0.004 {
-                let middle = sides.first + (Double(page) + 0.5) * wide
-                guard middle > -190, middle < wide + 190 else { continue }
-                for (index, top) in Self.tops.enumerated() {
-                    let beat = roster.time * 0.52 + Double(index) * 1.7
-                    var basket = SkyPaint.Basket(at: SIMD2(Float(middle + top.x + 1.5 * sin(beat)), Float(high + top.y + 1.8 * sin(beat + 1) - (lens.flat ? 0 : lens.rise * high))), size: Float(top.size), sway: Float(0.02 * sin(beat)),
-                                                 yaw: Float(Double(index) * 1.3 + 0.25 * sin(beat * 0.6)), look: Int32(top.look))
-                    (basket.tilt, basket.seen, basket.odd) = (0.16, Float(shown), Float(index) * 0.2)
-                    fleet.append(basket)
-                }
-            }
-        }
         // 点一下天，冒出一小朵云。谷地里有球应着，不用。
         let puffs = roster.rings.filter { $0.home != .store }.map { ring in
-            SkyPaint.Puff(at: SIMD2<Float>(ring.at + view.origin(ring.home)), age: Float(roster.time - ring.born), size: 1)
+            SkyPaint.Puff(at: SIMD2<Float>(ring.at + origin(ring.home)), age: Float(roster.time - ring.born), size: 1, odd: Float((ring.at.x * 0.013 + ring.at.y * 0.007).truncatingRemainder(dividingBy: 1)))
+        }
+        let banks = thresholds.flatMap { place in
+            Self.bank.map { SkyPaint.Puff(at: SIMD2<Float>(place.at + SIMD2($0.x, $0.y) * place.size), age: 0.5, size: Float($0.size * place.size), seen: Float(place.seen), odd: Float($0.odd)) }
         }
         return SkyPaint.Shot(size: size, scroll: scroll, horizon: valley.horizon, unit: valley.unit, dusk: sides.dusk, turned: sides.turned, first: sides.first, fold: lens.flat ? lens.rise : nil,
-                             time: roster.time, night: night, fleet: fleet, puffs: puffs)
+                             time: roster.time, night: night, fleet: fleet, puffs: puffs, banks: banks)
     }
 
     func painter(on device: MTLDevice) async -> ((MTLTexture) -> MTLCommandBuffer?)? {

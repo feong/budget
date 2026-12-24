@@ -96,7 +96,7 @@ import simd
     }
 
     /// 最多几只企鹅、几个印子、几团雪末一起画。
-    static let most = 96, mostTracks = 512, mostPuffs = 24
+    static let most = 96, mostTracks = 760, mostPuffs = 24
     /// 雪面隔几点算一次；一格里最多闪一粒，一格多大；最多飘几片。和 `snow.msl` 的 `MESH`、`PLOT`、`flake` 一样。
     private static let mesh = 4.0, plot = 16.0
     /// 画得比这个大（一个单位几点）的用细的那张网。

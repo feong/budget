@@ -350,7 +350,9 @@ import simd
 
     /// 跑到另一页去：屏幕上看着的位置不变，换成那一页的坐标，再自己跑过去。`goal` 不给就随便挑一处。
     private func send(_ index: Int, to home: Wild.Home, after wait: Double, goal: SIMD2<Double>? = nil) {
-        let from = origin(flock[index].home), to = origin(home), seen = sees(flock[index].home)
+        let from = origin(flock[index].home), to = origin(home)
+        // 还没跑到，半路上就又被叫回来的，也有人看着。
+        let seen = sees(flock[index].home) || flock[index].at.y + from.y < Double(layout?.size.height ?? 0) + 40 * flock[index].size
         flock[index].home = home
         flock[index].move(by: from - to)
         flock[index].act = .rush

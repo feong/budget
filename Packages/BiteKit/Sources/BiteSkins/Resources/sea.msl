@@ -39,8 +39,8 @@ struct Bell {
     int look, pad;
 };
 
-/// 手指点出来的一串气泡。
-struct Puff { float2 at; float age, size; };
+/// 手指点出来的一串气泡；从底下冒上来的也是它。
+struct Puff { float2 at; float age, size, seen, odd; };
 
 static float4 placed(float2 at, constant Deep &f) { return float4(at.x / f.size.x * 2 - 1, 1 - at.y / f.size.y * 2, 0, 1); }
 static float duskAt(float2 at, constant Deep &f) {
@@ -105,12 +105,12 @@ fragment float4 fleck(Mote in [[stage_in]], constant Deep &f [[buffer(0)]]) {
 vertex Mote bubble(uint corner [[vertex_id]], uint id [[instance_id]], constant Deep &f [[buffer(0)]], constant Puff *puffs [[buffer(1)]]) {
     Puff p = puffs[id / 7];
     float k = id % 7, t = p.age - 0.045f * k;
-    float2 dice = hash22(float2(k * 3.7f + p.at.x * 0.13f, k * 1.9f + p.at.y * 0.17f));
+    float2 dice = hash22(float2(k * 3.7f + p.odd * 13, k * 1.9f + p.odd * 17));
     Mote out = { float4(2, 2, 0, 1), 0, 0, 0 };
     if (t <= 0) return out;
     float2 at = p.at + (dice * 2 - 1) * float2(13, 9) * (1 - exp(-6 * t)) + float2(3.5f * sin(t * 7 + dice.x * 20) * min(t * 2, 1.0f), -(30 + 34 * dice.y) * t - 26 * t * t);
     out.size = (1.5f + 2.9f * dice.x * dice.x) * p.size * (0.6f + 0.4f * smoothstep(0.0f, 0.2f, t));
-    out.seen = smoothstep(0.0f, 0.06f, t) * smoothstep(1.7f, 0.7f, t);
+    out.seen = smoothstep(0.0f, 0.06f, t) * smoothstep(1.7f, 0.7f, t) * p.seen;
     out.p = (float2(corner & 1, corner >> 1) * 2 - 1) * (out.size + 0.8f);
     out.position = placed(at + out.p, f);
     return out;

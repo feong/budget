@@ -132,11 +132,11 @@ import simd
         drift += (roster.sense.downhill * 3.4 - 1.5 * skid - 2.4 * drift) * h
         skid = simd_clamp(skid + drift * h, SIMD2(repeating: -0.46), SIMD2(repeating: 0.46))
         guard !roster.calm, sees(.store) else { return }
-        // 一直有几只在换位置，那一群里总有谁在慢慢地穿来穿去。
+        // 一直有几只在换位置，那一群里总有谁在慢慢地穿来穿去。露着头的不换：在哪由手指说了算。
         pausing -= h
         guard pausing <= 0 else { return }
         pausing = roster.dice.between(0.5, 1.6)
-        let mine = ones.indices.filter { ones[$0].home == .store && ones[$0].act == .roam }
+        let mine = ones.indices.filter { ones[$0].home == .store && ones[$0].act == .roam && lift(ones[$0]) == 0 }
         guard mine.count > 2 else { return }
         let one = mine[Int(roster.dice.next() * Double(mine.count))], here = Self.place(ones[one].pad ?? 0)
         let near = mine.filter { $0 != one }.sorted { simd_distance(Self.place(ones[$0].pad ?? 0), here) < simd_distance(Self.place(ones[$1].pad ?? 0), here) }.prefix(6)
@@ -447,39 +447,49 @@ import simd
         will.aim = 0.16 * sin(slow) + min(max(will.way.x * 0.016, -0.6), 0.6)
         // 水比水母漂得快，触手被带到前头去。
         will.flow = tide * 0.8 + roster.sense.downhill * 60
+        // 露头的跟着镜头走：触手拖在后面；往上来是游上来的，一下一下收得勤。
+        let flow = one.peek.flow, fast = simd_length(flow)
+        guard fast > 1 else { return }
+        will.flow -= flow * min(0.35, 120 / fast)
+        will.rush = max(-flow.y, abs(flow.x) * 0.5)
+        will.aim += min(max(flow.x * 0.0011, -0.5), 0.5)
+        if flow.y < -40 { will.tempo = max(will.tempo * 40 / -flow.y, 0.62) }
     }
+
+    // MARK: 露头
+
+    /// 镜头在今天时，那一群里靠上的几只浮上来，伞顶从屏幕底边露出来；镜头往下走，它们慢慢沉回去。
+    static let perches: [Wild.Perch] = [
+        .init(x: 11, show: 36, size: 38), .init(x: -61, show: 15, size: 31), .init(x: 81, show: 14, size: 32), .init(x: -113, show: -8, size: 24), .init(x: 135, show: -9, size: 25),
+    ]
+    static func crown(_ size: Double) -> Double { 0.92 * size }
+    /// 在上面的先去，近。
+    func eager(_ one: Jelly) -> Double { -Self.place(one.pad ?? 0).y }
 
     // MARK: 给画的那边
 
-    /// 露在今天那一页最底下的几个伞顶：离屏幕正中、离屏幕底边多远，多大，哪种颜色。点它们是去存放处（`Wild.gate`）。
-    private static let tops: [(x: Double, y: Double, size: Double, look: Int)] = [(135, 31, 25, 3), (-113, 29, 24, 4), (81, 15, 32, 1), (-61, 13, 31, 0), (11, -1, 38, 2)]
-
     /// 这一刻镜头里看到的。
     var shot: SeaPaint.Shot {
-        let size = roster.layout?.size ?? .zero, wide = Double(size.width), high = Double(size.height), view = view, sides = horizon
-        var fleet = ones.compactMap { one -> SeaPaint.Bell? in
-            let at = one.at + view.origin(one.home), far = Jelly.long * one.size, seen = one.seen * shown(one.home)
-            guard seen > 0.004, at.x > -far, at.x < wide + far, at.y > -far, at.y < high + far else { return nil }
-            var bell = SeaPaint.Bell(at: SIMD2<Float>(at), size: Float(one.size), turn: Float(one.turn), look: Int32(one.look), tail: one.tail)
-            (bell.pulse, bell.taut, bell.lit, bell.flash, bell.seen, bell.odd) = (Float(one.pulse), Float(one.taut), Float(one.lit), Float(one.flash), Float(seen), Float(one.odd))
-            return bell
-        }
-        if let layout = roster.layout, layout.daily.floor >= layout.size.height {
-            // 往上拖一点就沉下去、淡掉：它们只是个路标，真的都在底下。
-            let shown = fade * (lens.flat ? 1 - lens.rise : 1 - eased((lens.rise - 0.03) / 0.16))
-            for page in 0..<2 where shown > 0.004 {
-                let middle = sides.first + (Double(page) + 0.5) * wide
-                guard middle > -190, middle < wide + 190 else { continue }
-                for (index, top) in Self.tops.enumerated() {
-                    let beat = roster.time * 0.52 + Double(index) * 1.7, pulse = still ? 0.1 : Jelly.squeeze((roster.time / 3.2 + Double(index) * 0.37).truncatingRemainder(dividingBy: 1)), turn = 0.05 * sin(beat)
-                    var bell = SeaPaint.Bell(at: SIMD2(Float(middle + top.x + 2 * sin(beat)), Float(high + top.y - 5 * pulse)), size: Float(top.size), turn: Float(turn), look: Int32(top.look), tail: Jelly.hanging(turn: turn, size: top.size))
-                    (bell.pulse, bell.seen, bell.odd) = (Float(pulse), Float(shown), Float(index) * 0.2)
-                    // 还没轮到的那天也亮着：存放处一直在那里。
-                    fleet.append(bell)
-                }
+        let size = roster.layout?.size ?? .zero, wide = Double(size.width), high = Double(size.height), sides = horizon
+        let fleet = (ones + roster.parting).flatMap { one in
+            sights(one).compactMap { sight -> SeaPaint.Bell? in
+                // 露着头的轻轻地一蹿一沉：自己的位置上的那一下，挪到这里就看不见了。
+                let at = sight.at - SIMD2(0, 5 * one.pulse * sight.lift), far = Jelly.long * sight.size
+                guard sight.seen > 0.004, at.x > -far, at.x < wide + far, at.y > -far, at.y < high + far else { return nil }
+                var bell = SeaPaint.Bell(at: SIMD2<Float>(at), size: Float(sight.size), turn: Float(one.turn), look: Int32(one.look), tail: one.tail * Float(sight.size / one.size))
+                (bell.pulse, bell.taut, bell.lit, bell.flash, bell.seen, bell.odd) = (Float(one.pulse), Float(one.taut), Float(one.lit), Float(one.flash), Float(sight.seen), Float(one.odd))
+                return bell
             }
         }
-        let puffs = still ? [] : roster.rings.map { SeaPaint.Puff(at: SIMD2<Float>($0.at + view.origin($0.home)), age: Float(roster.time - $0.born)) }
+        let rings = still ? [] : roster.rings.map { SeaPaint.Puff(at: SIMD2<Float>($0.at + origin($0.home)), age: Float(roster.time - $0.born), odd: Float($0.born.truncatingRemainder(dividingBy: 61))) }
+        // 底下一串接一串地往上冒，从正中那只的左边。
+        let streams = thresholds.flatMap { place in
+            (0..<3).map { k in
+                let turn = roster.time / 1.8 + Double(k) / 3, round = turn.rounded(.down), odd = (round * 3 + Double(k)).truncatingRemainder(dividingBy: 61)
+                return SeaPaint.Puff(at: SIMD2<Float>(place.at + SIMD2(6 * sin(odd * 2.4) - 26, 34) * place.size), age: Float((turn - round) * 1.8), size: Float(1.35 * place.size), seen: Float(place.seen), odd: Float(odd))
+            }
+        }
+        let puffs = streams + rings
         return SeaPaint.Shot(size: size, scroll: scroll, dusk: sides.dusk, turned: sides.turned, first: sides.first, fold: lens.flat ? lens.rise : nil, time: roster.time, night: night, fleet: fleet, puffs: puffs)
     }
 

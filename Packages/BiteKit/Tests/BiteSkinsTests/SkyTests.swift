@@ -62,6 +62,27 @@ import Testing
         #expect(try #require(scene.one(2)).at.y < 0)
     }
 
+    /// 存下就跟下去看：飞去谷地的一路上不会先淡掉再变清楚，经过地平线时也不会；颜色是一点点变的，不是一下子变的。
+    @Test func savedOnesStayClearAllTheWayDown() throws {
+        let scene = Scene(.sky, stored: 9), sky = try #require(scene.place as? Sky)
+        scene.run(1)
+        func fogs() -> [Float: Float] { Dictionary(uniqueKeysWithValues: sky.shot.fleet.map { ($0.odd, $0.fog) }) }
+        let mine = Set(Self.balloons(scene).map { Float($0.odd) }), start = fogs()
+        scene.place.fill(ColonyTests.stock(stowed: true, stored: 15))
+        var last = start, most: [Float: Float] = [:]
+        scene.run(4) {
+            sky.lens.rise = eased((scene.now - 1.3) / 0.5)
+            let now = fogs()
+            for (odd, fog) in now {
+                if let was = last[odd] { #expect(abs(fog - was) < 0.05, "\(was) \(fog)") }
+                most[odd] = max(most[odd] ?? 0, fog)
+            }
+            last = now
+        }
+        #expect(mine.count == 6 && mine.isSubset(of: last.keys))
+        for odd in mine { #expect(most[odd]! < max(start[odd]!, last[odd]!) + 0.03, "\(start[odd]!) \(most[odd]!) \(last[odd]!)") }
+    }
+
     /// 落在谷地里的，吊篮都在地平线下面的地上；远的小，近的大；谁也不落在别人那一处。
     @Test func theValleyHasRoomForEveryone() {
         for size in [CGSize(width: 402, height: 874), CGSize(width: 375, height: 667), CGSize(width: 440, height: 956)] {
@@ -131,7 +152,7 @@ import Testing
 
     /// 和着色器里的一一对得上；单独一只的照片底下是透明的，夜里的光晕不碰到边。
     @Test func paintsPortraits() async throws {
-        #expect(MemoryLayout<SkyPaint.Air>.stride == 64 && MemoryLayout<SkyPaint.Basket>.stride == 56 && MemoryLayout<SkyPaint.Puff>.stride == 16)
+        #expect(MemoryLayout<SkyPaint.Air>.stride == 64 && MemoryLayout<SkyPaint.Basket>.stride == 56 && MemoryLayout<SkyPaint.Puff>.stride == 24)
         guard let device = MTLCreateSystemDefaultDevice() else { return }
         let paint = try #require(await SkyPaint.make(device)), frame = CGRect(x: -64, y: -88, width: 128, height: 164)
         for night in [false, true] {

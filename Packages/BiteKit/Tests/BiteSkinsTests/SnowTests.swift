@@ -136,7 +136,7 @@ import Testing
         #expect(seen.count >= 5 && Self.penguins(scene, home).allSatisfy { $0.snow == 0 && $0.mood != .sleep })
     }
 
-    /// 走过的地方有脚印，过一会儿就被雪盖住：不会越积越多。
+    /// 走过的地方有脚印，过一会儿就被雪盖住：不会越积越多。去存放处的那几行印子是景，一直在。
     @Test func tracksFadeAndNeverPileUp() throws {
         let scene = Scene(.snow, count: 10, stored: 60), snow = try #require(scene.place as? Snow)
         var most = 0
@@ -145,8 +145,14 @@ import Testing
             most = max(most, snow.shot.tracks.count)
         }
         #expect(most > 20 && most <= SnowPaint.mostTracks, "\(most)")
+        // 翻页时左右两天的景都在：走出来的印子再多，也不把它们挤掉。
+        let both = try #require(Scene(.snow).place as? Snow)
+        (both.lens.rise, both.lens.along) = (0.35, both.lens.along + 0.5)
+        let scenery = both.shot.tracks.count
+        #expect(scenery > 100 && scenery + Snow.mostSteps < SnowPaint.mostTracks, "\(scenery)")
         scene.place.hush(true)
-        #expect(snow.shot.tracks.isEmpty && snow.shot.puffs.isEmpty)
+        let untrodden = try #require(Scene(.snow).place as? Snow)
+        #expect(snow.shot.tracks.count == untrodden.shot.tracks.count && snow.shot.puffs.isEmpty)
     }
 
     /// 和着色器里的一一对得上；单独一只的照片底下是透明的，影子不碰到边。

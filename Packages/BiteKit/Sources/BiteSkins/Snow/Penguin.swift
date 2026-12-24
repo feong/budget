@@ -85,6 +85,7 @@ struct Penguin: Dweller {
     var pad: Int?
     var outing = 0.0
     var bearing = 0.0
+    var peek = Wild.Peek()
     /// 上一截滑痕画到哪了；那里压得多深：刚落下浅，滑稳了才深。
     var trail: SIMD2<Double>?
     var pressed = 0.0

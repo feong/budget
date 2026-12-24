@@ -399,9 +399,9 @@ vertex Dent dent(uint corner [[vertex_id]], uint k [[instance_id]], constant Fie
     out.deep = (p.x > 0 ? t.deep : t.tail) * (1 - 0.75f * quiet(at + f.scroll, f));
     return out;
 }
-/// 往光那边的沿暗，对面的沿亮。
+/// 往光那边的沿暗，对面的沿亮，从这边到那边慢慢地变：坑底是圆的。
 fragment float4 pressed(Dent in [[stage_in]]) {
-    float r = length(in.o), side = dot(in.ground / max(length(in.ground), 1e-3f), normalize(SUN.xy));
+    float r = length(in.o), side = dot(in.ground / max(length(in.ground), 1e-3f), normalize(SUN.xy)) * smoothstep(0.0f, 0.75f, r);
     return float4(0, smoothstep(1.05f, 0.70f, r) * in.deep * (0.62f + 0.38f * side), in.deep * smoothstep(1.35f, 1.05f, r) * smoothstep(0.75f, 1.0f, r) * saturate(-side), 0);
 }
 

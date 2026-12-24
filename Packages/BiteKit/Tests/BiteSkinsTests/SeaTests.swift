@@ -178,7 +178,7 @@ import Testing
 
     /// 和着色器里的一一对得上；单独一只的照片四边是透明的，伞那里不是。
     @Test(arguments: [false, true]) func paintsPortraits(night: Bool) async throws {
-        #expect(MemoryLayout<SeaPaint.Deep>.stride == 56 && MemoryLayout<SeaPaint.Bell>.stride == 112 && MemoryLayout<SeaPaint.Puff>.stride == 16)
+        #expect(MemoryLayout<SeaPaint.Deep>.stride == 56 && MemoryLayout<SeaPaint.Bell>.stride == 112 && MemoryLayout<SeaPaint.Puff>.stride == 24)
         guard let device = MTLCreateSystemDefaultDevice() else { return }
         let paint = try #require(await SeaPaint.make(device)), wide = 65, high = 90
         let frame = CGRect(x: -32.5, y: -31, width: 65, height: 90)
