@@ -29,7 +29,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Iterable
+from typing import Callable, Iterable
 
 ASC_BASE = "https://api.appstoreconnect.apple.com"
 JWT_TTL_SECONDS = 19 * 60  # Apple rejects tokens that live 20 minutes or more.
@@ -222,34 +222,59 @@ def asc_get(url: str, token: str) -> dict:
     return payload
 
 
-def list_build_versions(token: str, app_id: str, marketing_version: str | None) -> list[str]:
-    query = {
-        "filter[app]": app_id,
-        "fields[builds]": "version",
-        "limit": "200",
-        "sort": "-version",
-    }
-    if marketing_version:
-        query["filter[preReleaseVersion.version]"] = marketing_version
-        query["filter[preReleaseVersion.platform]"] = "IOS"
-    url = f"{ASC_BASE}/v1/builds?{urllib.parse.urlencode(query)}"
-    versions: list[str] = []
+def list_attribute(url: str, token: str, name: str, get: Callable[[str, str], dict]) -> list[str]:
+    """Collect one attribute from every page of an App Store Connect list."""
+    values: list[str] = []
     pages = 0
     while url:
         pages += 1
         if pages > 50:
             die("App Store Connect API pagination exceeded 50 pages")
-        payload = asc_get(url, token)
+        payload = get(url, token)
         for item in payload.get("data") or []:
             if not isinstance(item, dict):
                 continue
             attrs = item.get("attributes") or {}
-            version = attrs.get("version")
-            if version is not None:
-                versions.append(str(version))
+            value = attrs.get(name)
+            if value is not None:
+                values.append(str(value))
         next_url = (payload.get("links") or {}).get("next")
         url = next_url if isinstance(next_url, str) and next_url else ""
-    return versions
+    return values
+
+
+def list_build_versions(
+    token: str,
+    app_id: str,
+    marketing_version: str | None,
+    get: Callable[[str, str], dict] = asc_get,
+) -> tuple[list[str], list[str]]:
+    """Build numbers Apple already has: (builds, uploads).
+
+    A new upload takes a few minutes to reach /v1/builds. Until then only buildUploads
+    lists it, and a run started in between would get the same number again. A failed upload
+    counts too; that only skips a number.
+    """
+    builds = {
+        "filter[app]": app_id,
+        "fields[builds]": "version",
+        "limit": "200",
+        "sort": "-version",
+    }
+    uploads = {
+        "fields[buildUploads]": "cfBundleVersion",
+        "limit": "200",
+    }
+    if marketing_version:
+        builds["filter[preReleaseVersion.version]"] = marketing_version
+        builds["filter[preReleaseVersion.platform]"] = "IOS"
+        uploads["filter[cfBundleShortVersionString]"] = marketing_version
+        uploads["filter[platform]"] = "IOS"
+    app_path = f"/v1/apps/{urllib.parse.quote(app_id, safe='')}/buildUploads"
+    return (
+        list_attribute(f"{ASC_BASE}/v1/builds?{urllib.parse.urlencode(builds)}", token, "version", get),
+        list_attribute(f"{ASC_BASE}{app_path}?{urllib.parse.urlencode(uploads)}", token, "cfBundleVersion", get),
+    )
 
 
 def resolve_next(fallback: int) -> str:
@@ -261,12 +286,10 @@ def resolve_next(fallback: int) -> str:
         die("APP_STORE_CONNECT_AUTH_KEY_PATH does not point to a readable file")
     marketing = os.environ.get("MARKETING_VERSION", "").strip() or None
     token = make_jwt(key_id, issuer_id, key_path)
-    versions = list_build_versions(token, app_id, marketing)
-    if marketing:
-        log(f"found {len(versions)} App Store Connect build(s) for marketing version {marketing}")
-    else:
-        log(f"found {len(versions)} App Store Connect build(s)")
-    nxt = next_build_number(versions, fallback)
+    builds, uploads = list_build_versions(token, app_id, marketing)
+    scope = f" for marketing version {marketing}" if marketing else ""
+    log(f"found {len(builds)} build(s) and {len(uploads)} upload(s) on App Store Connect{scope}")
+    nxt = next_build_number(builds + uploads, fallback)
     log(f"next CFBundleVersion is {nxt} (fallback {fallback})")
     return nxt
 
@@ -329,6 +352,22 @@ def self_test() -> None:
         die("self-test failed: dotted CFBundleVersion should increment")
     if parse_build_version("nope") is not None:
         die("self-test failed: non-numeric versions must be ignored")
+
+    # 8 has just been uploaded and is not in /v1/builds yet; 7 sits on the second page.
+    pages = {
+        "/v1/builds": {"data": [{"attributes": {"version": "6"}}], "links": {"next": f"{ASC_BASE}/page2"}},
+        "/page2": {"data": [{"attributes": {"version": "7"}}]},
+        "/v1/apps/42/buildUploads": {
+            "data": [{"attributes": {"cfBundleVersion": "7"}}, {"attributes": {"cfBundleVersion": "8"}}]
+        },
+    }
+    builds, uploads = list_build_versions(
+        "token", "42", "1.0.0", get=lambda url, _: pages[urllib.parse.urlsplit(url).path]
+    )
+    if (builds, uploads) != (["6", "7"], ["7", "8"]):
+        die("self-test failed: builds and uploads should both be read, on every page")
+    if next_build_number(builds + uploads, 1) != "9":
+        die("self-test failed: an upload still being processed should count")
 
     der = jose_to_der_ecdsa(bytes(range(64)))
     if der_ecdsa_to_jose(der) != bytes(range(64)):
