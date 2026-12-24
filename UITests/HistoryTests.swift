@@ -243,8 +243,20 @@ final class HistoryTests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         if count > 0 { field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: count)) }
         field.typeText(text)
-        app.alerts.buttons[button].tap()
+        let confirm = app.alerts.buttons[button]
+        waitToStop(confirm)
+        confirm.tap()
         XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 5))
+    }
+
+    /// 敲完字软键盘有时先收起、不到一秒又弹回来，弹窗跟着上下挪，马上点会点在按钮旁边。
+    /// 收起时 `app.keyboards` 照样数得到，只能看按钮自己：停在一个地方够久了才算停稳。
+    private func waitToStop(_ element: XCUIElement) {
+        var frame = element.frame, since = Date()
+        while Date().timeIntervalSince(since) < 1.5 {
+            let now = element.frame
+            if now != frame { (frame, since) = (now, Date()) }
+        }
     }
 
     /// 和设置一样，往右拖回到存放处；从一行上开始拖不会把它展开。设置照常进得去，两页不混。
