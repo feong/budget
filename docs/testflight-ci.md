@@ -22,7 +22,7 @@
 1. 打开 GitHub 的 **Actions** 页，选 **TestFlight**。
 2. 点 **Run workflow**。
 3. 按需填写：
-   - `build_number`：可空。空则向 App Store Connect 查询已有构建，取 `max(最新构建号 + 1, project.yml 里的 CURRENT_PROJECT_VERSION)`。
+   - `build_number`：可空。空则向 App Store Connect 查询已有构建（刚上传、还在处理的也算），取 `max(最新构建号 + 1, project.yml 里的 CURRENT_PROJECT_VERSION)`。
    - `marketing_version`：可空。空则用 `project.yml` 的 `MARKETING_VERSION`。
    - `upload`：默认开启。开启时把包装到 App Store Connect，交给 TestFlight 处理；关掉则只在 runner 上 archive / export，不上传。
 4. 确认运行。同一时间只会跑一个 TestFlight 任务，进行中的不会被新的一次取消。
@@ -33,14 +33,16 @@
 scripts/archive-testflight.sh --check
 ```
 
-再 archive（需要本机已有 `Config/Local.xcconfig` 和上述 API Key 环境变量）：
+再 archive。需要本机已有 `Config/Local.xcconfig`，并设好环境变量 `APP_STORE_CONNECT_KEY_ID`、`APP_STORE_CONNECT_ISSUER_ID` 和 `APP_STORE_CONNECT_AUTH_KEY_PATH`（`.p8` 文件的绝对路径）：
 
 ```sh
 scripts/archive-testflight.sh
 scripts/archive-testflight.sh --upload
 ```
 
-`LeaveABite` 和 `LeaveABiteWidgets` 共用同一个 marketing version 和 build number。Archive 时不签名，导出时再用 Automatic signing 和 App Store Connect API Key 重签，这样 App Group（`group.$(BUNDLE_PREFIX).leaveabite`，也就是 `group.$(APP_BUNDLE_ID)`）会留在 App 和小组件上。
+`--upload` 和工作流一样会先查下一个构建号，所以还要设 `APP_STORE_CONNECT_APP_ID`；也可以用 `CURRENT_PROJECT_VERSION` 自己指定。不上传时用 `project.yml` 里的构建号。
+
+`LeaveABite` 和 `LeaveABiteWidgets` 共用同一个 marketing version 和 build number。Archive 时不签名。导出只认 archive 里的签名带着的 entitlements，所以脚本先给小组件和 App 补一个 ad-hoc 签名，把 App Group（`group.$(BUNDLE_PREFIX).leaveabite`，也就是 `group.$(APP_BUNDLE_ID)`）写进去，导出时再用 Automatic signing 和 App Store Connect API Key 重签。
 
 ## 为什么用 GitHub 托管 runner，而不用 self-hosted
 

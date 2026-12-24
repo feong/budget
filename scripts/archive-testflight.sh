@@ -16,7 +16,8 @@
 #
 # Optional:
 #   MARKETING_VERSION              default: project.yml
-#   CURRENT_PROJECT_VERSION        default: project.yml
+#   CURRENT_PROJECT_VERSION        default: project.yml. With --upload the default is the next
+#                                  free number, which needs APP_STORE_CONNECT_APP_ID
 #   BUNDLE_PREFIX                  default: Local.xcconfig / Shared.xcconfig
 set -euo pipefail
 
@@ -27,7 +28,7 @@ UPLOAD=0
 CHECK=0
 
 usage() {
-  sed -n '2,20p' "$0"
+  sed -n '2,21p' "$0"
 }
 
 while [ $# -gt 0 ]; do
@@ -169,20 +170,18 @@ print("\n".join(groups))
 PY
 }
 
-find_xcent() {
-  local bundle="$1"
-  local candidate
-  for candidate in \
-    "$bundle/archived-expanded-entitlements.xcent" \
-    "$bundle.xcent" \
-    "$(dirname "$bundle")/$(basename "$bundle").xcent"
-  do
-    if [ -f "$candidate" ]; then
-      printf '%s' "$candidate"
-      return 0
-    fi
-  done
-  return 1
+# -exportArchive takes entitlements only from the signature already in the archive, and this
+# archive is unsigned. An ad-hoc signature carries them in; the export replaces it with the real one.
+sign_with_entitlements() {
+  local bundle="$1" source="$2"
+  local expanded
+  expanded="$ROOT/build/$(basename "$source")"
+  sed "s/[$](APP_GROUP)/$EXPECTED_GROUP/g" "$source" >"$expanded"
+  if grep -q '[$](' "$expanded"; then
+    echo "$source uses a build setting that sign_with_entitlements does not fill in." >&2
+    return 1
+  fi
+  codesign --force --sign - --entitlements "$expanded" "$bundle"
 }
 
 assert_group() {
@@ -197,6 +196,17 @@ assert_group() {
   fi
   if printf '%s\n' "$groups" | grep -q '\$('; then
     echo "$label still has an unexpanded App Group variable." >&2
+    return 1
+  fi
+}
+
+# The App Group the app and widget open at run time: Intents/ reads it from this Info.plist key.
+assert_info_group() {
+  local plist="$1" expected="$2" label="$3"
+  local got
+  got="$(/usr/libexec/PlistBuddy -c 'Print :AppGroup' "$plist")"
+  if [ "$got" != "$expected" ]; then
+    echo "$label opens App Group $got, expected $expected." >&2
     return 1
   fi
 }
@@ -253,6 +263,7 @@ run_export() {
 TEAM="$(resolve_team)"
 PREFIX="$(resolve_prefix)"
 MARKETING_VERSION="${MARKETING_VERSION:-$(yml_get MARKETING_VERSION)}"
+BUILD_GIVEN="${CURRENT_PROJECT_VERSION:-}"
 CURRENT_PROJECT_VERSION="${CURRENT_PROJECT_VERSION:-$(yml_get CURRENT_PROJECT_VERSION)}"
 EXPECTED_GROUP=""
 if [ -n "$PREFIX" ]; then
@@ -319,6 +330,11 @@ if [ "$CHECK" -eq 1 ]; then
     status_line "APP_STORE_CONNECT_AUTH_KEY_PATH" 0 "path missing or file not found"
     READY=0
   fi
+  if [ -n "${APP_STORE_CONNECT_APP_ID:-}" ]; then
+    status_line "APP_STORE_CONNECT_APP_ID" 1 "set"
+  else
+    status_line "APP_STORE_CONNECT_APP_ID" 0 "only --upload needs it, to look up the next build number"
+  fi
   if check_source_entitlements; then
     status_line "App Group entitlements" 1 "\$(APP_GROUP) / group.\$(BUNDLE_PREFIX).leaveabite"
   else
@@ -364,11 +380,21 @@ if [ ! -f "$APP_STORE_CONNECT_AUTH_KEY_PATH" ]; then
   echo "APP_STORE_CONNECT_AUTH_KEY_PATH does not point to a file." >&2
   exit 1
 fi
+if [ "$UPLOAD" -eq 1 ] && [ -z "$BUILD_GIVEN" ] && [ -z "${APP_STORE_CONNECT_APP_ID:-}" ]; then
+  echo "Set APP_STORE_CONNECT_APP_ID so --upload can look up the next build number, or set CURRENT_PROJECT_VERSION." >&2
+  exit 1
+fi
 
 check_source_entitlements
 
+# Apple refuses a build number it already has, and the one in project.yml stays the same.
+if [ "$UPLOAD" -eq 1 ] && [ -z "$BUILD_GIVEN" ]; then
+  log "Looking up the next build number…"
+  CURRENT_PROJECT_VERSION="$(MARKETING_VERSION="$MARKETING_VERSION" \
+    python3 scripts/next-testflight-build.py --fallback "$CURRENT_PROJECT_VERSION")"
+fi
+
 export APP_STORE_TEAM="$TEAM"
-export BUNDLE_PREFIX="$PREFIX"
 
 log "Generating Xcode project…"
 xcodegen generate >/dev/null
@@ -386,8 +412,8 @@ rm -rf "$ARCHIVE_PATH" "$EXPORT_DIR" "$UPLOAD_DIR"
 
 log "Archiving LeaveABite $MARKETING_VERSION ($CURRENT_PROJECT_VERSION) unsigned…"
 # Unsigned archive: do not pass CODE_SIGN_IDENTITY. A global identity breaks the
-# local SwiftPM package BiteKit. Entitlements stay in the target settings and
-# are re-applied when -exportArchive signs with the App Store Connect API key.
+# local SwiftPM package BiteKit. sign_with_entitlements adds the entitlements below.
+# BUNDLE_PREFIX has to be on the command line: the xcconfig files win over the environment.
 if ! xcodebuild archive \
   -project LeaveABite.xcodeproj \
   -scheme LeaveABite \
@@ -397,6 +423,7 @@ if ! xcodebuild archive \
   -derivedDataPath "$ROOT/build/DerivedData-archive" \
   MARKETING_VERSION="$MARKETING_VERSION" \
   CURRENT_PROJECT_VERSION="$CURRENT_PROJECT_VERSION" \
+  BUNDLE_PREFIX="$PREFIX" \
   CODE_SIGNING_ALLOWED=NO \
   CODE_SIGNING_REQUIRED=NO \
   >"$ARCHIVE_LOG" 2>&1
@@ -416,16 +443,13 @@ fi
 assert_versions "$APP_ARCHIVE/Info.plist" "$MARKETING_VERSION" "$CURRENT_PROJECT_VERSION" "LeaveABite archive"
 assert_versions "$WIDGET_ARCHIVE/Info.plist" "$MARKETING_VERSION" "$CURRENT_PROJECT_VERSION" "LeaveABiteWidgets archive"
 
-if APP_XCENT="$(find_xcent "$APP_ARCHIVE")"; then
-  assert_group "$APP_XCENT" "$EXPECTED_GROUP" "LeaveABite archive"
-else
-  log "Unsigned archive has no expanded entitlements file for LeaveABite; will verify after export re-signing."
-fi
-if WIDGET_XCENT="$(find_xcent "$WIDGET_ARCHIVE")"; then
-  assert_group "$WIDGET_XCENT" "$EXPECTED_GROUP" "LeaveABiteWidgets archive"
-else
-  log "Unsigned archive has no expanded entitlements file for LeaveABiteWidgets; will verify after export re-signing."
-fi
+assert_info_group "$APP_ARCHIVE/Info.plist" "$EXPECTED_GROUP" "LeaveABite archive"
+assert_info_group "$WIDGET_ARCHIVE/Info.plist" "$EXPECTED_GROUP" "LeaveABiteWidgets archive"
+
+log "Adding entitlements to the unsigned archive…"
+# The widget goes first: signing the app seals what is inside it.
+sign_with_entitlements "$WIDGET_ARCHIVE" Widgets/Widgets.entitlements
+sign_with_entitlements "$APP_ARCHIVE" App/App.entitlements
 
 log "Exporting signed IPA…"
 run_export export "$EXPORT_DIR" "$EXPORT_LOG"
