@@ -367,18 +367,19 @@ let now = Date(timeIntervalSince1970: 1_797_000_000)
         }
         // 加了新皮肤却没让它一起轮（`SkinChoice.eras`），这里会少一种。
         #expect(seen.count == SkinID.allCases.count)
-        #expect(seen.values.min()! > 200)
+        #expect(seen.values.min()! > 140)
     }
 
     /// 换版本后同一天的皮肤不能变，否则 App 和还没刷新的小组件会对不上。
     @Test func dailySkinIsStable() {
         let week = (0..<6).map { SkinChoice.daily.skin(on: Day(2026, 12, 16) + $0).rawValue }
         #expect(week == ["pomegranate", "blueberry", "orange", "strawberry", "cash", "strawberry"])
-        // 12 月 24 日起多了三种，九天一轮。之前的日子不变。
-        let later = (0..<9).map { SkinChoice.daily.skin(on: Day(2026, 12, 24) + $0).rawValue }
-        #expect(later == ["koi", "sheep", "strawberry", "chocolate", "blueberry", "flower", "cash", "pomegranate", "orange"])
-        #expect(Set(later).count == 9)
-        #expect(SkinChoice.daily.skin(on: Day(2026, 12, 23)) != SkinChoice.daily.skin(on: Day(2026, 12, 24)))
+        // 12 月 24 日多了三种，第二天又多了三种，十二天一轮。之前的日子不变。
+        #expect(SkinChoice.daily.skin(on: Day(2026, 12, 24)) == .koi)
+        let later = (0..<12).map { SkinChoice.daily.skin(on: Day(2026, 12, 25) + $0).rawValue }
+        #expect(later == ["penguin", "cash", "strawberry", "jellyfish", "sheep", "koi", "blueberry", "orange", "chocolate", "pomegranate", "flower", "balloon"])
+        #expect(Set(later).count == 12)
+        for day in [Day(2026, 12, 24), Day(2026, 12, 25)] { #expect(SkinChoice.daily.skin(on: day - 1) != SkinChoice.daily.skin(on: day)) }
         #expect(SkinChoice.fixed(.cash).skin(on: Day(2026, 12, 16)) == .cash)
     }
 }

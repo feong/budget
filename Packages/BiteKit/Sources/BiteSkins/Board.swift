@@ -26,7 +26,7 @@ public struct Board: View {
 
     /// `closed`：还没轮到这一天，盖着（整个的橘子、合上的皮夹、夜里的羊）。变成 false 时打开，变回 true 时盖回去。
     /// `stow`：零点结算时，剩下的几份收进存放处。
-    /// `bare`：只画盖子。东西在别处画着（锦鲤、小羊在整块屏幕里到处走，见 `Habitat`）。
+    /// `bare`：只画盖子。东西在别处画着（没有容器的几种在整块屏幕里到处走，见 `Habitat`）。
     public init(skin: any Skin, count: Int, spent: Set<Int>, held: Set<Int> = [], size: CGFloat, closed: Bool = false, stow: Stow? = nil,
                 bare: Bool = false) {
         self.skin = skin
@@ -57,7 +57,7 @@ public struct Board: View {
             }
             // 锦鲤盖着的那天，鱼都躲在荷叶底下看不见，不画：不然会从叶子边上露出头尾，小组件也省一份内存。
             ForEach(bare || skin.wild == .water && open == 0 ? 0..<0 : 0..<count, id: \.self) { index in
-                let piece = (open < 0.5 ? skin.asleep(index, of: count) : nil) ?? skin.piece(index, of: count)
+                let piece = ((open < 0.5 ? skin.asleep(index, of: count) : nil) ?? skin.piece(index, of: count)).lit(skin, scheme)
                 PhotoView(photo: piece)
                     .modifier(Departure(
                         gone: spent.contains(index),
@@ -459,7 +459,7 @@ private struct Daylight: ViewModifier, Animatable {
         var light = day
         if let night {
             light = night + (day - night) * p
-            if warm { light += SIMD3(0.10, 0.02, -0.10) * sin(p * .pi) }
+            if warm, night != day { light += SIMD3(0.10, 0.02, -0.10) * sin(p * .pi) }
         }
         return content.colorMultiply(Color(.sRGB, red: light.x, green: light.y, blue: light.z))
     }

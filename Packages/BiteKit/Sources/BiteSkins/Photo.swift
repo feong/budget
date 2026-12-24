@@ -35,6 +35,14 @@ package struct Cell: Hashable, Sendable {
         self.dim = dim
         self.part = part
     }
+
+    /// 夜里自己亮着的皮肤（`Skin.glows`），深色模式下换成夜里拍的那张。
+    package func lit(_ skin: any Skin, _ scheme: ColorScheme) -> Cell {
+        guard skin.glows, scheme == .dark else { return self }
+        var cell = self
+        cell.file += "-dark"
+        return cell
+    }
 }
 
 /// 一张照片，和它在画布上占的位置。照片都由 `SkinStudio` 照着这里的名字和大小拍好，放在 Resources 里。
@@ -74,6 +82,13 @@ public struct Photo: Hashable, Sendable {
                    width: rect.width / zoom, height: rect.height / zoom)
         }
         return Photo(cell, of: grown(subject), frame: grown(frame))
+    }
+
+    /// 见 `Cell.lit`。
+    package func lit(_ skin: any Skin, _ scheme: ColorScheme) -> Photo {
+        var photo = self
+        photo.cell = cell.lit(skin, scheme)
+        return photo
     }
 
     /// 挪到别处。
@@ -147,9 +162,10 @@ package enum Darkroom {
         // NSCache 本身可以在几个线程里同时用。
         private let photos = NSCache<NSString, CGImage>()
 
-        /// 小组件里用时只记得住最近几张：系统给它的内存很少，「每天随机」时时间线上几天的皮肤各不相同，全留着就超了。
+        /// 小组件里用时只记得住最近几张：系统给它的内存很少（一般说是 30 MB），「每天随机」时时间线上几天的皮肤各不相同，
+        /// 全留着就超了。留 6 MB 的话，轮到热气球、企鹅、水母的那几天最高到 29 MB，留 4.5 MB 是 26–27 MB。
         init(widget: Bool) {
-            if widget { photos.totalCostLimit = 6_000_000 }
+            if widget { photos.totalCostLimit = 4_500_000 }
         }
 
         subscript(key: NSString) -> CGImage? {
@@ -385,13 +401,13 @@ package enum Darkroom {
 
 public extension Skins {
     /// 先把一种皮肤要用的照片读好，等画面用到时就不会卡一下。`store`：连存放处的一起读。`covers`：连还没轮到的日子盖着的一起读。
-    /// `board`：板子上的几份也读。App 里自己动的鱼和羊不用照片，正用着它们时不读。几个文件同时读。
+    /// `board`：板子上的几份也读。App 里自己动的（`Skin.wild`）不用照片，正用着它们时不读。几个文件同时读。
     static func load(_ skin: any Skin, counts: [Int], scheme: ColorScheme, store: Bool, covers: Bool = false, board: Bool = true) {
-        var cells = store ? skin.store.photos.map(\.cell) + [skin.token(0)] : [], layers: [Cell] = []
+        var cells = store ? skin.store.photos.map(\.cell) + [skin.token(0).lit(skin, scheme)] : [], layers: [Cell] = []
         if store, skin.wild == .water { cells.append(Lilies.photo.cell) }
         if board, let scene = skin.scene(scheme) { cells.append(scene.cell) }
         for count in Set(counts) where Board.counts.contains(count) {
-            if board { cells += [skin.back(count: count, scheme: scheme), skin.piece(0, of: count), skin.front(count: count)].compactMap { $0?.cell } }
+            if board { cells += [skin.back(count: count, scheme: scheme), skin.piece(0, of: count).lit(skin, scheme), skin.front(count: count)].compactMap { $0?.cell } }
             if covers, let cover = skin.cover(count: count, scheme: scheme) {
                 cells += [cover.photo?.cell].compactMap { $0 }
                 layers += cover.layers
@@ -415,7 +431,7 @@ public extension Skins {
             // 鱼朝哪边影子都在右下方，也分开画。
             let parts = variants.flatMap { [skin.token($0, part: .bare), skin.token($0, part: skin.shade.part)] }
             DispatchQueue.concurrentPerform(iterations: parts.count) { _ = Darkroom.photo(parts[$0]) }
-        case .meadow, .safe:
+        case .open, .safe:
             break
         }
     }

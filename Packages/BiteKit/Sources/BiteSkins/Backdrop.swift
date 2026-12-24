@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// 垫在板子底下、铺满整块的背景：皮肤的底色；没有容器的皮肤是一片不动的水、一片不动的草地。
-/// 小组件、换样子的卡片用。App 里的水和草地是活的（`Habitat`），不用它。
+/// 垫在板子底下、铺满整块的背景：皮肤的底色；没有容器的皮肤是一片不动的水、草地、天、雪地、海。
+/// 小组件、换样子的卡片用。App 里的那片是活的（`Habitat`），不用它。
 public struct Backdrop: View {
     var skin: any Skin
     var detail: Double

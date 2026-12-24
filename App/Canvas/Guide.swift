@@ -52,7 +52,7 @@ struct GuideWords: View {
     private var hint: Text {
         switch lesson {
         case .spend: Text("guide.spend.hint")
-        // 板子上点空出来的地方就放回；钞票、锦鲤、小羊没有空位可点，只能靠数字右边的按钮。
+        // 板子上点空出来的地方就放回；钞票和没有容器的几种没有空位可点，只能靠数字右边的按钮。
         case .putBack where skin.wild == nil && !skin.drawsUp: Text("guide.putBack.gap")
         case .putBack:
             Text("guide.putBack.button \(Image(systemName: "arrow.uturn.backward"))")

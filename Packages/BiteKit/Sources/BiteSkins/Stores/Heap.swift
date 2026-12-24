@@ -120,21 +120,21 @@ struct Heap: View, Equatable {
     static let bend: CGFloat = 46
 
     /// 最多装几份：一份 `size` 那么大时装得下几份。玻璃罐 61 份，保险柜 28 捆。
-    /// 水里、草地上的一群只画在架子上，12 条、12 只，再多就密成一团了。
+    /// 水里、敞着的一群只画在架子上，12 条、12 只，再多就密成一团了。
     static func capacity(_ kind: StoreKind) -> Int {
         switch kind {
         case .jar: Int(jar.width * jar.height / (size * size * 0.36) * 0.83)
-        case .water, .meadow: school.columns * school.rows
+        case .water, .open: school.columns * school.rows
         case .safe: shelf.columns * shelf.layers
         }
     }
 
     /// 这种皮肤的一份在存放处里画多大。罐子里隔开的距离都一样，瘦长的（橘子瓣）挨得更近、画得大一点，才不显得空。
-    /// 水里、草地上的一群没有东西围着，在架子上小小一团，画大些才看得清。
+    /// 水里、敞着的一群没有东西围着，在架子上小小一团，画大些才看得清。
     static func size(of skin: any Skin) -> CGFloat {
         switch skin.store {
         case .jar: size * 0.6 / skin.snug
-        case .water, .meadow: size * 1.5
+        case .water, .open: size * 1.5
         case .safe: size
         }
     }
@@ -186,11 +186,11 @@ struct Heap: View, Equatable {
         }
     }
 
-    /// 从哪里落进去，存放处自己坐标里的高度：罐口、保险柜门的上沿。水里、草地上没有入口。
+    /// 从哪里落进去，存放处自己坐标里的高度：罐口、保险柜门的上沿。水里、敞着的没有入口。
     static func mouth(_ kind: StoreKind) -> CGFloat {
         switch kind {
         case .jar: 70
-        case .water, .meadow: 0
+        case .water, .open: 0
         case .safe: 96
         }
     }
@@ -232,7 +232,7 @@ struct Heap: View, Equatable {
         let places = switch skin.store {
         case .jar: tumbled(count, size: size(of: skin))
         case .water: around(count, size: size(of: skin), turning: true)
-        case .meadow: around(count, size: size(of: skin), turning: false)
+        case .open: around(count, size: size(of: skin), turning: false)
         case .safe: stacked(count)
         }
         known[skin.id, default: [:]][count] = places

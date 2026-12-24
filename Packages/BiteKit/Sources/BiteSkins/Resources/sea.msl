@@ -1,0 +1,303 @@
+// 水母的那片海（`Sea`）：海水、照下来的光、浮着的细粒、夜里的光晕、触手、口腕、伞、手指点出来的气泡。一遍画完，从远到近。前面接着 `wild.msl`。
+// 水母身上的长度按伞的半径算，原点在伞口正中，y 往伞顶。
+
+struct Deep {
+    float2 size;
+    /// 镜头走了多远。
+    float2 scroll;
+    /// 镜头左右的两天各有多黑（还没轮到），从左边那天往右边那天走了几成，左边那天的左边在屏幕上哪里。
+    float2 dusk;
+    float turned, first;
+    /// 减弱动态效果时两页叠着换：到存放处几成。平时是 -1。
+    float fold;
+    float time;
+    /// 0 是白天，1 是夜里。
+    float night;
+    /// 今天那一页多高：水的深浅照它分。
+    float tall;
+    /// 照片：只有水母，底下透明，夜里的光晕收在伞心外面多远以内（几个半径）。平时是 0。
+    float bare;
+    /// 一点几个像素。
+    float fine;
+};
+
+/// 触手拖着的那条线分几节，伸直了多长。和 `Jelly.knots`、`Jelly.long` 一样。
+constant int KNOTS = 8;
+constant float LONG = 4.1f;
+
+struct Bell {
+    /// 伞口正中在屏幕上哪里，伞的半径几点，伞顶往右歪多少。
+    float2 at;
+    float size, turn;
+    /// 收紧几成，亮几成。
+    float pulse, lit;
+    float seen, odd;
+    /// 触手拖着的那条线，一节一节离伞口正中多远，点。
+    float2 tail[KNOTS];
+    /// 猛地亮一下还剩几成；游得多快，触手拉得多直。
+    float flash, taut;
+    int look, pad;
+};
+
+/// 手指点出来的一串气泡。
+struct Puff { float2 at; float age, size; };
+
+static float4 placed(float2 at, constant Deep &f) { return float4(at.x / f.size.x * 2 - 1, 1 - at.y / f.size.y * 2, 0, 1); }
+static float duskAt(float2 at, constant Deep &f) {
+    return mix(f.dusk.x, f.dusk.y, seam((at.x - f.first) / f.size.x, f.turned)) * (f.fold < 0 ? 1 : 1 - f.fold);
+}
+
+// MARK: 海水
+
+/// `y` 从今天那一页的顶上量起，存放处接在下面：越往下越深。
+static float3 seaAt(float y, constant Deep &f) {
+    const float stops[5] = { 0, 0.343f * f.tall, 0.80f * f.tall, 1.316f * f.tall, 2.0f * f.tall };
+    const float3 day[5] = { hex(0xF5F2FE), hex(0xE2E6FC), hex(0xCCD4F9), hex(0xB4C0F2), hex(0x9FAEEA) };
+    const float3 dark[5] = { hex(0x1B1547), hex(0x130F38), hex(0x0D0B2A), hex(0x090820), hex(0x060617) };
+    return mix(ramp(y, stops, day), ramp(y, stops, dark), f.night);
+}
+static float deepAt(float y, constant Deep &f) { return y + (f.fold < 0 ? f.scroll.y : f.fold * f.tall); }
+
+constant float MESH = 4;
+struct Water { float4 position [[position]]; float3 color; };
+/// 深浅、光都变得很慢，隔 4 点算一次。
+vertex Water water(uint id [[vertex_id]], uint row [[instance_id]], constant Deep &f [[buffer(0)]]) {
+    float2 at = float2(id >> 1, row + (id & 1)) * MESH;
+    float deep = deepAt(at.y, f), dusk = duskAt(at, f), t = f.time * 0.5236f;
+    float3 c = seaAt(deep, f);
+    // 上面照下来的几道光，慢慢地晃。
+    float2 o = at - float2(120, -420);
+    float angle = atan2(o.x, o.y) + f.scroll.x * 0.0004f;
+    float beam = noise2(float2(angle * 15 + 0.35f * sin(t), 3.1f + f.time * 0.045f)) * 0.6f + noise2(float2(angle * 34 - 0.5f * sin(t + 1), 9.7f + f.time * 0.06f)) * 0.4f;
+    float shine = smoothstep(0.42f, 0.86f, beam) * exp(-max(deep, 0.0f) / (0.71f * f.tall)) * (1 - 0.8f * dusk);
+    c += shine * mix(float3(0.16f, 0.12f, 0.10f), float3(0.050f, 0.040f, 0.120f), f.night);
+    // 还没轮到的那天，天没亮，水又深又暗。
+    c *= mix(float3(1), mix(float3(0.62f, 0.68f, 0.84f), float3(0.46f, 0.48f, 0.62f), f.night), dusk);
+    return { placed(at, f), shown(c) };
+}
+fragment float4 tide(Water in [[stage_in]]) { return float4(in.color + dither(in.position.xy), 1); }
+
+// MARK: 细粒、气泡
+
+struct Mote { float4 position [[position]]; float2 p; float size [[flat]], seen [[flat]]; };
+/// 水里浮着的细粒，三层，慢慢往上飘。
+vertex Mote mote(uint corner [[vertex_id]], uint id [[instance_id]], constant Deep &f [[buffer(0)]]) {
+    int k = id % 3, n = id / 3;
+    float wide = 60 + 30 * k;
+    int across = int(f.size.x / wide) + 3, down = int(f.size.y / wide) + 3;
+    Mote out = { float4(2, 2, 0, 1), 0, 0, 0 };
+    if (n >= across * down) return out;
+    float2 from = f.scroll * (0.6f + 0.2f * k) + float2(0, (3 + 2.5f * k) * f.time), cell = floor(from / wide) + float2(n % across, n / across) - float2(1, 0);
+    float odd = hash12(cell + 3 + 7 * k);
+    float2 at = (cell + hash22(cell + 5 * k)) * wide - from;
+    at.x += 7 * sin(f.time * 0.5f + at.y * 0.012f + odd * 40);
+    out.size = 0.55f + 0.7f * odd + 0.12f * k;
+    out.seen = mix(0.62f, 0.42f, f.night) * (0.35f + 0.65f * hash12(cell + 11)) * (0.65f + 0.35f * sin(f.time * 0.9f + odd * 90));
+    out.p = (float2(corner & 1, corner >> 1) * 2 - 1) * (out.size + 0.7f);
+    out.position = placed(at + out.p, f);
+    return out;
+}
+fragment float4 fleck(Mote in [[stage_in]], constant Deep &f [[buffer(0)]]) {
+    return float4(mix(float3(1), float3(0.62f, 0.66f, 1.0f), f.night), 1) * smoothstep(in.size + 0.35f, in.size * 0.2f, length(in.p)) * in.seen;
+}
+
+/// 手指点过的地方冒上来几个气泡。
+vertex Mote bubble(uint corner [[vertex_id]], uint id [[instance_id]], constant Deep &f [[buffer(0)]], constant Puff *puffs [[buffer(1)]]) {
+    Puff p = puffs[id / 7];
+    float k = id % 7, t = p.age - 0.045f * k;
+    float2 dice = hash22(float2(k * 3.7f + p.at.x * 0.13f, k * 1.9f + p.at.y * 0.17f));
+    Mote out = { float4(2, 2, 0, 1), 0, 0, 0 };
+    if (t <= 0) return out;
+    float2 at = p.at + (dice * 2 - 1) * float2(13, 9) * (1 - exp(-6 * t)) + float2(3.5f * sin(t * 7 + dice.x * 20) * min(t * 2, 1.0f), -(30 + 34 * dice.y) * t - 26 * t * t);
+    out.size = (1.5f + 2.9f * dice.x * dice.x) * p.size * (0.6f + 0.4f * smoothstep(0.0f, 0.2f, t));
+    out.seen = smoothstep(0.0f, 0.06f, t) * smoothstep(1.7f, 0.7f, t);
+    out.p = (float2(corner & 1, corner >> 1) * 2 - 1) * (out.size + 0.8f);
+    out.position = placed(at + out.p, f);
+    return out;
+}
+fragment float4 film(Mote in [[stage_in]], constant Deep &f [[buffer(0)]]) {
+    float r = length(in.p) / in.size, edge = 0.5f / in.size;
+    // 一圈薄边，左上角一点高光。
+    float ring = smoothstep(1 + edge, 1 - edge, r) * (0.16f + 0.62f * smoothstep(0.45f, 0.95f, r)), spark = smoothstep(0.34f, 0.10f, length(in.p / in.size - float2(-0.38f, -0.40f)));
+    return float4(mix(float3(1), float3(0.74f, 0.80f, 1), f.night), 1) * saturate(ring + 0.8f * spark) * in.seen * mix(0.9f, 0.6f, f.night);
+}
+
+// MARK: 颜色
+
+/// 伞、花纹、触手各是什么颜色，发出来的光是什么颜色。
+struct Dye { float3 bell, mark, arm, glow; };
+static Dye dye(int look, float lit, float night) {
+    const Dye day[6] = {
+        { hex(0xF4684E), hex(0xB92A2A), hex(0xE9553F), hex(0xFFC1A6) },   // 珊瑚
+        { hex(0xE7609F), hex(0xA01E66), hex(0xDB4C90), hex(0xFFC6DF) },   // 玫红
+        { hex(0x8A5FE0), hex(0x4B249C), hex(0x7B50D4), hex(0xDCCBFF) },   // 紫
+        { hex(0xF59A2C), hex(0xB4560B), hex(0xE88A20), hex(0xFFDFA6) },   // 琥珀
+        { hex(0x3F93E4), hex(0x134E9E), hex(0x3484D6), hex(0xC3E4FF) },   // 蓝
+        { hex(0x25A79C), hex(0x0A5E5A), hex(0x1E988F), hex(0xB9F0E4) },   // 青
+    };
+    const Dye dark[6] = {
+        { hex(0xFF7A5C), hex(0xFFC2A0), hex(0xFF8E6E), hex(0xFF6A48) },
+        { hex(0xF766B4), hex(0xFFC4E6), hex(0xF584C4), hex(0xF050A8) },
+        { hex(0x9A6CFF), hex(0xDCC8FF), hex(0xAE8CFF), hex(0x8456FF) },
+        { hex(0xFFA63E), hex(0xFFE0A8), hex(0xFFB860), hex(0xFF9226) },
+        { hex(0x4AA8FF), hex(0xBFE6FF), hex(0x74BEFF), hex(0x3A90FF) },
+        { hex(0xC8D4FF), hex(0xFFFFFF), hex(0xD6DEFF), hex(0x9AB0FF) },
+    };
+    Dye a = day[look % 6], b = dark[look % 6];
+    // 没亮的时候像一片薄玻璃，只透着一点点自己的颜色。
+    float off = 1 - saturate(lit);
+    a = { mix(a.bell, hex(0xB9C3E6), 0.84f * off), mix(a.mark, hex(0x8E9ACB), 0.80f * off), mix(a.arm, hex(0xA9B4DE), 0.84f * off), mix(a.glow, hex(0xE9EDFC), 0.90f * off) };
+    b = { mix(b.bell, hex(0x5A64B4), 0.86f * off), mix(b.mark, hex(0x7C86CC), 0.86f * off), mix(b.arm, hex(0x626CB8), 0.86f * off), mix(b.glow, hex(0x4A54A8), 0.86f * off) };
+    return { mix(a.bell, b.bell, night), mix(a.mark, b.mark, night), mix(a.arm, b.arm, night), mix(a.glow, b.glow, night) };
+}
+/// 夜里这会儿有多亮：收紧的时候亮一点，被点着了猛地一亮。没亮的只映着一点水光，看得见在哪。
+static float power(float lit, float pulse, float flash) { return lit * (0.90f + 0.18f * pulse) + 1.25f * flash; }
+static float gleam(const device Bell &b) { return max(power(b.lit, b.pulse, b.flash), 0.50f); }
+
+static float2 upward(float turn) { return float2(sin(turn), -cos(turn)); }
+
+// MARK: 光晕
+
+struct Halo { float4 position [[position]]; float2 q; float3 sea [[flat]], glow [[flat]]; float bare [[flat]]; };
+/// 夜里每只四周的一圈光。
+vertex Halo halo(uint corner [[vertex_id]], uint id [[instance_id]], constant Deep &f [[buffer(0)]], const device Bell *fleet [[buffer(1)]]) {
+    const device Bell &b = fleet[id];
+    Halo out;
+    out.q = (float2(corner & 1, corner >> 1) * 2 - 1) * 2.7f;
+    float2 at = b.at + upward(b.turn) * 0.25f * b.size;
+    out.position = placed(at + out.q * b.size, f);
+    out.sea = seaAt(deepAt(at.y, f), f);
+    float bright = power(b.lit, b.pulse, b.flash) * b.seen * f.night;
+    out.glow = dye(b.look, b.lit + b.flash, f.night).glow * 0.20f * bright;
+    out.bare = f.bare;
+    if (bright < 0.004f) out.position = float4(2, 2, 0, 1);
+    return out;
+}
+fragment float4 bloom(Halo in [[stage_in]]) {
+    float far = length(in.q), glow = exp(-far * far * 1.05f) * smoothstep(2.7f, 0.9f, far) * (in.bare > 0 ? smoothstep(in.bare, 0.55f * in.bare, far) : 1);
+    float3 under = shown(in.sea), light = max(shown(in.sea + glow * in.glow) - under, 0.0f);
+    // 照片底下是透明的，加不上去：换成薄薄盖一层，叠在海水上看着一样。
+    float thick = in.bare > 0 ? max3(light.r, light.g, light.b) : 0;
+    return float4(light + under * thick, thick);
+}
+
+// MARK: 触手、口腕
+
+/// 拖着的那条线上离伞口 `down` 个半径的一点，`way` 是往下走的方向。
+static float2 along(const device Bell &b, float down, thread float2 &way) {
+    float knot = b.size * LONG / (KNOTS - 1), x = clamp(down / LONG * (KNOTS - 1), 0.0f, KNOTS - 1.001f), t = fract(x);
+    int i = int(x);
+    float2 p1 = b.tail[i], p2 = b.tail[i + 1], p0 = i > 0 ? b.tail[i - 1] : upward(b.turn) * knot, p3 = i + 2 < KNOTS ? b.tail[i + 2] : p2 * 2 - p1;
+    float2 c1 = p2 - p0, c2 = 2 * p0 - 5 * p1 + 4 * p2 - p3, c3 = 3 * p1 - p0 - 3 * p2 + p3;
+    way = normalize(c1 + (2 * c2 + 3 * c3 * t) * t + float2(0, 1e-4f));
+    return 0.5f * (2 * p1 + (c1 + (c2 + c3 * t) * t) * t) + way * min(down, 0.0f) * b.size;
+}
+
+constant int THREADS = 18;
+/// 第 `n` 根触手离伞口 `down` 个半径的一点：从伞边上垂下来，跟着那条线走，一路轻轻地摆。游得快时都收拢，拉直。
+static float2 thread_(const device Bell &b, int n, float down, float time) {
+    float a = (n + 0.5f) / THREADS * PI, odd = hash11(n * 3.7f + b.odd * 11);
+    float wave = 0.19f * sin(down * (2.0f + 0.8f * odd) - time * 2.1f + odd * 6 + b.odd * 40) * smoothstep(0.0f, 1.6f, down) + 0.030f * down * down * sin(down * 0.9f - time * 1.05f + b.odd * 17 + odd * 1.6f);
+    float2 way, at = along(b, down, way);
+    float off = cos(a) * (1.02f - 0.20f * b.pulse) * 0.93f * (1 - (0.12f + 0.34f * b.taut) * smoothstep(0.0f, 2.0f, down)) + wave * (1 - 0.6f * b.taut);
+    return b.at + at + float2(way.y, -way.x) * off * b.size;
+}
+
+struct Thread { float4 position [[position]]; float across, seen; float3 tint [[flat]]; float wide, pixel [[flat]]; };
+vertex Thread strand(uint id [[vertex_id]], uint k [[instance_id]], constant Deep &f [[buffer(0)]], const device Bell *fleet [[buffer(1)]], constant int &links [[buffer(2)]]) {
+    const device Bell &b = fleet[k / THREADS];
+    int n = k % THREADS;
+    float len = 2.5f + 1.6f * hash11(n * 3.7f + b.odd * 11), u = float(id >> 1) / links, down = u * len;
+    float2 at = thread_(b, n, down, f.time), next = thread_(b, n, down + 0.06f, f.time), way = normalize(next - at + float2(0, 1e-4f));
+    Thread out;
+    out.pixel = 1 / f.fine;
+    float wide = mix(0.021f, 0.0075f, u) * b.size, drawn = max(wide, 0.5f * out.pixel) + out.pixel;
+    out.wide = wide;
+    out.across = (id & 1 ? 1 : -1) * drawn;
+    out.position = placed(at + float2(way.y, -way.x) * out.across, f);
+    float glow = gleam(b);
+    out.tint = shown(dye(b.look, b.lit + b.flash, f.night).arm * mix(1 + 0.25f * b.flash, 0.10f + 0.85f * glow, f.night));
+    // 后面的那几根淡一点。
+    out.seen = pow(1 - u, 0.8f) * smoothstep(-0.02f, 0.10f, down) * (sin((n + 0.5f) / THREADS * PI) > 0.2f ? 1.0f : 0.7f) * mix(0.66f, 0.66f, f.night) * mix(0.55f, 1.0f, saturate(b.lit + b.flash)) * b.seen;
+    return out;
+}
+fragment float4 string(Thread in [[stage_in]]) {
+    // 比一个像素还细的，照细了几成淡几成，不会断断续续。
+    float half_ = max(in.wide, 0.5f * in.pixel), cover = saturate((half_ - abs(in.across)) / in.pixel + 0.5f) * min(2 * in.wide / in.pixel, 1.0f);
+    return float4(in.tint, 1) * cover * in.seen;
+}
+
+constant int ARMS = 4;
+struct Frill { float4 position [[position]]; float across, down, u; float3 body [[flat]], hem [[flat]]; float seen [[flat]], odd [[flat]]; int n [[flat]]; };
+/// 中间四条带褶边的宽带子，从伞心里垂下来。
+vertex Frill arm(uint id [[vertex_id]], uint k [[instance_id]], constant Deep &f [[buffer(0)]], const device Bell *fleet [[buffer(1)]], constant int &links [[buffer(2)]]) {
+    const device Bell &b = fleet[k / ARMS];
+    Frill out;
+    out.n = k % ARMS;
+    float len = 1.9f + 0.5f * hash11(out.n + b.odd * 5), side = (out.n - 1.5f) * 0.15f;
+    out.u = float(id >> 1) / links;
+    out.down = out.u * len;
+    float2 way, at = along(b, out.down - 0.25f, way);
+    float off = side * (1 + 0.5f * out.u) + 0.13f * sin(out.down * 2.6f - f.time * 2.1f + out.n * 1.3f + b.odd * 40) * smoothstep(0.1f, 1.2f, out.down);
+    out.across = (id & 1 ? 1 : -1) * 0.19f;
+    out.position = placed(b.at + at + float2(way.y, -way.x) * (off + out.across) * b.size, f);
+    Dye d = dye(b.look, b.lit + b.flash, f.night);
+    float bright = mix(1.0f, 0.10f + 0.95f * gleam(b), f.night);
+    out.body = mix(d.arm, d.mark, 0.25f) * bright;
+    out.hem = mix(d.arm, d.mark, 0.60f) * bright;
+    out.seen = b.seen * mix(0.55f, 1.0f, saturate(b.lit + b.flash));
+    out.odd = b.odd;
+    return out;
+}
+fragment float4 lace(Frill in [[stage_in]], constant Deep &f [[buffer(0)]], texture2d<float> grain [[texture(0)]]) {
+    float ruff = grain.sample(tiled, float2(in.down * 9 - f.time * 0.6f, in.n * 5 + in.odd * 7) / 8).r;
+    float wide = 0.10f * (1 - 0.72f * in.u) * (0.75f + 0.5f * ruff + 0.16f * sin(in.down * 34 + in.n * 2)), off = abs(in.across);
+    float body = smoothstep(wide + 0.012f, wide - 0.03f, off), hem = smoothstep(wide - 0.055f, wide, off) * body;
+    float a = body * (mix(0.48f, 0.34f, f.night) + 0.36f * hem) * pow(1 - in.u, 0.6f) * smoothstep(0.02f, 0.36f, in.down) * in.seen;
+    return float4(shown(mix(in.body, in.hem, hem)) * a, a);
+}
+
+// MARK: 伞
+
+struct Dome { float4 position [[position]]; float2 q; uint id [[flat]]; };
+vertex Dome dome(uint corner [[vertex_id]], uint id [[instance_id]], constant Deep &f [[buffer(0)]], const device Bell *fleet [[buffer(1)]]) {
+    const device Bell &b = fleet[id];
+    Dome out;
+    out.q = float2(corner & 1 ? 1.14f : -1.14f, corner >> 1 ? 1.10f : -0.44f);
+    float2 up = upward(b.turn), right = float2(-up.y, up.x);
+    out.position = placed(b.at + (right * out.q.x + up * out.q.y) * b.size, f);
+    out.id = id;
+    return out;
+}
+/// 前后两层薄薄的膜，斜着看的边上最厚、最亮；从伞顶放射下来的条纹；伞边一圈小波浪，跟着收放翻动。
+fragment float4 bell(Dome in [[stage_in]], constant Deep &f [[buffer(0)]], const device Bell *fleet [[buffer(1)]]) {
+    const device Bell &b = fleet[in.id];
+    float2 q = in.q;
+    float night = f.night, wide = 1.02f - 0.20f * b.pulse, tall = 0.84f + 0.17f * b.pulse, lip = -0.10f - 0.10f * b.pulse, soft = max(0.012f, 0.6f / (f.fine * b.size));
+    float2 e = float2(q.x / wide, (q.y - lip) / tall);
+    float round_ = length(float2(e.x, max(e.y, 0.0f)));
+    // 朝着看的人的那半圈伞口，往下弯一点。
+    float brim = lip - 0.10f * (1 - e.x * e.x) - 0.030f * cos(asin(clamp(e.x, -1.0f, 1.0f)) * 16);
+    float in_ = smoothstep(1 + soft, 1 - soft, round_) * smoothstep(brim - soft, brim + soft, q.y);
+    if (in_ <= 0) return 0;
+    Dye d = dye(b.look, b.lit + b.flash, night);
+    float z = sqrt(saturate(1 - round_ * round_)), rim = pow(1 - z, 2.2f), up = saturate(e.y), low = saturate(1 - (q.y - brim) / 0.20f);
+    // 条纹绕着伞走一圈，靠边的挤得密，越往伞边越宽。
+    float belt = sqrt(max(1 - up * up, 1e-3f)), about = asin(clamp(e.x / belt, -1.0f, 1.0f)) + 0.35f * sin(b.odd * 57), theta = acos(up) / (PI / 2);
+    float part = abs(fract(about / (2 * PI) * 16) - 0.5f) * 2, blur = 0.10f + 0.16f * abs(e.x) + 0.8f * soft;
+    float ribs = smoothstep(blur, -blur, part - (0.06f + 0.50f * smoothstep(0.18f, 0.95f, theta))) * smoothstep(0.10f, 0.30f, theta) * (1 - 0.55f * smoothstep(0.80f, 1.0f, theta));
+    // 伞心里一团朦胧的芯，口腕从那里长出来。
+    float2 h = (e - float2(0, 0.26f)) * float2(1.9f, 2.6f), g = e - float2(0, 0.35f);
+    float heart = exp(-dot(h, h)), glow = exp(-dot(g, g) * 2.2f), bright = gleam(b);
+    // 高光在屏幕的左上角，伞歪了也不跟着歪。
+    float2 lamp = float2(-0.40f, 0.60f), spot = spun(lamp, b.turn);
+    float shine = 0.6f * smoothstep(0.34f, 0.0f, length((e - spot) * float2(1.0f, 1.3f))) + 0.5f * smoothstep(0.05f, 0.0f, abs(round_ - 0.90f)) * smoothstep(0.1f, 0.9f, dot(normalize(e + 1e-4f), normalize(spot))) * smoothstep(0.02f, 0.3f, e.y);
+    float3 skin = mix(d.bell, d.glow, 0.42f * glow);
+    float a = saturate(mix(0.60f, 0.52f, night) + mix(0.36f, 0.42f, night) * rim + 0.13f * ribs + 0.18f * low) * mix(0.62f, 1.0f, saturate(b.lit + b.flash));
+    float3 c = skin * mix(0.98f + 0.10f * up + 0.5f * b.flash, (0.30f + 1.32f * glow + 0.60f * rim) * bright + 0.045f, night);
+    c = mix(c, d.mark * mix(1.0f, 1.05f * bright + 0.05f, night), mix(0.50f, 0.46f, night) * ribs + mix(0.20f, 0.28f, night) * low);
+    c = mix(c, d.mark * mix(1.0f, 1.2f * bright + 0.05f, night), 0.34f * heart);
+    c += (shine * mix(0.42f, 0.16f * (0.4f + 0.6f * bright), night) + d.glow * rim * mix(0.05f, 0.10f * bright, night)) / max(a, 0.3f);
+    a *= in_ * b.seen;
+    return float4(shown(c) * a, a);
+}

@@ -2,7 +2,7 @@ import SwiftUI
 
 /// 存放处：水果进玻璃罐，钞票进保险柜。两种一样大，所以今天的画面底下露出的那一截位置不用跟着变。
 /// 存下的每一份都真的画出来，夹在后面和前面的照片中间。
-/// 鱼和羊没有东西装着：App 里存下的在整块屏幕里到处走（`Habitat`），这里只有几条、几只，架子上以前的月份用。
+/// 鱼、羊、热气球没有东西装着：App 里存下的在整块屏幕里到处走（`Habitat`），这里只有几条、几只，架子上以前的月份用。
 public struct StoreView: View {
     public static let size = CGSize(width: 280, height: 330)
 
@@ -42,7 +42,7 @@ public struct StoreView: View {
                     .rotationEffect(.degrees(open ? -9 : 0), anchor: Self.anchor(36, 62))
                     .offset(y: open ? -lift : 0)
                     .zIndex(open ? -1 : 1)
-            case .water, .meadow:
+            case .water, .open:
                 heap
             case .safe:
                 // 关门时拨盘转一整圈。
@@ -70,12 +70,12 @@ public struct StoreView: View {
 }
 
 extension StoreKind {
-    /// 三张照片。第一张在存下的东西后面，其余的挡在前面。水里、草地上没有。
+    /// 三张照片。第一张在存下的东西后面，其余的挡在前面。水里、敞着的没有。
     package var photos: [Photo] {
         switch self {
         case .jar:
             [photo("jar-back", -15, 30, 340, 325), photo("jar-front", 0, 30, 280, 300), photo("jar-lid", 25, 0, 230, 80)]
-        case .water, .meadow:
+        case .water, .open:
             []
         case .safe:
             [photo("safe-body", -25, 5, 360, 355), photo("safe-dial", 115, 35, 50, 50), photo("safe-door", 10, 75, 265, 230)]

@@ -9,10 +9,12 @@ public protocol Skin: Sendable {
     var id: SkinID { get }
     var palette: Palette { get }
     var store: StoreKind { get }
-    /// 没有容器，整块屏幕是一片活的地方，今天的几份和存下的都在里面自己动：锦鲤的水、小羊的草地。App 里它们在哪、点中了谁都归 `Habitat` 管，
+    /// 没有容器，整块屏幕是一片活的地方，今天的几份和存下的都在里面自己动：锦鲤的水、小羊的草地、热气球的天、企鹅的雪地、水母的海。App 里它们在哪、点中了谁都归 `Habitat` 管，
     /// 下面这些固定的位置只给不会动的地方用：小组件、换样子的卡片。nil 就是有容器。
     var wild: Wild.Kind? { get }
-    /// 不会动的地方，板子底下铺满的一张（一片水、一片草地），见 `Backdrop`。nil 就是只有底色。
+    /// 夜里自己从里面亮起来（热气球、水母）：深色模式下的一份是另外拍的，照片名字后面带 `-dark`，见 `Cell.lit`。别的都是同一张照片照着月光。
+    var glows: Bool { get }
+    /// 不会动的地方，板子底下铺满的一张（一片水、一片草地、一片天），见 `Backdrop`。nil 就是只有底色。
     func scene(_ scheme: ColorScheme) -> Photo?
 
     /// 每一份的中心。数组长度必须等于 `count`。
@@ -31,9 +33,9 @@ public protocol Skin: Sendable {
 
     /// 一份，连同它落在下面的影子。
     func piece(_ index: Int, of count: Int) -> Photo
-    /// 还没轮到的那天，这一份是什么样子：羊趴着睡。nil 就是和平时一样。
+    /// 还没轮到的那天，这一份是什么样子：羊趴着睡，热气球埋在云里，企鹅头上落着雪，水母没亮。nil 就是和平时一样。
     func asleep(_ index: Int, of count: Int) -> Photo?
-    /// 垫在所有份下面、不能花的部分，比如橘子皮。花掉后露出的空位也拍在里面。没有容器的（锦鲤、小羊）是 nil。
+    /// 垫在所有份下面、不能花的部分，比如橘子皮。花掉后露出的空位也拍在里面。没有容器的（`wild`）是 nil。
     func back(count: Int, scheme: ColorScheme) -> Photo?
     /// 挡在所有份前面的部分，比如钱包的袋口。
     func front(count: Int) -> Photo?
@@ -55,6 +57,7 @@ public protocol Skin: Sendable {
 
 public extension Skin {
     var wild: Wild.Kind? { nil }
+    var glows: Bool { false }
     func scene(_ scheme: ColorScheme) -> Photo? { nil }
     var hub: Hub? { nil }
     var drawsUp: Bool { false }
@@ -164,11 +167,11 @@ public struct Cover: Sendable {
     }
 }
 
-/// 存下的放在哪：水果进玻璃罐，钞票进保险柜；鱼就在水里，羊就在草地上，没有装它们的东西。
+/// 存下的放在哪：水果进玻璃罐，钞票进保险柜；鱼就在水里；羊在草地上、热气球在谷地里、企鹅在雪地上、水母在海里，都敞着，没有装它们的东西。
 public enum StoreKind: CaseIterable, Sendable {
-    case jar, water, meadow, safe
+    case jar, water, open, safe
 
-    /// 里面的东西跟着手机动：玻璃罐里的滚（`Jostle`），水里的鱼游，草地上的羊跑（`Habitat`）。保险柜里一捆捆码好的钞票不动。
+    /// 里面的东西跟着手机动：玻璃罐里的滚（`Jostle`），水里的鱼游，草地上的羊跑，别的也各有各的动法（`Habitat`）。保险柜里一捆捆码好的钞票不动。
     public var moves: Bool { self != .safe }
 }
 
@@ -179,7 +182,7 @@ public struct Palette: Sendable {
     public var accent: Color
     /// 深色模式下照在东西上的光。白的就是和白天一样。
     var night: UInt32
-    /// 次要的小字写多实，0 到 1。字底下是一片水、一片草的（锦鲤、小羊）要写实一点才读得清。
+    /// 次要的小字写多实，0 到 1。字底下不是一块纯色的（`wild`）要写实一点才读得清。
     public var quiet: Double
 
     public init(backdrop: UInt32, dark: UInt32, accent: UInt32, night: UInt32 = 0xFFFFFF, quiet: Double = 0.55) {
@@ -219,6 +222,9 @@ public enum Skins {
         case .flower: return FlowerSkin()
         case .chocolate: return ChocolateSkin()
         case .koi: return KoiSkin()
+        case .balloon: return BalloonSkin()
+        case .penguin: return PenguinSkin()
+        case .jellyfish: return JellyfishSkin()
         }
     }
 }

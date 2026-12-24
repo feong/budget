@@ -20,7 +20,7 @@ struct DayBoard: View, Equatable {
     var closed = false
     /// 新一天开始时，这一天（昨天）剩下的几份收进存放处。
     var stow: Stow? = nil
-    /// 整块屏幕的水、草地（锦鲤、小羊）：几份不在板子上，在里面到处走，整块屏幕都点得到。这里只画锦鲤盖着的荷叶。
+    /// 整块屏幕的水、草地、天、雪地、海（`Skin.wild`）：几份不在板子上，在里面到处走，整块屏幕都点得到。这里只画锦鲤盖着的荷叶。
     var wild: (any Habitat)? = nil
     /// 按住不动一会儿能不能换皮肤：只有今天的画面能，跟着引导练的时候不能。
     var holds = false
@@ -144,7 +144,7 @@ struct DayBoard: View, Equatable {
             }
     }
 
-    /// 手指点在整块屏幕的水里、草地上：点中的鱼、羊（天没亮，羊也趴在那里，点得到）。
+    /// 手指点在整块屏幕的水里、草地上、天上……：点中的鱼、羊、热气球（还没轮到的那天它们也待在那里，点得到）。
     /// 鱼还盖着的话，点荷叶算点它底下的一条。都没点中，水面荡开一圈，草往外倒一圈。
     private func animal(in wild: any Habitat, at point: CGPoint, _ local: CGPoint, count: Int, gone: Set<Int>) -> Touch? {
         if closed, skin.wild == .water {

@@ -146,9 +146,13 @@ final class GuideTests: XCTestCase {
         expect("9 份，¥189", "存下的也只是练习")
     }
 
-    /// 钞票、锦鲤、小羊没有空位可点，教的是数字右边的按钮。它平时十秒就收起来，教的时候一直等着。
-    func testLooksWithoutGapsTeachTheUndoButton() {
-        for skin in ["cash", "koi", "sheep"] {
+    /// 钞票和没有容器的几种没有空位可点，教的是数字右边的按钮。它平时十秒就收起来，教的时候一直等着。
+    func testLooksWithoutGapsTeachTheUndoButton() { teachesTheUndoButton(["cash", "koi", "sheep"]) }
+    /// 热气球、企鹅、水母也一样。
+    func testBalloonsPenguinsAndJellyfishTeachTheUndoButton() { teachesTheUndoButton(["balloon", "penguin", "jellyfish"]) }
+
+    private func teachesTheUndoButton(_ skins: [String]) {
+        for skin in skins {
             launch(skin, ["-seed", "1", "-guide", "1", "-calm", "1", "-skin", skin])
             expect(step: spend, within: 10)
             XCTAssertFalse(undo.exists)

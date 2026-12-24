@@ -7,7 +7,7 @@ import SwiftUI
 /// App 里羊在哪、点中了谁都归 `Meadow` 管。这里是照片，给不会动的地方用：小组件、换样子的卡片、架子上以前的月份。
 package struct SheepSkin: Skin {
     package let id = SkinID.sheep
-    package let store = StoreKind.meadow
+    package let store = StoreKind.open
     package let wild: Wild.Kind? = .meadow
     /// 底色是两张草地（`scene`）的平均颜色。夜里的光和 App 里照在羊身上的月光（`meadow.msl` 的 `lightAt`）一样。
     package let palette = Palette(backdrop: 0xA4C577, dark: 0x0F2925, accent: 0x2D7838, night: 0x9EB8E0, quiet: 0.72)

@@ -1,0 +1,85 @@
+// 热气球、企鹅、水母三片地方共用的小工具，编译时接在各自的 `.msl` 前面（`Easel.library`）。长度单位是屏幕上的点。
+#include <metal_stdlib>
+using namespace metal;
+
+constant float PI = M_PI_F;
+
+// MARK: 颜色
+
+static float3 tolinear(float3 c) { return select(pow((c + 0.055f) / 1.055f, 2.4f), c / 12.92f, c <= 0.04045f); }
+/// 十六进制的屏幕颜色（sRGB），换成算光用的。
+static float3 hex(uint h) { return tolinear(float3(float(h >> 16 & 255), float(h >> 8 & 255), float(h & 255)) / 255); }
+/// 算好的光变成屏幕上的颜色：亮部慢慢收住，不一下子白掉；屏幕是 Display P3 的，照它的三原色换算。
+static float3 shown(float3 c) {
+    c = max(c, 0.0f);
+    c = select(c, 1 - 0.28f * exp(-(c - 0.72f) / 0.28f), c > 0.72f);
+    c = float3(dot(c, float3(0.8224622f, 0.1775380f, 0)), dot(c, float3(0.0331942f, 0.9668058f, 0)), dot(c, float3(0.0170826f, 0.0723974f, 0.9105199f)));
+    return saturate(select(1.055f * pow(max(c, 1e-6f), 1 / 2.4f) - 0.055f, c * 12.92f, c <= 0.0031308f));
+}
+/// `top` 盖在 `under` 上，都乘过透明度。
+static float4 over(float4 top, float4 under) { return top + under * (1 - top.a); }
+
+/// 几个高度上的颜色，中间平滑接起来。
+template <int N> static float3 ramp(float x, thread const float (&stops)[N], thread const float3 (&colors)[N]) {
+    if (x <= stops[0]) return colors[0];
+    for (int i = 1; i < N; i++) {
+        if (x >= stops[i]) continue;
+        float t = (x - stops[i - 1]) / (stops[i] - stops[i - 1]);
+        return mix(colors[i - 1], colors[i], 0.5f * (t + t * t * (3 - 2 * t)));
+    }
+    return colors[N - 1];
+}
+
+// MARK: 杂色
+
+static float2 spun(float2 p, float a) { float c = cos(a), s = sin(a); return float2(c * p.x - s * p.y, s * p.x + c * p.y); }
+static float hash11(float p) { p = fract(p * .1031f); p *= p + 33.33f; p *= p + p; return fract(p); }
+static float hash12(float2 p) { float3 q = fract(p.xyx * .1031f); q += dot(q, q.yzx + 33.33f); return fract((q.x + q.y) * q.z); }
+static float2 hash22(float2 p) { float3 q = fract(p.xyx * float3(.1031f, .1030f, .0973f)); q += dot(q, q.yzx + 33.33f); return fract((q.xx + q.yz) * q.zy); }
+
+static float noise2(float2 p) {
+    float2 i = floor(p), f = p - i;
+    f = f * f * f * (f * (f * 6 - 15) + 10);
+    return mix(mix(hash12(i), hash12(i + float2(1, 0)), f.x), mix(hash12(i + float2(0, 1)), hash12(i + float2(1, 1)), f.x), f.y);
+}
+static float fbm2(float2 p, int octaves) {
+    float sum = 0, weight = 0.5f;
+    for (int k = 0; k < octaves; k++) { sum += weight * noise2(p); p = float2(p.x * 1.6f + p.y * 1.2f, p.y * 1.6f - p.x * 1.2f) + 17.1f; weight *= 0.5f; }
+    return sum / (1 - weight * 2);
+}
+
+/// 两天交界的地方，右边那天占几成；`along` 是离左边那天的左边几个屏幕，`turned` 是翻过去几成。停着时界线在屏幕外面一点（地面几点才算一次，正好压在边上会漏进来一条细线），翻的时候才慢慢混过去，不是一道直线。
+static float seam(float along, float turned) {
+    float middle = 1.03f - 0.06f * turned, wide = 0.015f + 1.1f * turned * (1 - turned);
+    return smoothstep(middle - wide, middle + wide, along);
+}
+
+/// 天空、雪地、海水的深浅变化很慢，8 位颜色会看出一道道台阶：抖开半档。
+static float3 dither(float2 pixel) { return (hash12(pixel + 0.5f) - 0.5f) / 255; }
+
+// MARK: 四面接得上的一张杂色
+
+constexpr sampler tiled(address::repeat, filter::linear, mip_filter::linear);
+
+/// 每个像素现算云絮、草丝太慢，先画好一张 256 见方、四面接得上的，用时去取：红、蓝是两种大大小小叠在一起的，绿是一格一个样的。
+struct Sheet { float4 position [[position]]; float2 uv; };
+vertex Sheet sheet(uint id [[vertex_id]]) {
+    float2 uv = float2((id << 1) & 2, id & 2);
+    return { float4(uv.x * 2 - 1, 1 - uv.y * 2, 0, 1), uv };
+}
+static float looped(float2 p, float period, float seed) {
+    float2 i = floor(p), f = p - i;
+    f = f * f * f * (f * (f * 6 - 15) + 10);
+    float2 a = i - period * floor(i / period), b = i + 1 - period * floor((i + 1) / period);
+    return mix(mix(hash12(a + seed), hash12(float2(b.x, a.y) + seed), f.x), mix(hash12(float2(a.x, b.y) + seed), hash12(b + seed), f.x), f.y);
+}
+fragment float4 speckle(Sheet in [[stage_in]]) {
+    float one = 0, two = 0, weight = 0.5f, cells = 8;
+    for (int k = 0; k < 5; k++) {
+        one += weight * looped(in.uv * cells, cells, 3 + 40 * k);
+        two += weight * looped(in.uv * cells, cells, 211 + 40 * k);
+        weight *= 0.5f;
+        cells *= 2;
+    }
+    return float4(one / 0.96875f, hash12(floor(in.uv * 256) + 71), two / 0.96875f, 1);
+}

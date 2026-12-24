@@ -9,6 +9,7 @@ public struct TokenView: View {
     var size: CGFloat
     var variant: Int
     var dim: Int
+    @Environment(\.colorScheme) private var scheme
 
     /// `variant` 是第几个样子，随便给，轮着用。`dim` 是暗几档。
     public init(skin: any Skin, size: CGFloat, variant: Int = 0, dim: Int = 0) {
@@ -19,7 +20,7 @@ public struct TokenView: View {
     }
 
     public var body: some View {
-        Shown(cell: skin.token(variant, dim: dim))
+        Shown(cell: skin.token(variant, dim: dim).lit(skin, scheme))
             .frame(width: size * Self.margin, height: size * Self.margin)
             .frame(width: size, height: size)
     }

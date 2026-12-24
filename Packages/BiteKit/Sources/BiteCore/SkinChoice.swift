@@ -3,7 +3,7 @@ import Foundation
 /// 按给人挑时的先后排（第一次设置、换样子都用它）：默认的橘子打头，接着是整块屏幕会动的锦鲤，往后颜色、种类都和挨着的错开。
 /// 换先后不影响「每天随机」，那边有自己的一份（`SkinChoice.eras`）。
 public enum SkinID: String, CaseIterable, Codable, Sendable {
-    case orange, koi, flower, sheep, chocolate, strawberry, blueberry, pomegranate, cash
+    case orange, koi, flower, balloon, chocolate, sheep, strawberry, penguin, pomegranate, jellyfish, blueberry, cash
 }
 
 /// 固定一种皮肤，或者每天随机一种。
@@ -23,7 +23,8 @@ public enum SkinChoice: Hashable, Sendable {
     /// 之前的日子照当时有的几种排，看过的每一天都不变样。
     private static let eras: [(from: Day, skins: [SkinID])] = {
         let first: [SkinID] = [.orange, .blueberry, .strawberry, .pomegranate, .sheep, .cash]
-        return [(Day(number: 0), first), (Day(2026, 12, 24), first + [.flower, .koi, .chocolate])]
+        let second = first + [.flower, .koi, .chocolate]
+        return [(Day(number: 0), first), (Day(2026, 12, 24), second), (Day(2026, 12, 25), second + [.balloon, .penguin, .jellyfish])]
     }()
 
     private static func dailySkin(on day: Day) -> SkinID {

@@ -349,28 +349,14 @@ struct SetupView: View {
         .sensoryFeedback(.selection, trigger: skinDraft)
     }
 
-    /// 小圆按钮、选中的名字和「开始」。一排放不下全部，分两排，一排五个。
+    /// 小圆按钮、选中的名字和「开始」。
     private func choices(_ plan: Plan, roomy: Bool) -> some View {
-        let chosen = skinDraft ?? budget.ledger.skin, size: CGFloat = roomy ? 48 : 44
+        let chosen = skinDraft ?? budget.ledger.skin
         return VStack(spacing: roomy ? 14 : 9) {
-            Grid(horizontalSpacing: roomy ? 12 : 14, verticalSpacing: roomy ? 10 : 6) {
-                ForEach(Array(stride(from: 0, to: SkinPicker.choices.count, by: 5)), id: \.self) { first in
-                    GridRow {
-                        ForEach(SkinPicker.choices[first..<min(first + 5, SkinPicker.choices.count)], id: \.self) { choice in
-                            Button { withAnimation(Motion.portion) { skinDraft = choice } } label: {
-                                chip(choice)
-                                    .frame(width: size, height: size)
-                                    .background { Circle().fill(ink.opacity(chosen == choice ? 0.14 : 0.05)) }
-                                    .overlay { Circle().strokeBorder(ink, lineWidth: chosen == choice ? 2 : 0) }
-                                    .contentShape(Circle())
-                            }
-                            .buttonStyle(.steady)
-                            .accessibilityLabel(choice.name)
-                            .accessibilityAddTraits(chosen == choice ? .isSelected : [])
-                            .accessibilityIdentifier("skin-\(choice.tag)")
-                        }
-                    }
-                }
+            // 屏幕只有 320 点宽的（iPhone SE 开了放大显示），一排七个放不下，画小一点。
+            ViewThatFits(in: .horizontal) {
+                chips(chosen, size: 44, apart: roomy ? 10 : 6)
+                chips(chosen, size: 36, apart: roomy ? 10 : 6)
             }
             Text(chosen.name)
                 .font(.subheadline.weight(.medium))
@@ -392,10 +378,34 @@ struct SetupView: View {
         .padding(.top, roomy ? 24 : 14)
     }
 
-    @ViewBuilder private func chip(_ choice: SkinChoice) -> some View {
+    /// 一排放不下全部，分两排：上面七个，下面六个，排在正中，和上面的错开。
+    private func chips(_ chosen: SkinChoice, size: CGFloat, apart: CGFloat) -> some View {
+        let row = (SkinPicker.choices.count + 1) / 2
+        return VStack(spacing: apart) {
+            ForEach([0, row], id: \.self) { first in
+                HStack(spacing: 6) {
+                    ForEach(SkinPicker.choices[first..<min(first + row, SkinPicker.choices.count)], id: \.self) { choice in
+                        Button { withAnimation(Motion.portion) { skinDraft = choice } } label: {
+                            chip(choice, size: size)
+                                .frame(width: size, height: size)
+                                .background { Circle().fill(ink.opacity(chosen == choice ? 0.14 : 0.05)) }
+                                .overlay { Circle().strokeBorder(ink, lineWidth: chosen == choice ? 2 : 0) }
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.steady)
+                        .accessibilityLabel(choice.name)
+                        .accessibilityAddTraits(chosen == choice ? .isSelected : [])
+                        .accessibilityIdentifier("skin-\(choice.tag)")
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func chip(_ choice: SkinChoice, size: CGFloat) -> some View {
         switch choice {
-        case .fixed(let id): TokenView(skin: Skins.skin(id), size: 30)
-        case .daily: Image(systemName: "shuffle").font(.system(size: 16, weight: .semibold))
+        case .fixed(let id): TokenView(skin: Skins.skin(id), size: size * 0.68)
+        case .daily: Image(systemName: "shuffle").font(.system(size: size * 0.36, weight: .semibold))
         }
     }
 

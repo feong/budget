@@ -104,17 +104,20 @@ import Testing
     @Test(arguments: SkinID.allCases, Board.counts) func everyPhotoHasBeenTaken(id: SkinID, count: Int) {
         let skin = Skins.skin(id)
         var photos = skin.store.photos + (skin.wild == .water ? [Lilies.photo] : [])
-        // 没有容器的（锦鲤、小羊）底下铺的是一片水、一片草地。
+        // 没有容器的底下铺的是一片水、一片草地、一片天、一片雪地。
         for scheme in [ColorScheme.light, .dark] {
             photos += [skin.back(count: count, scheme: scheme), skin.scene(scheme)].compactMap { $0 }
         }
-        photos += (0..<count).map { skin.piece($0, of: count) }
-        // 还没轮到的那天，羊趴着睡。
-        photos += (0..<count).compactMap { skin.asleep($0, of: count) }
+        // 夜里自己亮着的（热气球），深色模式下是另外拍的一套。
+        for scheme in [ColorScheme.light, .dark] {
+            photos += (0..<count).map { skin.piece($0, of: count).lit(skin, scheme) }
+            // 还没轮到的那天，羊趴着睡，热气球埋在云里，企鹅头上落着雪。
+            photos += (0..<count).compactMap { skin.asleep($0, of: count)?.lit(skin, scheme) }
+        }
         if let front = skin.front(count: count) { photos.append(front) }
         // 还没轮到的日子盖着的：整个的橘子、合上的皮夹、碟子和木板的盖子。羊没有盖子，天没亮。
         photos += [ColorScheme.light, .dark].compactMap { skin.cover(count: count, scheme: $0)?.photo }
-        for cell in photos.map(\.cell) + (0..<8).map({ skin.token($0) }) {
+        for cell in photos.map(\.cell) + (0..<8).flatMap({ [skin.token($0), skin.token($0).lit(skin, .dark)] }) {
             #expect(Darkroom.photo(cell) != nil, "\(cell)")
         }
     }
@@ -122,7 +125,8 @@ import Testing
     /// 照片的大小和皮肤里写的对得上。改了摆法、大小，忘了重拍，照片就会被拉长、压扁。
     @Test(arguments: SkinID.allCases, Board.counts) func photosFitTheirPlaces(id: SkinID, count: Int) throws {
         let skin = Skins.skin(id)
-        var photos = (0..<count).flatMap { [skin.piece($0, of: count), skin.asleep($0, of: count)] }.compactMap { $0 } + [skin.front(count: count)].compactMap { $0 }
+        let bodies = (0..<count).flatMap { [skin.piece($0, of: count), skin.asleep($0, of: count)] }.compactMap { $0 }
+        var photos = bodies + bodies.map { $0.lit(skin, .dark) } + [skin.front(count: count)].compactMap { $0 }
         for scheme in [ColorScheme.light, .dark] {
             let cover = skin.cover(count: count, scheme: scheme)
             photos += [skin.back(count: count, scheme: scheme), cover?.photo].compactMap { $0 }
@@ -136,10 +140,10 @@ import Testing
         }
     }
 
-    /// 一个个分开摆的：每一份都在碟子、木板、金箔里面，谁也不压着谁。羊没有容器，都在画布里面就行。
-    @Test(arguments: [SkinID.blueberry, .strawberry, .sheep, .chocolate], Board.counts) func portionsSitApartInsideTheirHolder(id: SkinID, count: Int) throws {
+    /// 一个个分开摆的：每一份都在碟子、木板、金箔里面，谁也不压着谁。羊、热气球、企鹅没有容器，都在画布里面就行。
+    @Test(arguments: [SkinID.blueberry, .strawberry, .sheep, .chocolate, .balloon, .penguin, .jellyfish], Board.counts) func portionsSitApartInsideTheirHolder(id: SkinID, count: Int) throws {
         let skin = Skins.skin(id), holder = skin.back(count: count, scheme: .light)?.subject ?? CGRect(x: 0, y: 0, width: Board.side, height: Board.side)
-        #expect((id == .sheep) == (skin.back(count: count, scheme: .light) == nil))
+        #expect((skin.wild != nil) == (skin.back(count: count, scheme: .light) == nil))
         let bodies = (0..<count).map { skin.piece($0, of: count).subject }
         for (index, body) in bodies.enumerated() {
             #expect(holder.contains(body), "\(index)")
@@ -169,8 +173,8 @@ import Testing
         }
     }
 
-    /// 底色就是水、草地的平均颜色：App 里活的那片淡进来时，看不出底下换过。
-    @MainActor @Test(arguments: [SkinID.koi, .sheep], [ColorScheme.light, .dark]) func theBackdropIsTheColorOfTheScene(id: SkinID, scheme: ColorScheme) throws {
+    /// 底色就是水、草地、天的平均颜色：App 里活的那片淡进来时，看不出底下换过。
+    @MainActor @Test(arguments: SkinID.allCases.filter { Skins.skin($0).wild != nil }, [ColorScheme.light, .dark]) func theBackdropIsTheColorOfTheScene(id: SkinID, scheme: ColorScheme) throws {
         let skin = Skins.skin(id), photo = try #require(skin.scene(scheme))
         let scene = glance(try #require(Darkroom.photo(photo.cell)), side: 1), flat = skin.palette.backdrop(scheme).resolve(in: EnvironmentValues())
         for (seen, own) in zip(scene, [flat.red, flat.green, flat.blue]) { #expect(abs(seen - Double(own)) < 0.015, "\(scene.map { Int(($0 * 255).rounded()) })") }
@@ -188,8 +192,8 @@ import Testing
             #expect(abs(Double(small.width) - Double(full.width) * 0.3) < 2, "\(cell)")
             #expect(abs(Double(small.height) - Double(full.height) * 0.3) < 2, "\(cell)")
             let a = glance(full), b = glance(small)
-            // 边上半透明的影子，缩的时候差一点像素就差一点，所以不要求一模一样。格子切歪了、透明的地方没了，差得远比这多。
-            #expect(zip(a, b).allSatisfy { abs($0 - $1) < 0.1 }, "\(cell)")
+            // 边上半透明的影子，缩的时候差一点像素就差一点（企鹅黑白分明，差得最多），所以不要求一模一样。格子切歪了、透明的地方没了，差得远比这多。
+            #expect(zip(a, b).allSatisfy { abs($0 - $1) < 0.13 }, "\(cell)")
         }
     }
 
@@ -236,7 +240,7 @@ import Testing
         #expect(Heap.places(0, of: skin).isEmpty)
         let room = switch skin.store {
         case .jar: Heap.jar
-        case .water, .meadow: Heap.open
+        case .water, .open: Heap.open
         case .safe: Heap.safe
         }
         for count in 1...full {

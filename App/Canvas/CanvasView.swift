@@ -35,7 +35,7 @@ struct CanvasView: View {
     /// 选好标签、过一小会儿收起来的那一次：它最后一份是什么时候点的。又花了就是新的一次，标签照样出来。
     @State private var tagsPutAway: Date?
     @State private var puttingTagsAway: Task<Void, Never>?
-    /// 锦鲤、小羊：它们已经从标签那一排底下让开、标签摆出来了的那一次，它第一份是什么时候点的。
+    /// 没有容器的几种：它们已经从标签那一排底下让开、标签摆出来了的那一次，它第一份是什么时候点的。
     @State private var tagsCleared: Date?
     /// 点了几次标签，只用来触发手感。
     @State private var tagged = 0
@@ -490,7 +490,7 @@ struct CanvasView: View {
     /// 远的等卡片打开了再读（`warmUpCards`）：皮肤多，全读好要多占几十 MB。
     private func warmUp() async {
         let mine = skin, choice = draftSkin ?? budget.ledger.skin, counts = counts, scheme = scheme
-        // 自己动的鱼和羊不用板子上的照片，只有卡片上要，和旁边几种一起晚点读。
+        // 自己动的（`wild`）不用板子上的照片，只有卡片上要，和旁边几种一起晚点读。
         await Task.detached(priority: .userInitiated) {
             Skins.load(mine, counts: counts, scheme: scheme, store: true, covers: true, board: mine.wild == nil)
         }.value
@@ -500,7 +500,7 @@ struct CanvasView: View {
         for id in (mine.wild == nil ? [] : [mine.id]) + near.filter({ $0 != mine.id }) where !Task.isCancelled {
             await Task.detached(priority: .utility) { Skins.load(Skins.skin(id), counts: [counts[0]], scheme: scheme, store: false) }.value
         }
-        // 锦鲤的水、小羊的草地头一次用要现编译着色器，要一两秒。趁闲着先编好，换过去就不用等。
+        // 没有容器的几种，头一次用要现编译着色器，各要一两秒。趁闲着一种接一种先编好，换过去就不用等。
         for kind in Wild.Kind.allCases where kind != mine.wild && !Task.isCancelled { await Task.detached(priority: .utility) { kind.prepare() }.value }
     }
 
@@ -584,12 +584,12 @@ struct CanvasView: View {
     }
 
     /// 正看着 `day` 时，旁边那天在屏幕边上露出一截，点得到。水里只有荷叶盖着的那天露出来，别的时候点在边上是点今天的鱼。
-    /// 草地上什么都不露；今天的羊都花完了，字上写着「点右边，先用明天的」，那时点得到。
+    /// 草地上、天上、雪地上、海里什么都不露；今天的都花完了，字上写着「点右边，先用明天的」，那时点得到。
     private func shows(_ day: Day, beside focused: Day) -> Bool {
         switch skin.wild {
         case nil: true
         case .water: sealed(day)
-        case .meadow: day > focused && budget.ledger.usable(on: focused) == 0
+        default: day > focused && budget.ledger.usable(on: focused) == 0
         }
     }
 
@@ -628,6 +628,12 @@ struct CanvasView: View {
     /// 顶上那一排按钮离安全区上沿多远：板子和顶上之间的正中。
     private func topRow(side: CGFloat, in size: CGSize) -> CGFloat { max(8, (size.height * 0.385 - side / 2) / 2 - 18) }
 
+    /// 右上角的「提前存下」连同右边的空，从屏幕右沿起占多宽。英文的字长，比中文宽出三十来点，不让开的话会停在按钮底下，点它就成了点按钮。
+    private static let corner: CGFloat = {
+        let plain = UIFont.systemFont(ofSize: 16, weight: .semibold), font = plain.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: 16) } ?? plain
+        return ceil(String(localized: "close.early").size(withAttributes: [.font: font]).width) + 66
+    }()
+
     /// 整块屏幕上哪里是什么，给水里的鱼、草地上的羊看，从屏幕左上角量起。
     private func places(side: CGFloat, in size: CGSize, top: CGFloat, height: CGFloat) -> Wild.Layout {
         let middle = CGPoint(x: size.width / 2, y: top + size.height * 0.385), slot = storeSlot ?? StoreScreen.estimatedSlot(in: size)
@@ -637,7 +643,7 @@ struct CanvasView: View {
         let words = settingUp ? CGRect(x: middle.x - 125, y: top + 48, width: 250, height: 46) : CGRect(x: middle.x - 125, y: reading - 56, width: 250, height: 134)
         // 按钮：数字右边的回退；顶上右边「提前存下」「能花的那天」，看着以后时左边多一个「‹ 今天」。
         let row = top + topRow(side: side, in: size)
-        var signs = [CGRect(x: middle.x + 120, y: reading - 50, width: 48, height: 48), CGRect(x: size.width - 130, y: row, width: 130, height: 36)]
+        var signs = [CGRect(x: middle.x + 120, y: reading - 50, width: 48, height: 48), CGRect(x: size.width - Self.corner, y: row, width: Self.corner, height: 36)]
         let back = CGRect(x: 0, y: row, width: 100, height: 36)
         if focus > 0 { signs.append(back) }
         // 刚花完时底下那一排标签：花掉第一只起它们就让开，过一小会儿才摆出来（`tagBar`）。
@@ -1555,7 +1561,7 @@ struct CanvasView: View {
         return CGRect(x: 0, y: gap.top + (gap.height - height) / 2, width: size.width, height: height)
     }
 
-    /// 锦鲤、小羊到处走，标签一下子摆出来会盖在它们身上，接着点下一只就点到了标签：先等 1.2 秒，它们让开了、手也停了再摆。
+    /// 没有容器的几种到处走，标签一下子摆出来会盖在它们身上，接着点下一只就点到了标签：先等 1.2 秒，它们让开了、手也停了再摆。
     /// 摆出来以后，这一次接着花就一直摆着。
     private func tagBar(height: CGFloat) -> some View {
         let current = tagging, shown = current != nil && (wild == nil || current?.start == tagsCleared)
@@ -1845,11 +1851,12 @@ struct CanvasView: View {
 
     // MARK: 存放处露出的一截
 
-    /// 去存放处的入口：水面上漂着的几片小荷叶；草地上是一丛高草，跟着草地一起画（`Meadow.clump`），这里只有点得到的地方。
+    /// 去存放处的入口：水面上漂着的几片小荷叶。别的地方跟着那片地方一起画（一丛高草，或者从底下探上来的几个球顶、企鹅脑袋、水母的伞顶），
+    /// 这里只有点得到的一块（`Wild.gate`）。
     /// 点一下进存放处。用点按手势而不用 Button，理由同罐子。
     private var way: some View {
         ZStack {
-            if skin.wild == .water { Lilies(skin: skin) } else { Color.clear.frame(width: Meadow.clump.width, height: Meadow.clump.height) }
+            if skin.wild == .water { Lilies(skin: skin) } else { Color.clear.frame(width: Wild.gate.width, height: Wild.gate.height) }
         }
             .contentShape(Rectangle())
             .onTapGesture { go(.store) }

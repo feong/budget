@@ -78,7 +78,7 @@ import Testing
                 cells.insert(Int(one.at.x / 402 * 4) * 10 + Int(one.at.y / 874 * 8))
                 if Self.words.contains(middle) { onWords += 1 }
                 if Self.signs.contains(where: { $0.contains(middle) }) { onSigns += 1 }
-                if one.at.y > 874 - Meadow.clump.height / 2, abs(one.at.x - 201) < Meadow.clump.width / 2 { onClump += 1 }
+                if one.at.y > 874 - Wild.gate.height / 2, abs(one.at.x - 201) < Wild.gate.width / 2 { onClump += 1 }
                 if Self.hidden(one, in: flock) { hidden += 1 }
                 // 身子一直在画面里，手指点得到。
                 #expect(middle.x > 20 && middle.x < 382 && middle.y > 40 && middle.y < 840, "\(middle)")

@@ -4,22 +4,26 @@ import Foundation
 import Metal
 import simd
 
-/// 没有容器的皮肤：整块屏幕是一片活的地方，今天的几份、存下的几份都是里面自己动的小动物。锦鲤是一片水（`Lagoon`），小羊是一片草地（`Meadow`）。
+/// 没有容器的皮肤：整块屏幕是一片活的地方，今天的几份、存下的几份都是里面自己动的小动物。锦鲤是一片水（`Lagoon`），小羊是一片草地（`Meadow`），
+/// 热气球是一片天（`Sky`），企鹅是一片雪地（`Snow`），水母是一片海（`Sea`）。
 ///
 /// 今天和存放处是同一片地方的上下两段：往上拖，镜头往下走，存下的就在那里。往后翻一天，镜头往右走。
 /// 每一天的几只只待在那天的一段里，这样正看着的总是能花的；存下的都在存放处那一段。
 ///
-/// 这里是两片地方共用的：该有哪些动物、屏幕上哪里是什么、镜头在哪。动物怎么动各管各的。
+/// 这里是几片地方共用的：该有哪些动物、屏幕上哪里是什么、镜头在哪。动物怎么动各管各的。
 public enum Wild {
     /// 哪一种。
     public enum Kind: Hashable, CaseIterable, Sendable {
-        case water, meadow
+        case water, meadow, sky, snow, sea
 
         /// 只编译一遍着色器，让系统记住：换成这种皮肤、轮到它的那天，马上就出来。慢，放在后台做；打开一次 App 做一遍就够。
         public func prepare() {
             switch self {
             case .water: LagoonPaint.prepare()
             case .meadow: MeadowPaint.prepare()
+            case .sky: SkyPaint.prepare()
+            case .snow: SnowPaint.prepare()
+            case .sea: SeaPaint.prepare()
             }
         }
 
@@ -27,6 +31,9 @@ public enum Wild {
             switch self {
             case .water: Lagoon()
             case .meadow: Meadow()
+            case .sky: Sky()
+            case .snow: Snow()
+            case .sea: Sea()
             }
         }
     }
@@ -38,7 +45,7 @@ public enum Wild {
             public var count: Int
             /// 花掉的几份。
             public var gone: Set<Int>
-            /// 还没轮到：鱼躲在荷叶底下，看不见；羊那边天还没亮，都趴着睡。
+            /// 还没轮到：鱼躲在荷叶底下，看不见；羊那边天还没亮，都趴着睡；热气球埋在云里，只露出顶；企鹅站在大雪里睡；水母没亮。
             public var closed: Bool
             /// 剩下的已经存下了。
             public var stowed: Bool
@@ -129,6 +136,25 @@ public enum Wild {
     struct Tag: Hashable {
         var day: Day
         var slot: Int
+    }
+
+    /// 去存放处的入口占多大：今天那一页最底下正中，照片、草丛、探出来的几只球顶都差不多这么大，正中放在屏幕的底边上，点得到的就是露出来的那一半。
+    public static let gate = CGSize(width: 230, height: 116)
+
+    /// 从 `a` 到 `b` 的一段路要不要穿过这一块。
+    static func crosses(_ room: CGRect, _ a: SIMD2<Double>, _ b: SIMD2<Double>) -> Bool {
+        var from = 0.0, to = 1.0
+        let way = b - a, low = SIMD2(Double(room.minX), Double(room.minY)), high = SIMD2(Double(room.maxX), Double(room.maxY))
+        for side in 0..<2 {
+            guard abs(way[side]) > 1e-9 else {
+                if a[side] <= low[side] || a[side] >= high[side] { return false }
+                continue
+            }
+            let one = (low[side] - a[side]) / way[side], two = (high[side] - a[side]) / way[side]
+            from = max(from, min(one, two))
+            to = min(to, max(one, two))
+        }
+        return from < to
     }
 
     /// 从镜头里看出去：一页的左上角这会儿在屏幕上哪里，看不看得见，上面的动物有多实。

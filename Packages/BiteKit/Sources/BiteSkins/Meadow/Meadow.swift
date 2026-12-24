@@ -411,7 +411,7 @@ import simd
     private static func gap(_ away: SIMD2<Double>) -> Double { simd_length(away * SIMD2(1, 1.1)) }
 
     /// 每天那一页最底下正中的一丛高草和野花占多大，正中在屏幕底边上。点它是去存放处，羊不去踩。第一次设置时那里是按钮，没有。
-    public nonisolated static let clump = CGSize(width: 230, height: 116)
+    private static let clump = Wild.gate
     private var clump: CGRect? {
         guard let layout, layout.floor >= layout.size.height else { return nil }
         return CGRect(x: (layout.size.width - Self.clump.width) / 2, y: layout.size.height - Self.clump.height / 2, width: Self.clump.width, height: Self.clump.height / 2)
@@ -452,7 +452,7 @@ import simd
             if let mine {
                 // 别老在原地打转；要从字旁边绕过去的，少去。
                 near = min(near, simd_distance(flock[mine].at, spot) * 1.1)
-                if let words = bars.first, Self.crosses(words, flock[mine].at, spot) { near *= 0.75 }
+                if let words = bars.first, Wild.crosses(words, flock[mine].at, spot) { near *= 0.75 }
             }
             if later.contains(where: { $0.contains(CGPoint(x: spot.x, y: spot.y)) }) { near *= 0.7 }
             if near > most { (best, most) = (spot, near) }
@@ -519,25 +519,9 @@ import simd
         }
     }
 
-    /// 一段路要不要穿过这一块。
-    private static func crosses(_ room: CGRect, _ a: SIMD2<Double>, _ b: SIMD2<Double>) -> Bool {
-        var from = 0.0, to = 1.0
-        let way = b - a, low = SIMD2(Double(room.minX), Double(room.minY)), high = SIMD2(Double(room.maxX), Double(room.maxY))
-        for side in 0..<2 {
-            guard abs(way[side]) > 1e-9 else {
-                if a[side] <= low[side] || a[side] >= high[side] { return false }
-                continue
-            }
-            let one = (low[side] - a[side]) / way[side], two = (high[side] - a[side]) / way[side]
-            from = max(from, min(one, two))
-            to = min(to, max(one, two))
-        }
-        return from < to
-    }
-
     /// 去 `goal` 的路上先往哪走：字挡在中间，从左右两边近的那边绕，先到它的角上。
     private func waypoint(_ one: Ewe) -> SIMD2<Double> {
-        guard case .day = one.home, one.act == .roam, let words = barred(size: one.size).first, Self.crosses(words.insetBy(dx: 1, dy: 1), one.at, one.goal) else { return one.goal }
+        guard case .day = one.home, one.act == .roam, let words = barred(size: one.size).first, Wild.crosses(words.insetBy(dx: 1, dy: 1), one.at, one.goal) else { return one.goal }
         let room = room(one.home, size: one.size), below = one.goal.y > one.at.y
         var best = one.goal, least = Double.infinity
         for left in [true, false] {
@@ -545,7 +529,7 @@ import simd
             // 那一边有按钮挡着，过不去。
             let blocked = barred(size: one.size).dropFirst().contains { $0.intersects(CGRect(x: x - 1, y: words.minY, width: 2, height: words.height)) }
             let near = SIMD2(x, Double(below ? words.minY : words.maxY) + (below ? -4 : 4)), far = SIMD2(x, Double(below ? words.maxY : words.minY) + (below ? 4 : -4))
-            let direct = !Self.crosses(words.insetBy(dx: 1, dy: 1), one.at, far), first = direct ? far : near
+            let direct = !Wild.crosses(words.insetBy(dx: 1, dy: 1), one.at, far), first = direct ? far : near
             let long = simd_distance(one.at, first) + (direct ? 0 : simd_distance(near, far)) + simd_distance(far, one.goal) + (blocked ? 5000 : 0)
             if long < least { (best, least) = (first, long) }
         }

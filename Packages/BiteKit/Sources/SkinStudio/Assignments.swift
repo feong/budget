@@ -11,7 +11,7 @@ import SwiftUI
 }
 
 private extension Skin {
-    /// 垫在底下的容器。锦鲤、小羊没有，别的都有。
+    /// 垫在底下的容器。没有容器的（`Skin.wild`）别用。
     func holder(count: Int, scheme: ColorScheme) -> Photo { back(count: count, scheme: scheme)! }
 }
 
@@ -25,17 +25,20 @@ private extension Skin {
     /// 上一个拍好的空橘子（空石榴），同一种份数的每一瓣（每一格）都拿它当底。
     private var empty: (file: String, film: Negative)?
     private var desks: [Float: Float] = [:]
-    /// App 里画水、画草地的那两套，不会动的地方用的水、草地和羊拿它们画。标本还没拍过时没有。
-    private let water: LagoonPaint?, grass: MeadowPaint?
+    /// App 里画水、画草地、画天、画雪地、画海的那几套，不会动的地方用的拿它们画。标本还没拍过时没有。
+    private let water: LagoonPaint?, grass: MeadowPaint?, sky: SkyPaint?, snow: SnowPaint?, deep: SeaPaint?
 
-    init(stage: Stage, care: Double, water: LagoonPaint?, grass: MeadowPaint?) {
+    init(stage: Stage, care: Double, water: LagoonPaint?, grass: MeadowPaint?, sky: SkyPaint?, snow: SnowPaint?, deep: SeaPaint?) {
         self.stage = stage
         self.care = care
         self.water = water
         self.grass = grass
+        self.sky = sky
+        self.snow = snow
+        self.deep = deep
     }
 
-    var all: [Assignment] { orange + blueberry + strawberry + pomegranate + sheep + cash + flower + koi + chocolate + jar + safe }
+    var all: [Assignment] { orange + blueberry + strawberry + pomegranate + sheep + cash + flower + koi + chocolate + balloon + penguin + jellyfish + jar + safe }
 
     // MARK: 怎么拍
 
@@ -288,6 +291,102 @@ private extension Skin {
             shot.a = 22
             return shot
         }]
+    }
+
+    // MARK: 热气球
+
+    /// 小组件、换样子的卡片用的球和天，拿 App 里那套（`SkyPaint`）画：样子才一模一样。夜里的另有一套，球自己亮着。
+    private var balloon: [Assignment] {
+        let skin = BalloonSkin(), most = Board.counts.upperBound
+        /// 第 `index` 只，连吊篮的正中在取景的哪里照 `photo` 来，球伞的半径 `size` 点。
+        func one(_ index: Int, _ photo: Photo, _ scheme: ColorScheme, cloud: Bool = false, size: Double, scale: Double) -> () throws -> Print {
+            { [self] in
+                let frame = photo.frame.offsetBy(dx: -photo.subject.midX, dy: -photo.subject.midY)
+                guard let picture = sky?.portrait(BalloonSkin.stances[index], night: scheme == .dark, cloud: cloud, in: frame, size: size, scale: scale) else { throw Trouble("热气球画不出来") }
+                return try Print(picture)
+            }
+        }
+        func fleet(_ scheme: ColorScheme, cloud: Bool) -> Assignment {
+            let photos = (0..<most).map { ((cloud ? skin.asleep($0, of: most) : nil) ?? skin.piece($0, of: most)).lit(skin, scheme) }
+            return Assignment(file: photos[0].cell.file, cells: photos.enumerated().map { one($0, $1.natural, scheme, cloud: cloud, size: BalloonSkin.radius * BalloonSkin.shot, scale: scale) })
+        }
+        return [ColorScheme.light, .dark].flatMap { scheme -> [Assignment] in
+            let token = skin.token(0).lit(skin, scheme), square = CGRect(x: -50, y: -50, width: 100, height: 100)
+            return [
+                fleet(scheme, cloud: false), fleet(scheme, cloud: true),
+                // 单独一只，连吊篮比方框高一点点。
+                Assignment(file: token.file, cells: (0..<token.count).map { one($0, Photo(token, of: square, frame: square), scheme, size: 1.10 * 100 / TokenView.margin / 3.19, scale: 1.84) }),
+            ] + [skin.scene(scheme)].compactMap { $0 }.map { photo in
+                Assignment(file: photo.cell.file, cells: [{ [self] in
+                    guard let picture = sky?.sky(photo.frame.size, night: scheme == .dark, scale: 1.5) else { throw Trouble("天画不出来") }
+                    return try Print(picture)
+                }])
+            }
+        }
+    }
+
+    // MARK: 企鹅
+
+    /// 小组件、换样子的卡片用的企鹅和雪地，拿 App 里那套（`SnowPaint`）画：样子才一模一样。
+    private var penguin: [Assignment] {
+        let skin = PenguinSkin(), most = Board.counts.upperBound
+        /// 第 `index` 只，正中在取景的哪里照 `photo` 来，脚在正中底下 `waist` 个单位，一单位画 `size` 点。
+        func one(_ index: Int, _ photo: Photo, asleep: Bool = false, size: Double, scale: Double) -> () throws -> Print {
+            { [self] in
+                let frame = photo.frame.offsetBy(dx: -photo.subject.midX, dy: -photo.subject.midY - Double(PenguinSkin.waist) * size)
+                guard let picture = snow?.portrait(PenguinSkin.stances[index], asleep: asleep, order: index, in: frame, size: size, scale: scale) else { throw Trouble("企鹅画不出来") }
+                return try Print(picture)
+            }
+        }
+        func rookery(asleep: Bool) -> Assignment {
+            let photos = (0..<most).map { (asleep ? skin.asleep($0, of: most) : nil) ?? skin.piece($0, of: most) }
+            return Assignment(file: photos[0].cell.file, cells: photos.enumerated().map { one($0, $1.natural, asleep: asleep, size: Double(PenguinSkin.shot), scale: scale) })
+        }
+        let token = skin.token(0), square = CGRect(x: -50, y: -50, width: 100, height: 100)
+        return [
+            rookery(asleep: false), rookery(asleep: true),
+            // 单独一只，从头到脚比方框高一点点。
+            Assignment(file: token.file, cells: (0..<token.count).map { one($0, Photo(token, of: square, frame: square), size: 1.10 * 100 / TokenView.margin / 80, scale: 1.84) }),
+        ] + [ColorScheme.light, .dark].compactMap { scheme in
+            skin.scene(scheme).map { photo in
+                Assignment(file: photo.cell.file, cells: [{ [self] in
+                    guard let picture = snow?.field(photo.frame.size, night: scheme == .dark, scale: 1.5) else { throw Trouble("雪地画不出来") }
+                    return try Print(picture)
+                }])
+            }
+        }
+    }
+
+    // MARK: 水母
+
+    /// 小组件、换样子的卡片用的水母和海，拿 App 里那套（`SeaPaint`）画：样子才一模一样。夜里的另有一套，水母自己亮着。
+    private var jellyfish: [Assignment] {
+        let skin = JellyfishSkin(), most = Board.counts.upperBound
+        /// 第 `index` 只，连触手的正中在取景的哪里照 `photo` 来，伞的半径 `size` 点。
+        func one(_ index: Int, _ photo: Photo, _ scheme: ColorScheme, asleep: Bool = false, size: Double, scale: Double) -> () throws -> Print {
+            { [self] in
+                let frame = photo.frame.offsetBy(dx: -photo.subject.midX, dy: -photo.subject.midY + Double(JellyfishSkin.mouth / JellyfishSkin.radius) * size)
+                guard let picture = deep?.portrait(JellyfishSkin.stances[index], night: scheme == .dark, asleep: asleep, order: index, in: frame, size: size, scale: scale) else { throw Trouble("水母画不出来") }
+                return try Print(picture)
+            }
+        }
+        func school(_ scheme: ColorScheme, asleep: Bool) -> Assignment {
+            let photos = (0..<most).map { ((asleep ? skin.asleep($0, of: most) : nil) ?? skin.piece($0, of: most)).lit(skin, scheme) }
+            return Assignment(file: photos[0].cell.file, cells: photos.enumerated().map { one($0, $1.natural, scheme, asleep: asleep, size: Double(JellyfishSkin.radius * JellyfishSkin.shot), scale: scale) })
+        }
+        return [ColorScheme.light, .dark].flatMap { scheme -> [Assignment] in
+            let token = skin.token(0).lit(skin, scheme), square = CGRect(x: -50, y: -50, width: 100, height: 100)
+            return [
+                school(scheme, asleep: false), school(scheme, asleep: true),
+                // 单独一只，连触手比方框高一点点。
+                Assignment(file: token.file, cells: (0..<token.count).map { one($0, Photo(token, of: square, frame: square), scheme, size: 1.10 * 100 / TokenView.margin / 3.5, scale: 1.84) }),
+            ] + [skin.scene(scheme)].compactMap { $0 }.map { photo in
+                Assignment(file: photo.cell.file, cells: [{ [self] in
+                    guard let picture = deep?.sea(photo.frame.size, night: scheme == .dark, scale: 1.5) else { throw Trouble("海画不出来") }
+                    return try Print(picture)
+                }])
+            }
+        }
     }
 
     // MARK: 羊
