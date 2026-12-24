@@ -180,10 +180,10 @@ final class TodayTests: XCTestCase {
         XCTAssertFalse(undo.waitForExistence(timeout: 1))
     }
 
-    /// 除了钞票、锦鲤（见 `KoiTests`），每种皮肤：同一个地方点一下花掉，再点一下放回，点得偏一点也一样。
+    /// 除了钞票、锦鲤和小羊（见 `KoiTests`、`SheepTests`），每种皮肤：同一个地方点一下花掉，再点一下放回，点得偏一点也一样。
     func testTappingTheSamePlaceTwicePutsItBack() {
         // 都是第 2 份上偏离中心的一点，板子上的比例。
-        for (skin, dx, dy) in [("sheep", 0.47, 0.39), ("blueberry", 0.73, 0.33),
+        for (skin, dx, dy) in [("blueberry", 0.73, 0.33),
                                ("strawberry", 0.45, 0.30), ("pomegranate", 0.40, 0.36), ("orange", 0.80, 0.22),
                                ("flower", 0.73, 0.25), ("chocolate", 0.42, 0.13)] {
             launch(skin: skin)

@@ -94,10 +94,10 @@ final class StoreTests: XCTestCase {
         app.buttons["store"].tap()
         XCTAssertTrue(total.comesUp())
 
-        // 示例数据里 15 日中午连着花了 2 份，存下 7 份 ¥147（零头攒到月底最后一份）。曲线上 12 月 31 天从左到右，15 日在 14/30 处。
+        // 示例数据里 15 日中午连着花了 2 份，存下 7 份 ¥147（零头攒到月底最后一份）。曲线上 12 月 31 天从左到右一天一格，15 日在 15/31 处。
         let chart = app.descendants(matching: .any)["month-chart"]
         XCTAssertTrue(chart.waitForExistence(timeout: 3))
-        chart.coordinate(withNormalizedOffset: CGVector(dx: 14.0 / 30, dy: 0.75)).tap()
+        chart.coordinate(withNormalizedOffset: CGVector(dx: 15.0 / 31, dy: 0.75)).tap()
         let list = app.descendants(matching: .any)["day-purchases"]
         XCTAssertTrue(list.waitForExistence(timeout: 3))
         XCTAssertTrue(list.staticTexts["存下 ¥147"].waitForExistence(timeout: 3))
@@ -106,14 +106,14 @@ final class StoreTests: XCTestCase {
         snapshot("day-purchases")
         Thread.sleep(forTimeInterval: 1)
         XCTAssertTrue(list.exists, "松手还停着")
-        chart.coordinate(withNormalizedOffset: CGVector(dx: 14.0 / 30, dy: 0.75)).tap() // 再点一下那天，收起来
+        chart.coordinate(withNormalizedOffset: CGVector(dx: 15.0 / 31, dy: 0.75)).tap() // 再点一下那天，收起来
         XCTAssertFalse(list.waitForExistence(timeout: 1.5))
         XCTAssertTrue(app.staticTexts["按住曲线看每一天"].exists)
 
         // 今天刚才连着点的两份也是一次。点别的日子直接换过去，不用先收起来。
-        chart.coordinate(withNormalizedOffset: CGVector(dx: 14.0 / 30, dy: 0.75)).tap()
+        chart.coordinate(withNormalizedOffset: CGVector(dx: 15.0 / 31, dy: 0.75)).tap()
         XCTAssertTrue(list.waitForExistence(timeout: 3))
-        chart.coordinate(withNormalizedOffset: CGVector(dx: 15.0 / 30, dy: 0.75)).tap()
+        chart.coordinate(withNormalizedOffset: CGVector(dx: 16.0 / 31, dy: 0.75)).tap()
         XCTAssertTrue(list.staticTexts["还剩 ¥147"].waitForExistence(timeout: 3), "今天还没过完")
         // 每一次是一行，读出来是时刻和金额。
         XCTAssertEqual(list.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '¥42'")).count, 1, "两份合成一次")
@@ -136,15 +136,37 @@ final class StoreTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["按住曲线看每一天"].exists)
         // 账从 12 月 1 日开始：过完的日子累计存下的，和最上面一共存下的一样。
         let saved = total.label.components(separatedBy: "，").first?.replacingOccurrences(of: "一共存下 ", with: "") ?? ""
-        chart.coordinate(withNormalizedOffset: CGVector(dx: 14.0 / 30, dy: 0.75)).tap()
+        chart.coordinate(withNormalizedOffset: CGVector(dx: 15.0 / 31, dy: 0.75)).tap()
         XCTAssertTrue(list.staticTexts["累计 " + saved].waitForExistence(timeout: 3), saved)
 
         // 还没到的 20 日只有能花多少（9 份每份 21，零头攒到 31 日）。
-        chart.coordinate(withNormalizedOffset: CGVector(dx: 19.0 / 30, dy: 0.75)).tap()
+        chart.coordinate(withNormalizedOffset: CGVector(dx: 20.0 / 31, dy: 0.75)).tap()
         let later = chart.value as? String ?? ""
         XCTAssertTrue(later.contains("12月20日") && later.contains("能花 ¥189"), later)
         XCTAssertTrue(list.staticTexts["能花 ¥189"].waitForExistence(timeout: 3))
         snapshot("month-chart")
+    }
+
+    /// 一次用掉了明天的，累计掉到零下面：写「累计多花」，不写负号（12-24）。
+    /// 示例数据 1 月 1 日花了 2 份，存下 ¥147；2 日用掉 2 日、3 日两天的 ¥378，比日额多 ¥189，累计多花 ¥42。
+    func testSpendingAheadReadsAsOverspentInTotal() {
+        launch(now: "2027-01-02T12:00:00+08:00")
+        for index in 0..<9 { wedge(index).tap() }
+        expect("0 份，¥0")
+        app.buttons["next-day"].tap()
+        expect("9 份，¥189")
+        for index in 0..<9 { wedge(index).tap() }
+        expect("0 份，¥0")
+        app.buttons["store"].tap()
+        XCTAssertTrue(total.comesUp())
+        let chart = app.descendants(matching: .any)["month-chart"], list = app.descendants(matching: .any)["day-purchases"]
+        XCTAssertTrue(list.staticTexts["到今晚累计多花 ¥42"].waitForExistence(timeout: 3), chart.value as? String ?? "")
+        XCTAssertTrue(list.staticTexts["还剩 ¥0"].exists)
+        snapshot("month-chart-overspent")
+        chart.coordinate(withNormalizedOffset: CGVector(dx: 1.0 / 31, dy: 0.75)).tap()
+        XCTAssertTrue(list.staticTexts["累计 ¥147"].waitForExistence(timeout: 3), chart.value as? String ?? "")
+        chart.coordinate(withNormalizedOffset: CGVector(dx: 3.0 / 31, dy: 0.75)).tap()
+        XCTAssertTrue(list.staticTexts["提前用了 ¥189"].waitForExistence(timeout: 3), chart.value as? String ?? "")
     }
 
     /// 每个月一个罐子：以前的月份排在大罐子底下的架子上，写着几月、存下多少；罐子底下写这个月存下多少。

@@ -23,6 +23,14 @@ struct Print {
         }
     }
 
+    /// 不是颜色，是记下来的一个数（草皮每一处有多高）：原样写成灰色。
+    static func level(_ negative: Negative) -> Print {
+        Print(negative) { index in
+            let film = negative.portion[index] + negative.holder[index]
+            return SIMD4(SIMD3(repeating: film.w > 0.0005 ? film.x / film.w : 0), 1)
+        }
+    }
+
     /// 桌面上的影子：比没挡住时（`open`）暗了多少，就盖多黑的一层。`strength` 是浓淡，`fade` 是离照片的边多少像素开始收淡。
     static func shadow(_ negative: Negative, open: Float, strength: Float, fade: Float = 40) -> Print {
         // 东西边缘只露出一丝桌面，噪点最多，和旁边的匀一匀。影子本来就是糊的，看不出来。
@@ -38,17 +46,17 @@ struct Print {
         }
     }
 
-    /// 落在上面的影子是什么颜色，要抹开多少像素才看不出一处处的碎。草地上偏绿；金箔上偏褐，折痕比草粗；水底的是深青色，
+    /// 落在上面的影子是什么颜色，要抹开多少像素才看不出一处处的碎。金箔上偏褐，折痕粗；水底的是深青色，
     /// 和 App 里自己游的鱼的影子一样，要比夜里的水还深，不然深色模式下影子反倒亮起来。
     struct Rough {
         var color: SIMD3<Float>
         var reach: Int
-        static let grass = Rough(color: SIMD3(0.05, 0.10, 0.03), reach: 7), foil = Rough(color: SIMD3(0.17, 0.08, 0.02), reach: 14)
+        static let foil = Rough(color: SIMD3(0.17, 0.08, 0.02), reach: 14)
         static let water = Rough(color: SIMD3(0.02, 0.10, 0.12), reach: 3)
     }
 
     /// 一份，连同它落在底下的影子。`empty` 是拿走以后的样子，两张一比就知道底下暗了多少、染上了什么颜色。
-    /// `rough`：底下是草、皱过的金箔那样细碎的东西，一处处对不上（箔还像镜子，拿走这一份，映在里面的也跟着变），
+    /// `rough`：底下是皱过的金箔那样细碎的东西，一处处对不上（箔还像镜子，拿走这一份，映在里面的也跟着变），
     /// 抹得更匀，影子只算深浅，染成给的这个颜色。不然那些碎点躺在原处看不出，这一份一飞起来就跟着跑。
     /// `shade`：影子留几成。盖子的影子要在 0.4 以下，App 里才分得清哪些是影子、哪些是盖子本身（`Darkroom.parted`）。
     static func piece(_ negative: Negative, over empty: Negative, rough: Rough? = nil, shade: Float = 1) -> Print {
@@ -106,17 +114,17 @@ struct Print {
         }
     }
 
-    /// 已经画好的一张图，满满一块，没有透明的地方。
+    /// 已经画好的一张图（`LagoonPaint`、`MeadowPaint` 画的）。
     init(_ picture: CGImage) throws {
         width = picture.width
         height = picture.height
         guard let space = CGColorSpace(name: CGColorSpace.displayP3),
               let canvas = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
-                                     bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue), let bytes = canvas.data
+                                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), let bytes = canvas.data
         else { throw Trouble("画不进去") }
         canvas.draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))
         let dots = bytes.assumingMemoryBound(to: UInt8.self)
-        pixels = (0..<width * height).map { SIMD4(Float(dots[$0 * 4]), Float(dots[$0 * 4 + 1]), Float(dots[$0 * 4 + 2]), 255) / 255 }
+        pixels = (0..<width * height).map { SIMD4(Float(dots[$0 * 4]), Float(dots[$0 * 4 + 1]), Float(dots[$0 * 4 + 2]), Float(dots[$0 * 4 + 3])) / 255 }
     }
 
     /// 几格从左到右拼成一条。每格一样大。

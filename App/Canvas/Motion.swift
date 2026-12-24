@@ -22,7 +22,7 @@ enum Motion {
         let left = exp(-pull * time) * (1 + (pull - start) * time + ease * time * time)
         return (1 - left, left < 0.0003)
     }
-    /// 零点结算：盖上盖子、关上栅栏、关门转拨盘。稍沉一点，几乎不回弹。
+    /// 零点结算：盖上盖子、关门转拨盘。稍沉一点，几乎不回弹。
     static let close = Animation.spring(duration: 0.6, bounce: 0.1)
     /// 换月：上个月的罐子走开、这个月的进来。不回弹，`swapTime` 秒差不多走完。
     static let swap = Animation.spring(duration: 0.7, bounce: 0)

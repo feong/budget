@@ -61,6 +61,8 @@ import simd
 
     /// 最多几圈涟漪、几条鱼一起画。
     static let mostRings = 12, mostFish = 96
+    /// 光网一点几个像素。原来是 1.5，只有屏幕一半细：光聚得比一个像素还窄的地方画不全，线断成一节一节的，像串珠。
+    static let detail = 3
 
     private let kit: Kit
     private let queue: MTLCommandQueue
@@ -85,15 +87,11 @@ import simd
         await Task.detached(priority: .userInitiated) { Kit(device) }.value.flatMap(LagoonPaint.init)
     }
 
-    /// 只编译一遍着色器，让系统记住：换成锦鲤、轮到锦鲤的那天，水马上就出来。慢，放在后台做；打开一次 App 做一遍就够。
-    public nonisolated static func prepare() { _ = prepared }
+    /// 只编译一遍着色器（`Wild.Kind.prepare`）。
+    nonisolated static func prepare() { _ = prepared }
     private nonisolated static let prepared: Void = {
         if let device = MTLCreateSystemDefaultDevice() { _ = Pipes(device) }
     }()
-
-    /// 屏幕那一层要用的格式：和照片一样，存的是屏幕上的颜色，混合也照这个算。
-    public nonisolated static let format = MTLPixelFormat.bgra8Unorm
-    public nonisolated static var space: CGColorSpace? { CGColorSpace(name: CGColorSpace.displayP3) }
 
     /// 画一帧到 `target`，交给 GPU 就返回。画不了返回 nil。
     @discardableResult public func draw(_ shot: Shot, to target: MTLTexture) -> MTLCommandBuffer? {
@@ -107,7 +105,7 @@ import simd
             if let start = fish.baseAddress, count > 0 { school.contents().copyMemory(from: start, byteCount: count * MemoryLayout<Fish>.stride) }
         }
         var water = Water(size: SIMD2(Float(shot.size.width), Float(shot.size.height)), scroll: SIMD2(Float(shot.scroll.x), Float(shot.scroll.y)),
-                          time: Float(shot.time), night: Float(shot.night), detail: Float(target.width) / Float(shot.size.width), rings: Int32(rings.count))
+                          time: Float(shot.time), night: Float(shot.night), detail: Float(sheets.net.width) / Float(shot.size.width), rings: Int32(rings.count))
         let circles = rings.isEmpty ? [Ring(at: .zero, age: 0, force: 0)] : rings
 
         /// 画一遍：画到哪、清不清、怎么画。
@@ -183,19 +181,7 @@ import simd
 
     /// 画一帧成一张图，`scale` 是 1 点几个像素。出图的程序和测试用。
     package func picture(_ shot: Shot, scale: Double) -> CGImage? {
-        let width = Int((shot.size.width * scale).rounded()), height = Int((shot.size.height * scale).rounded())
-        let plan = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Self.format, width: max(width, 1), height: max(height, 1), mipmapped: false)
-        plan.usage = [.renderTarget, .shaderRead]
-        plan.storageMode = .shared
-        guard let target = kit.device.makeTexture(descriptor: plan), let buffer = draw(shot, to: target) else { return nil }
-        buffer.waitUntilCompleted()
-        guard buffer.status == .completed, let space = Self.space,
-              let canvas = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
-                                     bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
-              let bytes = canvas.data
-        else { return nil }
-        target.getBytes(bytes, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
-        return canvas.makeImage()
+        Easel.picture(shot.size, scale: scale, kit.device) { draw(shot, to: $0) }
     }
 
     // MARK: 跟着画面大小走的几张
@@ -225,9 +211,10 @@ import simd
             return kit.device.makeTexture(descriptor: plan)
         }
         let width = Int(size.width.rounded(.up)), height = Int(size.height.rounded(.up))
-        guard let slopes = sheet(.rg16Float, width, height), let net = sheet(.r16Float, width * 3 / 2, height * 3 / 2, smaller: 5),
-              let shade = sheet(.r8Unorm, width / 2, height / 2), let under = sheet(Self.format, target.width, target.height),
-              let fine = sheet(.r16Float, width * 3 / 2, height * 3 / 2, samples: Pipes.samples)
+        // 最小的那几级给鱼身上用，要抹开 7 点（`lagoon.msl` 的 `wet`）。
+        guard let slopes = sheet(.rg16Float, width, height), let net = sheet(.r16Float, width * Self.detail, height * Self.detail, smaller: 6),
+              let shade = sheet(.r8Unorm, width / 2, height / 2), let under = sheet(Easel.format, target.width, target.height),
+              let fine = sheet(.r16Float, width * Self.detail, height * Self.detail, samples: Pipes.samples)
         else { return nil }
         let made = Sheets(size: size, slopes: slopes, net: net, shade: shade, under: under, fine: fine)
         sheets = made
@@ -242,12 +229,8 @@ import simd
         static let samples = 4
 
         init?(_ device: MTLDevice) {
-            guard let file = Darkroom.file("lagoon", "msl"), let source = try? String(contentsOf: file, encoding: .utf8) else { return nil }
-            // 哪个系统上都按 iOS 18 的那一版语言编译：在新系统上编得过，旧系统上就编得过。
-            let options = MTLCompileOptions()
-            options.languageVersion = .version3_2
             do {
-                let library = try device.makeLibrary(source: source, options: options)
+                let library = try Easel.library("lagoon", device)
                 func pipeline(_ vertex: String, _ fragment: String, _ format: MTLPixelFormat, samples: Int = 1,
                               _ blend: (MTLRenderPipelineColorAttachmentDescriptor) -> Void = { _ in }) throws -> MTLRenderPipelineState {
                     let plan = MTLRenderPipelineDescriptor()
@@ -267,10 +250,10 @@ import simd
                 // 几片光叠在一起加起来；几条鱼的影子叠在一起不会更黑。
                 net = try pipeline("beam", "net", .r16Float, samples: Self.samples) { $0.isBlendingEnabled = true; $0.destinationRGBBlendFactor = .one }
                 shade = try pipeline("cast_", "shade", .r8Unorm) { $0.isBlendingEnabled = true; $0.destinationRGBBlendFactor = .one; $0.rgbBlendOperation = .max }
-                ground = try pipeline("screen", "ground", LagoonPaint.format)
-                arm = try pipeline("arm", "paddle", LagoonPaint.format, over)
-                body = try pipeline("body", "flank", LagoonPaint.format, over)
-                top = try pipeline("screen", "top", LagoonPaint.format)
+                ground = try pipeline("screen", "ground", Easel.format)
+                arm = try pipeline("arm", "paddle", Easel.format, over)
+                body = try pipeline("body", "flank", Easel.format, over)
+                top = try pipeline("screen", "top", Easel.format)
             } catch {
                 assertionFailure("\(error)")
                 return nil
@@ -285,38 +268,16 @@ import simd
         let coats, fins, lights, soft: MTLTexture
 
         init?(_ device: MTLDevice) {
-            guard let pipes = Pipes(device),
-                  let coats = Self.album(Specimen.coat, Specimen.coats, device), let fins = Self.album(Specimen.pectoral, Specimen.coats, device),
-                  let lights = Self.album(Specimen.light, Specimen.lamps, device), let soft = Self.outline(device),
-                  let queue = device.makeCommandQueue(), let buffer = queue.makeCommandBuffer(), let blit = buffer.makeBlitCommandEncoder()
+            func album(_ file: String, _ count: Int) -> MTLTexture? { Easel.album((0..<count).map { Cell(file, $0, of: count) }, device) }
+            guard let pipes = Pipes(device), let coats = album(Specimen.coat, Specimen.coats), let fins = album(Specimen.pectoral, Specimen.coats),
+                  let lights = album(Specimen.light, Specimen.lamps), let soft = Self.outline(device), Easel.shrink([coats, fins, lights], device)
             else { return nil }
-            for album in [coats, fins, lights] { blit.generateMipmaps(for: album) }
-            blit.endEncoding()
-            buffer.commit()
             self.device = device
             self.pipes = pipes
             self.coats = coats
             self.fins = fins
             self.lights = lights
             self.soft = soft
-        }
-
-        /// 一条照片里的几格，一格一页。
-        private static func album(_ file: String, _ count: Int, _ device: MTLDevice) -> MTLTexture? {
-            let cells = (0..<count).map { Cell(file, $0, of: count) }
-            defer { Darkroom.forget(cells) }
-            guard let first = Darkroom.photo(cells[0]) else { return nil }
-            let plan = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: first.width, height: first.height, mipmapped: true)
-            plan.textureType = .type2DArray
-            plan.arrayLength = count
-            guard let album = device.makeTexture(descriptor: plan) else { return nil }
-            for (page, cell) in cells.enumerated() {
-                guard let photo = Darkroom.photo(cell), photo.width == first.width, let data = photo.dataProvider?.data, let bytes = CFDataGetBytePtr(data)
-                else { return nil }
-                album.replace(region: MTLRegionMake2D(0, 0, photo.width, photo.height), mipmapLevel: 0, slice: page,
-                              withBytes: bytes, bytesPerRow: photo.bytesPerRow, bytesPerImage: photo.bytesPerRow * photo.height)
-            }
-            return album
         }
 
         /// 影子：照身子的轮廓抹开，四周多留 14（`lagoon.msl` 的 `BLUR`）。几种花纹都一个样子，只做一张。

@@ -2,7 +2,7 @@ import XCTest
 
 /// 锦鲤没有板子也没有罐子，整块屏幕是一片水，鱼在里面到处游。点一条就花一份；从它身上拖开是走到别处，不花；
 /// 点在水上什么都不发生，花掉的只能靠回退按钮放回。
-/// `-calm 1`：鱼待在原处只摆尾，在哪由看不见的 `fish-0`…报出来。
+/// `-calm 1`：鱼待在原处只摆尾，在哪由看不见的 `animal-0`…报出来。
 @MainActor
 final class KoiTests: XCTestCase {
     private let app = XCUIApplication()
@@ -21,7 +21,7 @@ final class KoiTests: XCTestCase {
 
     private var board: XCUIElement { app.descendants(matching: .any)["board"] }
     private var undo: XCUIElement { app.buttons["undo"] }
-    private func fish(_ slot: Int) -> XCUIElement { app.descendants(matching: .any)["fish-\(slot)"] }
+    private func fish(_ slot: Int) -> XCUIElement { app.descendants(matching: .any)["animal-\(slot)"] }
 
     /// 一条鱼的正中，先等它在。按屏幕量，不挂在它身上：它花掉以后，同一个地方还能再点。
     private func middle(_ slot: Int) -> XCUICoordinate {
@@ -100,7 +100,7 @@ final class KoiTests: XCTestCase {
         XCTAssertTrue(december.wait(for: \.isSelected, toEqual: true, timeout: 3), "架子照样翻到那个月")
         december.tap()
         XCTAssertTrue(december.wait(for: \.isSelected, toEqual: false, timeout: 3))
-        app.descendants(matching: .any)["month-chart"].coordinate(withNormalizedOffset: CGVector(dx: 1.0 / 30, dy: 0.75)).tap()
+        app.descendants(matching: .any)["month-chart"].coordinate(withNormalizedOffset: CGVector(dx: 2.0 / 31, dy: 0.75)).tap()
         XCTAssertTrue(app.descendants(matching: .any)["day-purchases"].staticTexts.matching(NSPredicate(format: "label CONTAINS '1月2日'")).firstMatch
             .waitForExistence(timeout: 3), "曲线照样点得到一天")
         app.buttons["settings"].tap()

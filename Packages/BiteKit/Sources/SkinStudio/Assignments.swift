@@ -11,7 +11,7 @@ import SwiftUI
 }
 
 private extension Skin {
-    /// 垫在底下的容器。锦鲤没有，别的都有。
+    /// 垫在底下的容器。锦鲤、小羊没有，别的都有。
     func holder(count: Int, scheme: ColorScheme) -> Photo { back(count: count, scheme: scheme)! }
 }
 
@@ -24,21 +24,18 @@ private extension Skin {
     private let scale = Double(Board.photoDensity)
     /// 上一个拍好的空橘子（空石榴），同一种份数的每一瓣（每一格）都拿它当底。
     private var empty: (file: String, film: Negative)?
-    /// 草地上每只羊平时的底片：头挪开的几格从它搬身子。
-    private var calms: [Int: Film] = [:]
-    /// 没有羊的草地。每只羊都拍在正中，底下是同一块，拍一次就够。
-    private var lawn: Negative?
     private var desks: [Float: Float] = [:]
-    /// App 里画水的那套，锦鲤的水照片用它画。标本还没拍过时没有。
-    private let paint: LagoonPaint?
+    /// App 里画水、画草地的那两套，不会动的地方用的水、草地和羊拿它们画。标本还没拍过时没有。
+    private let water: LagoonPaint?, grass: MeadowPaint?
 
-    init(stage: Stage, care: Double, paint: LagoonPaint?) {
+    init(stage: Stage, care: Double, water: LagoonPaint?, grass: MeadowPaint?) {
         self.stage = stage
         self.care = care
-        self.paint = paint
+        self.water = water
+        self.grass = grass
     }
 
-    var all: [Assignment] { orange + blueberry + strawberry + pomegranate + sheep + cash + flower + koi + chocolate + jar + pen + safe }
+    var all: [Assignment] { orange + blueberry + strawberry + pomegranate + sheep + cash + flower + koi + chocolate + jar + safe }
 
     // MARK: 怎么拍
 
@@ -56,20 +53,10 @@ private extension Skin {
     private let middle = CGPoint(x: Board.side / 2, y: Board.side / 2)
 
     private func take(_ scene: String, _ frame: CGRect, _ flags: UInt32, _ shot: Shot, _ spots: [SIMD4<Float>] = [],
-                      scale: Double? = nil, samples: Double = 96, steady: Bool = false) throws -> Negative {
+                      scale: Double? = nil, samples: Double = 96) throws -> Negative {
         var shot = shot
         shot.flags = flags
-        return try stage.shoot(scene, frame: frame, scale: scale ?? self.scale, samples: max(4, Int(samples * care)), shot: shot, spots: spots,
-                               steady: steady)
-    }
-
-    /// 只曝光，每轮放一遍。`base` 是同一个取景、只有一小块不一样的另一张（见 `Stage.expose`）。
-    private func expose(_ scene: String, _ frame: CGRect, _ flags: UInt32, _ shot: Shot, _ spots: [SIMD4<Float>], samples: Double,
-                        like base: Film? = nil) throws -> Film {
-        var shot = shot
-        shot.flags = flags
-        return try stage.expose(scene, frame: frame, scale: scale, samples: max(4, Int(samples * care)), shot: shot, spots: spots,
-                                steady: true, like: base)
+        return try stage.shoot(scene, frame: frame, scale: scale ?? self.scale, samples: max(4, Int(samples * care)), shot: shot, spots: spots)
     }
 
     /// 没有东西挡着时，桌面有多亮。只和镜头的仰角有关。
@@ -94,12 +81,12 @@ private extension Skin {
 
     /// 一份，连同它落在容器上的影子。`flags` 是容器那几样。
     private func piece(_ scene: String, _ photo: Photo, _ shot: Shot, _ spots: [SIMD4<Float>], flags: UInt32 = Part.holder,
-                       adding: UInt32 = Part.piece, scale: Double? = nil, samples: Double = 160, steady: Bool = false,
+                       adding: UInt32 = Part.piece, scale: Double? = nil, samples: Double = 160,
                        shade: Float = 1) -> () throws -> Print {
         { [self] in
-            let with = try take(scene, photo.frame, flags | adding, shot, spots, scale: scale, samples: samples, steady: steady)
-            let without = try take(scene, photo.frame, flags, shot, spots, scale: scale, samples: samples, steady: steady)
-            return Print.piece(with, over: without, rough: ["sheep": .grass, "koi": .water][scene], shade: shade)
+            let with = try take(scene, photo.frame, flags | adding, shot, spots, scale: scale, samples: samples)
+            let without = try take(scene, photo.frame, flags, shot, spots, scale: scale, samples: samples)
+            return Print.piece(with, over: without, rough: scene == "koi" ? .water : nil, shade: shade)
         }
     }
 
@@ -305,80 +292,88 @@ private extension Skin {
 
     // MARK: 羊
 
-    private static let slope = Float(38) * .pi / 180
-
-    /// 从斜上方看的一块草地。`edge` 是它在画面上的样子，地上的进深要按仰角放长。
-    private func meadow(_ edge: CGRect, corner: Float, gaps: Float, inset: Float) -> Shot {
-        var shot = slab(edge, corner: 1000)
-        shot.elevation = Self.slope
-        shot.b /= sin(Self.slope)
-        shot.d /= sin(Self.slope)
-        shot.e = min(corner, shot.a, shot.b)
-        shot.f = gaps
-        shot.g = inset
-        return shot
+    /// 小组件、换样子的卡片用的羊和草地，拿 App 里那套（`MeadowPaint`）画：样子才一模一样。拍好标本、重新编译过才画得出来。
+    private var sheep: [Assignment] {
+        let skin = SheepSkin()
+        func scene(_ scheme: ColorScheme) -> Assignment? {
+            guard let photo = skin.scene(scheme) else { return nil }
+            return Assignment(file: photo.cell.file, cells: [{ [self] in
+                guard let picture = grass?.lawn(photo.frame.size, plain: SheepSkin.plain, night: scheme == .dark ? 1 : 0, scale: 1.5) else { throw Trouble("草地画不出来") }
+                return try Print(picture)
+            }])
+        }
+        /// 一只羊，身子正中在取景的哪里照 `photo` 来，一单位画 `size` 点。
+        func sheep(_ index: Int, _ photo: Photo, asleep: Bool = false, size: Double, scale: Double) -> () throws -> Print {
+            { [self] in
+                let frame = photo.frame.offsetBy(dx: -photo.subject.midX, dy: -photo.subject.midY)
+                let stance = SheepSkin.stances[index % SheepSkin.stances.count]
+                guard let picture = grass?.portrait(stance, asleep: asleep, order: index, in: frame, size: size, scale: scale)
+                else { throw Trouble("羊画不出来") }
+                return try Print(picture)
+            }
+        }
+        /// 十只一条，醒着的和趴着睡的各一条。
+        func flock(asleep: Bool) -> Assignment {
+            let most = Board.counts.upperBound
+            let photos = (0..<most).map { (asleep ? skin.asleep($0, of: most) : nil) ?? skin.piece($0, of: most) }
+            return Assignment(file: photos[0].cell.file, cells: photos.enumerated().map { sheep($0, $1.natural, asleep: asleep, size: SheepSkin.shot, scale: scale) })
+        }
+        let side = 31 * 2 * TokenView.margin, token = skin.token(0)
+        let square = CGRect(x: middle.x - side / 2, y: middle.y - side / 2, width: side, height: side)
+        return fleece + [ColorScheme.light, .dark].compactMap(scene) + [
+            flock(asleep: false), flock(asleep: true),
+            Assignment(file: token.file, cells: (0..<token.count).map { sheep($0, Photo(token, of: square, frame: square), size: 1, scale: 184 / side) }),
+        ]
     }
 
-    private var sheep: [Assignment] {
-        let skin = Skins.skin(.sheep)
-        let backFence: UInt32 = 8
-        let meadows = Board.counts.map { count in
-            let back = skin.holder(count: count, scheme: .light)
-            var shot = meadow(back.subject, corner: 46, gaps: 6, inset: 18)
-            shot.count = Int32(count)
-            return holder("sheep", back, shot, laid(skin, count), flags: Part.holder | backFence)
-        }
-        let field: Shot = {
-            var shot = meadow(CGRect(x: 10, y: 60, width: 320, height: 220), corner: 40, gaps: 5, inset: 16)
-            shot.count = 1
-            return shot
-        }()
-        let most = Board.counts.upperBound
-        // 草地上的每一只：平时那张（`sheep`），和闲着时头一格一格挪到另一头的 8 格（`sheep-head-`）。同一个场景，只挪头。
-        // 每轮只放一遍（`steady`），每个像素的随机数只看像素和第几遍，碰不到头的光线每一格都一样，所以头的几格只拍头那边，
-        // 身子从平时那张的底片搬过来，一点不变，淡入淡出时羊毛不会闪。两样要一起重拍。
-        func pose(_ index: Int, head: Float, like still: Film? = nil) throws -> Film {
-            let (frame, spots) = view(index)
-            var shot = field
-            shot.variant = Int32(index)
-            shot.h = head
-            return try expose("sheep", frame, Part.holder | Part.piece, shot, spots, samples: 192, like: still)
-        }
-        func view(_ index: Int) -> (frame: CGRect, spots: [SIMD4<Float>]) {
-            let photo = skin.piece(index, of: most)
-            return (centered(photo.natural).frame, place([middle], size: skin.scale(count: most) / photo.zoom))
-        }
-        func calm(_ index: Int) throws -> Film {
-            if let ready = calms[index] { return ready }
-            let film = try pose(index, head: 0)
-            calms[index] = film
-            return film
-        }
-        func finished(_ film: Film) throws -> Print {
-            let (frame, spots) = view(0)
-            let grass = try lawn ?? take("sheep", frame, Part.holder, field, spots, samples: 192, steady: true)
-            lawn = grass
-            return Print.piece(try stage.develop(film), over: grass, rough: .grass)
-        }
-        let flock = Assignment(file: skin.piece(0, of: most).cell.file, cells: (0..<most).map { index in
-            { try finished(try calm(index)) }
-        })
-        let heads = (0..<most).compactMap { index -> Assignment? in
-            guard let head = skin.head(index, of: most) else { return nil }
-            return Assignment(file: head.frames[0].file, cells: head.frames.indices.map { step in
+    /// 活的羊、活的草地用的标本（`Fleece`）。
+    private var fleece: [Assignment] {
+        let body: UInt32 = 2048, puff: UInt32 = 4096, tile: UInt32 = 8192, sprig: UInt32 = 16384, height: UInt32 = 1024
+        // 从斜上方看，地上的进深要按仰角放长。
+        let slope = Float(38) * .pi / 180
+        var field = slab(CGRect(x: -30, y: -30, width: 400, height: 400), corner: 40)
+        field.elevation = slope
+        field.b /= sin(slope)
+        field.d /= sin(slope)
+        /// 一团毛转着圈拍，底下垫着草地：肚子底下映着草的绿。
+        func round(_ file: String, _ frame: CGRect, _ flag: UInt32, _ turns: ClosedRange<Int>, of all: Int) -> Assignment {
+            Assignment(file: file, cells: turns.map { turn in
                 { [self] in
-                    let film = try pose(index, head: Float(step + 1) / Float(head.frames.count), like: try calm(index))
-                    // 这只拍完了，平时那张的底片不用再留着占地方。
-                    if step == head.frames.count - 1 { calms[index] = nil }
-                    return try finished(film)
+                    var shot = field
+                    shot.f = Float(turn) / Float(all) * 2 * .pi
+                    var film = try take("sheep", frame, Part.piece | Part.holder | flag, shot, scale: Fleece.detail, samples: 192)
+                    film.holder = film.holder.map { _ in .zero }
+                    return .solid(film)
                 }
             })
         }
-        return meadows + [flock] + heads + [tokens(skin, "sheep", reach: 31, flags: Part.holder) { index in
-            var shot = field
-            shot.variant = Int32(index + 100)
-            return shot
-        }]
+        let rows = stride(from: 0, to: Fleece.turns, by: Fleece.row).map { first in
+            round("\(Fleece.wool)-\(first / Fleece.row)", Fleece.body, body, first...(first + Fleece.row - 1), of: Fleece.turns)
+        }
+        var turf = Shot()
+        turf.elevation = slope
+        turf.a = Float(Fleece.lawn.width / 2)
+        turf.b = Float(Fleece.lawn.height / 2) / sin(slope)
+        return rows + [
+            round(Fleece.tuft, Fleece.puff, puff, 0...(Fleece.puffs - 1), of: Fleece.puffs),
+            // 一格是颜色，一格是每个像素看到的那一点草离地多高。
+            Assignment(file: Fleece.grass, cells: [0, height].map { flag in
+                { [self] in
+                    let film = try take("sheep", Fleece.lawn, Part.holder | tile | flag, turf, scale: Fleece.turf, samples: flag > 0 ? 32 : 128)
+                    return flag > 0 ? .level(film) : .solid(film)
+                }
+            }),
+            Assignment(file: Fleece.flower, cells: (0..<Fleece.blooms).map { index in
+                { [self] in
+                    var shot = field
+                    shot.variant = Int32(index)
+                    shot.f = index < Fleece.daisies ? 0 : 1
+                    var film = try take("sheep", Fleece.bloom, Part.holder | sprig, shot, scale: Fleece.petal, samples: 256)
+                    film.holder = film.holder.map { _ in .zero }
+                    return .solid(film)
+                }
+            }),
+        ]
     }
 
     // MARK: 钞票
@@ -537,7 +532,7 @@ private extension Skin {
                 lagoon.fill(.init(pages: [], stored: 0))
                 lagoon.night = scheme == .dark ? 1 : 0
                 for frame in 0...600 { lagoon.advance(to: Double(frame) / 60) }
-                guard let picture = paint?.picture(lagoon.shot, scale: 1.5) else { throw Trouble("水画不出来") }
+                guard let picture = water?.picture(lagoon.shot, scale: 1.5) else { throw Trouble("水画不出来") }
                 return try Print(picture)
             }])
         }
@@ -660,18 +655,6 @@ private extension Skin {
             }]),
             Assignment(file: photos[1].cell.file, cells: [{ try half(1)(photos[1]) }]),
             Assignment(file: photos[2].cell.file, cells: [{ [self] in .solid(try take("jar", photos[2].frame, 2, shot, samples: 256)) }]),
-        ]
-    }
-
-    private var pen: [Assignment] {
-        let photos = StoreKind.pen.photos.map(store)
-        let around: UInt32 = 16, front: UInt32 = 32, gate: UInt32 = 64
-        let ground = CGRect(x: 6, y: 68, width: 268, height: 240).offsetBy(dx: middle.x - 140, dy: middle.y - 318)
-        let shot = meadow(ground, corner: 40, gaps: 5, inset: 12)
-        return [
-            holder("sheep", photos[0], shot, [], flags: Part.holder | around),
-            Assignment(file: photos[1].cell.file, cells: [piece("sheep", photos[1], shot, [], adding: front)]),
-            Assignment(file: photos[2].cell.file, cells: [piece("sheep", photos[2], shot, [], adding: gate)]),
         ]
     }
 

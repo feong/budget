@@ -1,113 +1,26 @@
 import BiteCore
 import CoreGraphics
 import Foundation
+import Metal
 import simd
 
-/// 锦鲤的那片水：没有盆，也没有池塘的岸，今天的画面、存放处，整块屏幕都是水，鱼哪里都能去。
-///
-/// 今天和存放处是同一片水的上下两段：往上拖，镜头顺着水往下走，存下的鱼就在那里游。往后翻一天，镜头往右走。
-/// 每一天的几条只在那天的一段里游，这样正看着的总是能花的；存下的都在存放处那一段。
+/// 锦鲤的那片水（`Wild`）：没有盆，也没有池塘的岸，今天的画面、存放处，整块屏幕都是水，鱼哪里都能去。
 /// 花掉一条，它往前一蹿潜下去；存下的，自己往下游进存放处；取回来，再游上来。
 ///
 /// 这里只算鱼怎么游、镜头底下看到什么，不管画（`LagoonPaint`），也不管账：该有哪些鱼由 App 照账本给（`Stock`）。
-@MainActor public final class Lagoon {
-    /// 水里该有哪些鱼。
-    public struct Stock: Equatable, Sendable {
-        public struct Page: Equatable, Sendable {
-            public var day: Day
-            public var count: Int
-            /// 花掉的几份。
-            public var gone: Set<Int>
-            /// 荷叶还盖着：底下的鱼看不见。
-            public var closed: Bool
-            /// 剩下的已经存下了。
-            public var stowed: Bool
-
-            public init(day: Day, count: Int, gone: Set<Int>, closed: Bool = false, stowed: Bool = false) {
-                self.day = day
-                self.count = count
-                self.gone = gone
-                self.closed = closed
-                self.stowed = stowed
-            }
-        }
-
-        /// 镜头附近的几天。不在里面的那几天，鱼就不留着。
-        public var pages: [Page]
-        /// 存放处里一共几条。
-        public var stored: Int
-        /// 新多出来的里面，有几条从左边游进来、再往下去存放处：隔了几天才打开，昨天以前存下的。
-        public var passing: Int
-
-        public init(pages: [Page], stored: Int, passing: Int = 0) {
-            self.pages = pages
-            self.stored = stored
-            self.passing = passing
-        }
-    }
-
-    /// 屏幕上哪里是什么，都按整块屏幕的坐标（连上下安全区）。
-    public struct Layout: Equatable, Sendable {
-        public var size: CGSize
-        /// 荷叶的中心：没轮到的那天，鱼都躲在它底下。
-        public var leaf: CGPoint
-        public var leafRadius: CGFloat
-        /// 今天的数字那一块。鱼可以从底下游过去，但不在那里歇着。
-        public var words: CGRect
-        /// 今天那一页上的按钮（回退、提前存下……）。鱼绕着走：在按钮底下的话，想点鱼会点到按钮。
-        public var signs: [CGRect]
-        /// 过一会儿会出来按钮的地方（花完以后的那排标签）。平时照常游过去，只是刚打开时不摆在那里：
-        /// 减弱动态效果时鱼一直待在原处，按钮出来就把它盖住了，点不到。
-        public var later: [CGRect]
-        /// 存放处里空着的那一块，存下的鱼多半在这里转。
-        public var clear: CGRect
-        /// 鱼的肩膀最高、最低能到哪里。上面让开刘海；下面平时到屏幕底，第一次设置时下半截是按钮，只到板子底边。
-        public var roof: CGFloat
-        public var floor: CGFloat
-
-        public init(size: CGSize, leaf: CGPoint, leafRadius: CGFloat, words: CGRect, signs: [CGRect] = [], later: [CGRect] = [],
-                    clear: CGRect, roof: CGFloat = 40, floor: CGFloat) {
-            self.size = size
-            self.leaf = leaf
-            self.leafRadius = leafRadius
-            self.words = words
-            self.signs = signs
-            self.later = later
-            self.clear = clear
-            self.roof = roof
-            self.floor = floor
-        }
-    }
-
-    /// 镜头：左右正看着哪天（`Day.number`，拖着时带小数），上下从今天（0）到存放处（1），再往右走开了几个屏幕（设置、换样子这些页）。
-    /// 用绝对的日子，不用「今天往后第几天」：跨过零点时今天换了，看着的那天没换，画面就不会跳。
-    public struct Lens: Equatable, Sendable {
-        public var along: Double
-        public var rise: Double
-        public var aside: Double
-        /// 减弱动态效果、又不是手指拖着走：两段水都不挪，今天的鱼淡掉，存下的淡入。
-        public var flat: Bool
-
-        public init(along: Double = 0, rise: Double = 0, aside: Double = 0, flat: Bool = false) {
-            self.along = along
-            self.rise = rise
-            self.aside = aside
-            self.flat = flat
-        }
-    }
+@MainActor public final class Lagoon: Habitat {
+    public typealias Stock = Wild.Stock
+    public typealias Layout = Wild.Layout
+    public typealias Lens = Wild.Lens
 
     public var lens = Lens() { didSet { if epoch == nil { epoch = lens.along } } }
-    /// 0 是白天，1 是夜里。
     public var night = 0.0
-    /// 今天那几条有多实：换样子时跟着今天的画面一起淡掉。
     public var fade = 1.0
-    /// 减弱动态效果：都停在原处，水也不动，花掉、放回只是淡出、淡入。
     public private(set) var still = false
-    /// 鱼都待在原处，只摆尾。UI 测试用：到处游的话，找到它再去点，它已经不在那里了。
+    public let trek = 0.0
+    /// 待在原处，只摆尾。
     public var calm = false
-    /// 手指按着的几条，是正看着的那天的。
     public var held: Set<Int> = []
-    /// 画出来了，看得见。刚打开 App 时着色器还在编译，新一天那一段要等它。
     public var ready = false
 
     private(set) var fish: [Carp] = []
@@ -116,14 +29,14 @@ import simd
     private(set) var time = 0.0
     private var rings: [Ring] = []
     private var clock: Double?
-    private var spare = 0.0
+    private var beat = Beat()
     private var dice = Dice(state: 0x5EA)
     /// 水底挪了多远从哪天量起：从头一次看的那天，数字小，着色器里才算得准。
     private var epoch: Double?
     private var sense = Sense()
 
     private struct Ring {
-        var home: Carp.Home
+        var home: Wild.Home
         var at: SIMD2<Double>
         var born: Double
         var force: Double
@@ -187,7 +100,7 @@ import simd
             var order = 0
             let homes = spots(page.count, on: page.day, length: length)
             for slot in 0..<max(page.count, 0) {
-                let tag = Carp.Tag(day: page.day, slot: slot)
+                let tag = Wild.Tag(day: page.day, slot: slot)
                 var index = fish.firstIndex { $0.tag == tag }
                 if page.closed {
                     // 盖回去：荷叶漂回来，还在的鱼躲到底下。镜头不在那里，或者还没画过一帧，就不用演，直接没有。
@@ -246,7 +159,6 @@ import simd
         if still { settle() } else if !fresh, next.passing > 0, old?.passing == 0 { pass(next.passing) }
     }
 
-    /// 打开、关上「减弱动态效果」。
     public func hush(_ on: Bool) {
         guard on != still else { return }
         still = on
@@ -273,7 +185,7 @@ import simd
         rings = []
     }
 
-    private func born(_ home: Carp.Home, tag: Carp.Tag?, coat: Int, length: Double, at spot: (at: SIMD2<Double>, heading: Double)) -> Carp {
+    private func born(_ home: Wild.Home, tag: Wild.Tag?, coat: Int, length: Double, at spot: (at: SIMD2<Double>, heading: Double)) -> Carp {
         var one = Carp(home: home, tag: tag, coat: coat, layer: dice.next(), length: length, at: spot.at, heading: spot.heading, beat: dice.next())
         one.cruise = home == .store ? dice.between(0.28, 0.5) : dice.between(0.17, 0.29)
         one.speed = one.cruise * length * 0.8
@@ -341,7 +253,7 @@ import simd
     }
 
     /// 游到另一页去：屏幕上看着的位置不变，换成那一页的坐标，再自己游过去。
-    private func send(_ index: Int, to home: Carp.Home, after wait: Double) {
+    private func send(_ index: Int, to home: Wild.Home, after wait: Double) {
         let from = origin(fish[index].home), to = origin(home)
         fish[index].home = home
         fish[index].move(by: from - to)
@@ -366,7 +278,7 @@ import simd
     /// 手指点了一下水：水面荡开一圈。`point` 是屏幕上的位置，`day` 是正看着的那天，看着存放处时是 nil。
     /// 存放处里挨得近的几条吓一跳，往外蹿开，越近蹿得越远。今天的不躲：手指多半是想点它，没点准。
     public func stir(at point: CGPoint, on day: Day?) {
-        let home = day.map { Carp.Home.day($0) } ?? .store, at = SIMD2(Double(point.x), Double(point.y)) - origin(home)
+        let home = day.map { Wild.Home.day($0) } ?? .store, at = SIMD2(Double(point.x), Double(point.y)) - origin(home)
         ring(home, at: at, force: 0.5)
         guard home == .store, !still else { return }
         for index in fish.indices where fish[index].home == .store && fish[index].act == .swim {
@@ -377,7 +289,7 @@ import simd
         }
     }
 
-    private func ring(_ home: Carp.Home, at: SIMD2<Double>, force: Double, after: Double = 0) {
+    private func ring(_ home: Wild.Home, at: SIMD2<Double>, force: Double, after: Double = 0) {
         guard !still else { return }
         rings.append(Ring(home: home, at: at, born: time + after, force: force))
     }
@@ -398,7 +310,10 @@ import simd
         return best?.slot
     }
 
-    /// 这天的第 `slot` 条现在在屏幕上哪里，花掉了、还盖着就没有。测试用。
+    /// 荷叶盖着，点到的是荷叶，它自己会晃一晃（`CanvasView.refuse`）。
+    public func refuse(_ slot: Int, on day: Day) {}
+
+    /// 花掉了、还盖着就没有。
     public func place(of slot: Int, on day: Day) -> CGPoint? {
         guard let one = fish.first(where: { $0.home == .day(day) && $0.tag?.slot == slot && $0.alive }) else { return nil }
         let at = one.at + origin(one.home)
@@ -407,34 +322,12 @@ import simd
 
     // MARK: 镜头
 
-    private var width: Double { Double(layout?.size.width ?? 0) }
-    private var height: Double { Double(layout?.size.height ?? 0) }
-
-    /// 一页的左上角这会儿在屏幕上哪里。
-    func origin(_ home: Carp.Home) -> SIMD2<Double> {
-        switch home {
-        case .day(let day): SIMD2((Double(day.number) - lens.along - (lens.flat ? 0 : lens.aside)) * width, lens.flat ? 0 : -lens.rise * height)
-        case .store: lens.flat ? .zero : SIMD2(-lens.aside * width, (1 - lens.rise) * height)
-        }
-    }
-
-    /// 镜头里看得见这一页的一部分。
-    func sees(_ home: Carp.Home) -> Bool {
-        let at = origin(home)
-        return abs(at.x) < width && abs(at.y) < height && shown(home) > 0
-    }
-
-    /// 这一页的鱼这会儿有多实。
-    private func shown(_ home: Carp.Home) -> Double {
-        switch home {
-        case .day: fade * (lens.flat ? 1 - lens.rise : 1)
-        // 存放处的也跟着淡：它们的尾巴会从屏幕底下探上来一截。
-        case .store: fade * (lens.flat ? lens.rise * (1 - min(lens.aside, 1)) : 1)
-        }
-    }
+    private var view: Wild.View { Wild.View(size: layout?.size ?? .zero, lens: lens, fade: fade) }
+    func origin(_ home: Wild.Home) -> SIMD2<Double> { view.origin(home) }
+    func sees(_ home: Wild.Home) -> Bool { view.sees(home) }
 
     /// 鱼的肩膀能到的地方，那一页自己的坐标。身子可以伸出屏幕一截，肩膀一直在画面里，点得到。
-    private func page(_ home: Carp.Home) -> CGRect {
+    private func page(_ home: Wild.Home) -> CGRect {
         guard let layout else { return .zero }
         let low = home == .store ? layout.size.height - 24 : min(layout.floor, layout.size.height - 74)
         return CGRect(x: 14, y: layout.roof, width: layout.size.width - 28, height: max(low - layout.roof, 80))
@@ -443,7 +336,7 @@ import simd
     // MARK: 去哪
 
     /// 挑一个空一点的地方：随便挑几处，取离别的鱼、和它们要去的地方最远的。数字底下少去；存放处里多去空着的那一块。
-    private func open(in page: CGRect, length: Double, among home: Carp.Home, for mine: Int? = nil) -> SIMD2<Double> {
+    private func open(in page: CGRect, length: Double, among home: Wild.Home, for mine: Int? = nil) -> SIMD2<Double> {
         guard let layout else { return .zero }
         var best = SIMD2(Double(page.midX), Double(page.midY)), most = -Double.infinity
         for _ in 0..<(home == .store ? 3 : 6) {
@@ -493,7 +386,7 @@ import simd
 
     // MARK: 往前走
 
-    /// 手机怎么样，参数同 `Jostle.step`。只有看着存放处时才给：手机刚一歪，存下的鱼跟着水往低的那边涌过去，使劲一晃吓得乱窜。
+    /// 手机刚一歪，存下的鱼跟着水往低的那边涌过去，使劲一晃吓得乱窜。
     public func feel(pull: CGVector, shake: CGVector, over elapsed: Double) {
         guard !still else { return }
         sense.read(pull: SIMD2(Double(pull.dx), Double(pull.dy)), shake: SIMD2(Double(shake.dx), Double(shake.dy)), over: elapsed)
@@ -504,10 +397,8 @@ import simd
         }
     }
 
-    /// 不看存放处了：手机怎么拿都不管。
     public func rest() { sense = Sense() }
 
-    /// 算到 `now`（一直往前走的时刻）。隔了很久才来的，只当过了一小会儿。
     public func advance(to now: Double) {
         let elapsed = clock.map { min(max(now - $0, 0), 0.1) } ?? 0
         clock = now
@@ -518,16 +409,13 @@ import simd
         }
         time += elapsed
         rings.removeAll { time - $0.born > 3.2 }
-        spare += elapsed
-        while spare >= Self.step {
+        for _ in 0..<beat.steps(of: Self.step, over: elapsed) {
             // 看不见的那一页不用算，正在游过去的除外。
             let seen = Set(fish.map(\.home)).filter(sees)
             for index in fish.indices where seen.contains(fish[index].home) || fish[index].act != .swim { swim(index) }
-            spare -= Self.step
         }
     }
 
-    /// 减弱动态效果时，还有鱼正淡出、淡入，要接着画。
     public var fading: Bool { still && fish.contains { $0.seen != ($0.act == .under ? 0 : 1) } }
 
     /// 减弱动态效果时，花掉的淡出，放回的淡入，别的都不动。
@@ -549,7 +437,7 @@ import simd
         // 还没轮到它动。
         if one.age < 0, one.act == .rise { return }
         var wish = SIMD2<Double>.zero, pace = 0.0, agile = 0.6 + 1.8 * one.speed / length, hurry = one.speed < 1 ? 0.6 : 0.5
-        let room = page(one.home), mine = held.contains(one.tag?.slot ?? -1) && isFocus(one.home)
+        let room = page(one.home), mine = held.contains(one.tag?.slot ?? -1) && view.focuses(one.home)
 
         switch one.act {
         case .under:
@@ -763,11 +651,6 @@ import simd
         return simd_distance(point, a + along * t)
     }
 
-    private func isFocus(_ home: Carp.Home) -> Bool {
-        guard case .day(let day) = home else { return false }
-        return abs(Double(day.number) - lens.along) < 0.5
-    }
-
     /// 在它住的那一页上该多长。
     private func whole(_ one: Carp) -> Double {
         guard case .day(let day) = one.home, let layout else { return Self.kept }
@@ -789,7 +672,7 @@ import simd
         let bodies = drawn.compactMap { one -> LagoonPaint.Fish? in
             let origin = origin(one.home), middle = one.at + origin, far = one.length * 1.2
             guard middle.x > -far, middle.x < wide + far, middle.y > -far, middle.y < high + far else { return nil }
-            let faded = one.seen * shown(one.home)
+            let faded = one.seen * view.shown(one.home)
             guard faded > 0.004 else { return nil }
             return LagoonPaint.Fish(spine: one.spine.map { $0 + origin }, unit: one.unit, deep: one.deep, seen: faded, coat: one.coat, arms: one.fins)
         }
@@ -797,35 +680,11 @@ import simd
             let at = ring.at + origin(ring.home)
             return LagoonPaint.Ring(at: SIMD2(Float(at.x), Float(at.y)), age: Float(time - ring.born), force: Float(ring.force))
         }
-        return LagoonPaint.Shot(size: size, scroll: SIMD2((lens.along - (epoch ?? lens.along) + (lens.flat ? 0 : lens.aside)) * wide, lens.flat ? 0 : lens.rise * high), time: time, night: night,
-                                fish: bodies, rings: circles)
+        return LagoonPaint.Shot(size: size, scroll: view.scroll(from: epoch ?? lens.along), time: time, night: night, fish: bodies, rings: circles)
     }
-}
 
-/// 手机刚往哪边歪了、晃了多猛。只看比刚才多歪了多少：手机一歪水往低的那边一涌，鱼跟着过去，过一两秒惯了又到处游。
-/// 鱼不像罐子里的东西会一直压在低的那边，侧躺着看、倒着拿时也不该都挤在一条边上。
-struct Sense {
-    /// 歪了多少（g，sin 12°）鱼才觉得。
-    static let footing = sin(12 * Double.pi / 180)
-    /// 多久惯了（秒）：过这么久还剩三分之一多一点。
-    static let ease = 1.3
-
-    private var lean: SIMD2<Double>?
-    /// 惯了的样子。刚打开存放处时手机怎么拿着都算惯了。
-    private var level: SIMD2<Double>?
-    /// 水往哪边涌（g），手机晃的那一下。
-    private(set) var downhill = SIMD2<Double>.zero
-    private(set) var kick = SIMD2<Double>.zero
-
-    mutating func read(pull: SIMD2<Double>, shake: SIMD2<Double>, over elapsed: Double) {
-        let now = pull - shake
-        var lean = self.lean ?? now
-        lean += (now - lean) * (1 - exp(-elapsed / 0.08))
-        self.lean = lean
-        var level = self.level ?? lean
-        level += (lean - level) * (1 - exp(-elapsed / Self.ease))
-        self.level = level
-        downhill = lean - level
-        kick = shake
+    public func painter(on device: MTLDevice) async -> ((MTLTexture) -> MTLCommandBuffer?)? {
+        guard let paint = await LagoonPaint.make(device) else { return nil }
+        return { [weak self] target in self.flatMap { paint.draw($0.shot, to: target) } }
     }
 }

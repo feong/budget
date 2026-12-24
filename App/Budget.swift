@@ -271,7 +271,7 @@ enum DebugLaunch {
     /// 结算先停几秒。UI 测试启动后要三四秒才看得见画面，不停一下就已经播完了。
     static var hold: Double { UserDefaults.standard.double(forKey: "hold") }
 
-    /// 锦鲤都待在原处，每一条的位置报给 UI 测试（`fish-0`、`fish-1`……）。
+    /// 锦鲤、小羊都待在原处，每一只的位置报给 UI 测试（`animal-0`、`animal-1`……）。
     static var calm: Bool { UserDefaults.standard.bool(forKey: "calm") }
 
     /// 模拟器里没有手机的动静：存放处的玻璃罐照着一段写好的动作来回斜、倒过来、摇一摇（见 `Tilt`）。

@@ -35,7 +35,7 @@ struct CanvasView: View {
     /// 选好标签、过一小会儿收起来的那一次：它最后一份是什么时候点的。又花了就是新的一次，标签照样出来。
     @State private var tagsPutAway: Date?
     @State private var puttingTagsAway: Task<Void, Never>?
-    /// 锦鲤：鱼已经从标签那一排底下让开、标签摆出来了的那一次，它第一份是什么时候点的。
+    /// 锦鲤、小羊：它们已经从标签那一排底下让开、标签摆出来了的那一次，它第一份是什么时候点的。
     @State private var tagsCleared: Date?
     /// 点了几次标签，只用来触发手感。
     @State private var tagged = 0
@@ -60,7 +60,7 @@ struct CanvasView: View {
     /// 新一天第一次打开时正在播的那一段，见 `beginNewDay`。
     @State private var ceremony: Ceremony?
     @State private var ceremonyRun: Task<Void, Never>?
-    /// 存放处的盖子（羊圈的门、柜门）开着：新一天收昨天剩下的时候。
+    /// 存放处的盖子（柜门）开着：新一天收昨天剩下的时候。
     @State private var lidOpen = false
     /// 盖子掀低一点：在存放处那一页掀开时，它上面紧挨着「照这样花，月底还能剩」那行字。
     @State private var lidLow = false
@@ -106,14 +106,14 @@ struct CanvasView: View {
     @State private var editID = 0
     /// 这次在点进去那一页的拖动先往别的方向走了，不算返回。
     @State private var diveIgnored = false
-    /// 存放处里的东西跟着手机动：玻璃罐里的滚，羊圈里的羊走。
+    /// 存放处里的东西跟着手机动：玻璃罐里的滚，水里的鱼、草地上的羊往低的那边去。
     @State private var tilt = Tilt()
-    /// 今天草地上的羊闲着时自己吃草、抬头。
-    @State private var pasture = Pasture()
-    /// 锦鲤的那片水：整块屏幕都是，今天的几条、存下的都在里面游。
-    @State private var lagoon = Lagoon()
+    /// 锦鲤的那片水、小羊的那片草地：整块屏幕都是，今天的几只、存下的都在里面自己动。
+    @State private var wilds = Wilds()
 
     private var skin: any Skin { Skins.skin((draftSkin ?? budget.ledger.skin).skin(on: budget.today)) }
+    /// 正用着的那片活的地方。有容器的皮肤没有。
+    private var wild: (any Habitat)? { skin.wild.map { wilds[$0] } }
     /// 今天、后面两天和昨天的份数。照片按它们提前读好：昨天的在新一天收剩下的时候露面。
     private var counts: [Int] { [0, 1, 2, -1].map { budget.ledger.portions(on: budget.today + $0) } }
     private var focusDay: Day { budget.today + focus }
@@ -124,7 +124,7 @@ struct CanvasView: View {
         return ledger.saved(since: period?.start, before: ledger.savedEnd(today: today)).portions
     }
 
-    /// 正看着存放处时，罐子里装的是什么：这时候罐子里的东西、羊圈里的羊跟着手机动。在别处、退到后台、打开了“减弱动态效果”时是 nil。
+    /// 正看着存放处时，罐子里装的是什么：这时候罐子里的东西（水里的鱼、草地上的羊）跟着手机动。在别处、退到后台、打开了“减弱动态效果”时是 nil。
     private var shaking: Lot? {
         guard screen == .store, phase != .background, !reduceMotion, !picking, ceremony == nil,
               !budget.needsSetup, !budget.unreadable else { return nil }
@@ -135,16 +135,6 @@ struct CanvasView: View {
     private struct Lot: Equatable {
         var skin: SkinID
         var count: Int
-    }
-
-    /// 正看着今天，今天是草地上的羊时，羊闲着自己吃草、抬头。在别处、看着别的日子、退到后台、打开了“减弱动态效果”、
-    /// 今天还盖着（夜里）、正在挑皮肤、正在播新一天的那一段时是 nil。
-    private var grazing: Lot? {
-        guard screen == .today, phase != .background, !reduceMotion, !picking, ceremony == nil, focus == 0,
-              !budget.needsSetup, !budget.unreadable, !sealed(budget.today) else { return nil }
-        let count = budget.ledger.portions(on: budget.today)
-        guard count > 0, skin.head(0, of: count) != nil else { return nil }
-        return Lot(skin: skin.id, count: count)
     }
 
     /// 新的一个月第一次看到今天的画面时，上个月的回顾（见 `RecapCard`）。等新一天那一段播完、只在今天这一页、没在挑皮肤时出现。
@@ -165,9 +155,11 @@ struct CanvasView: View {
             let travel = size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
             ZStack {
                 skin.palette.backdrop(scheme).ignoresSafeArea()
-                if skin.openWater, !budget.unreadable {
-                    Waters(lagoon: lagoon, stock: stock, layout: places(side: side, in: size, top: proxy.safeAreaInsets.top, height: travel), focus: focusDay,
-                           tracks: .init(pan: pan, rise: rise, side: self.side, deep: deep, stage: stage), tilt: tilt, picking: screen == .today)
+                if let wild, !budget.unreadable {
+                    WildScene(place: wild, stock: stock, layout: places(side: side, in: size, top: proxy.safeAreaInsets.top, height: travel), focus: focusDay,
+                              tracks: .init(pan: pan, rise: rise, side: self.side, deep: deep, stage: stage), tilt: tilt, picking: screen == .today)
+                        // 锦鲤换成小羊：旧的那片淡掉，新的一片淡进来，不是把水改成草地。
+                        .id(skin.wild)
                         .ignoresSafeArea()
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
@@ -202,8 +194,8 @@ struct CanvasView: View {
                         StoreScreen(skin: skin, rise: rise) { go(.today) } settings: { go(.settings) } history: { browse(from: $0) }
                             placed: { storeSlot = $0 }
                             .equatable()
-                            // 点一下水，水面荡开一圈，近处的鱼蹿开。按钮、曲线照旧归它们自己。
-                            .gesture(SpatialTapGesture(coordinateSpace: .global).onEnded { lagoon.stir(at: $0.location, on: nil) }, isEnabled: skin.openWater)
+                            // 点一下水面、草地，近处的鱼、羊吓一跳跑开。按钮、曲线照旧归它们自己。
+                            .gesture(SpatialTapGesture(coordinateSpace: .global).onEnded { wild?.stir(at: $0.location, on: nil) }, isEnabled: wild != nil)
                             .modifier(Page(rise: rise, side: self.side) { rise, side in
                                 (CGSize(width: -side * size.width, height: (1 - rise) * travel), rise * (1 - side))
                             })
@@ -319,9 +311,9 @@ struct CanvasView: View {
                         .modifier(Page(rise: rise, side: self.side) { rise, _ in (CGSize(width: 0, height: -rise * travel), 1 - rise) })
                         .modifier(Behind(track: stage))
                         .present(!away && !picking)
-                    if skin.openWater {
-                        // 没有容器：今天底下漂着几片小荷叶，往上拖，跟着水一起往上走，存下的鱼就在底下那一段水里。
-                        lilies
+                    if skin.wild != nil {
+                        // 没有容器：今天底下漂着几片小荷叶、长着一丛高草，往上拖，跟着水和草地一起往上走，存下的就在底下那一段里。
+                        way
                             .position(x: size.width / 2, y: size.height + proxy.safeAreaInsets.bottom)
                             .modifier(Page(rise: rise, side: self.side) { rise, side in (CGSize(width: -side * size.width, height: -rise * travel), 1 - rise) })
                             .modifier(Behind(track: stage, shrink: 0))
@@ -396,7 +388,7 @@ struct CanvasView: View {
                     catcher(ceremony).zIndex(3)
                 }
                 #if DEBUG
-                if DebugLaunch.calm, skin.openWater { FishMarks(lagoon: lagoon, day: focusDay) }
+                if DebugLaunch.calm, let wild { WildMarks(place: wild, day: focusDay) }
                 #endif
                 // 新的一个月第一次回到今天：上个月的回顾盖在最上面，点一下收掉，这个月不再出现。
                 ZStack {
@@ -469,9 +461,6 @@ struct CanvasView: View {
         .onChange(of: shaking, initial: true) { _, now in
             if let now { tilt.begin(Skins.skin(now.skin), count: now.count) } else { tilt.end() }
         }
-        .onChange(of: grazing, initial: true) { _, now in
-            if let now { pasture.begin(Skins.skin(now.skin), count: now.count) } else { pasture.end() }
-        }
         .modifier(Feel(picking: picking, undone: undone, landed: landing?.down ?? false, lidOpen: lidOpen))
         .sensoryFeedback(.selection, trigger: tagged)
         .modifier(TagNaming(request: $naming))
@@ -493,18 +482,18 @@ struct CanvasView: View {
     /// 远的等卡片打开了再读（`warmUpCards`）：皮肤多，全读好要多占几十 MB。
     private func warmUp() async {
         let mine = skin, choice = draftSkin ?? budget.ledger.skin, counts = counts, scheme = scheme
-        // 水里游的鱼（锦鲤）不用板子上的照片，只有卡片上要，和旁边几种一起晚点读。
+        // 自己动的鱼和羊不用板子上的照片，只有卡片上要，和旁边几种一起晚点读。
         await Task.detached(priority: .userInitiated) {
-            Skins.load(mine, counts: counts, scheme: scheme, store: true, covers: true, board: !mine.openWater)
+            Skins.load(mine, counts: counts, scheme: scheme, store: true, covers: true, board: mine.wild == nil)
         }.value
         try? await Task.sleep(for: .seconds(1))
         // 「每天随机」时连明天轮到的一起读，开着 App 过零点，换上的那一下不卡。
         let near = [choice.skin(on: budget.today + 1)] + SkinPicker.nearest(to: choice).prefix(4)
-        for id in (mine.openWater ? [mine.id] : []) + near.filter({ $0 != mine.id }) where !Task.isCancelled {
+        for id in (mine.wild == nil ? [] : [mine.id]) + near.filter({ $0 != mine.id }) where !Task.isCancelled {
             await Task.detached(priority: .utility) { Skins.load(Skins.skin(id), counts: [counts[0]], scheme: scheme, store: false) }.value
         }
-        // 锦鲤的水头一次用要现编译着色器，要一两秒。趁闲着先编好，换过去就不用等。
-        if !mine.openWater, !Task.isCancelled { await Task.detached(priority: .utility) { LagoonPaint.prepare() }.value }
+        // 锦鲤的水、小羊的草地头一次用要现编译着色器，要一两秒。趁闲着先编好，换过去就不用等。
+        for kind in Wild.Kind.allCases where kind != mine.wild && !Task.isCancelled { await Task.detached(priority: .utility) { kind.prepare() }.value }
     }
 
     /// 卡片一打开，就在后台从近到远把每种皮肤的板子读好，再读它们的存放处。平时不读，省内存；
@@ -553,8 +542,7 @@ struct CanvasView: View {
             let ahead = day - today
             DayBoard(skin: skin, day: day, side: side, lane: Self.beside...max(size.width - Self.beside, Self.beside),
                      active: ahead == focus && ahead >= 0 && !saving, spendable: spendable(day), draft: draft,
-                     closed: sealed(day), stow: stow(day, side: side, in: size), graze: ahead == 0 ? pasture.graze : nil,
-                     lagoon: skin.openWater ? lagoon : nil,
+                     closed: sealed(day), stow: stow(day, side: side, in: size), wild: wild,
                      longPressed: ahead == 0 ? { pickSkin() } : nil) {
                 afterSpending(on: ahead)
             } blocked: {
@@ -566,9 +554,8 @@ struct CanvasView: View {
             } animation: { _ in .spring(duration: 0.14, bounce: 0) }
             .overlay {
                 if abs(ahead - focus) == 1, ahead >= 0, ceremony == nil {
-                    // 水里没有荷叶盖着的一天，边上什么都没露出来，点在那里是点今天的鱼。
                     Button { if !paging { look(towards: ahead) } } label: { Color.clear.contentShape(Rectangle()) }
-                        .allowsHitTesting(!skin.openWater || sealed(day))
+                        .allowsHitTesting(shows(day, beside: focusDay))
                         .accessibilityLabel(ahead > focus ? "board.next" : "board.back")
                         .accessibilityIdentifier(ahead > focus ? "next-day" : "previous-day")
                         // 镜头一动就拿掉，不跟着镜头淡出：淡出的大半秒里它还盖在这一天上，刚移过来就点一份，会被它接走。
@@ -581,8 +568,18 @@ struct CanvasView: View {
             .modifier(Berth(ahead: ahead - focus, pan: pan, step: peek(side: side, width: size.width), page: step(side: side, width: size.width),
                             middle: CGPoint(x: size.width / 2, y: size.height * 0.385)))
             .offset(x: settingUp && draft == nil ? size.width : 0)
-            // 水里正看着的那天整块屏幕都点得到，垫在旁边露出的荷叶底下。
-            .zIndex(skin.openWater && ahead == focus ? -1 : 0)
+            // 水里、草地上正看着的那天整块屏幕都点得到，垫在旁边露出的荷叶底下。
+            .zIndex(wild != nil && ahead == focus ? -1 : 0)
+        }
+    }
+
+    /// 正看着 `day` 时，旁边那天在屏幕边上露出一截，点得到。水里只有荷叶盖着的那天露出来，别的时候点在边上是点今天的鱼。
+    /// 草地上什么都不露；今天的羊都花完了，字上写着「点右边，先用明天的」，那时点得到。
+    private func shows(_ day: Day, beside focused: Day) -> Bool {
+        switch skin.wild {
+        case nil: true
+        case .water: sealed(day)
+        case .meadow: day > focused && budget.ledger.usable(on: focused) == 0
         }
     }
 
@@ -594,25 +591,25 @@ struct CanvasView: View {
         width / 2 + side * 0.33 - 30
     }
 
-    /// 左右拖时，拖满这么远正好换一天：就是相邻两天隔开的距离。水是整屏整屏地挪的，拖满一屏换一天，鱼才跟手。
+    /// 左右拖时，拖满这么远正好换一天：就是相邻两天隔开的距离。水和草地是整屏整屏地挪的，拖满一屏换一天，鱼和羊才跟手。
     private func step(side: CGFloat, width: CGFloat) -> CGFloat {
-        skin.openWater ? width : peek(side: side, width: width)
+        wild != nil ? width : peek(side: side, width: width)
     }
 
-    /// 这会儿水里该有哪些鱼：镜头附近几天的，和存下的。
-    private var stock: Lagoon.Stock {
+    /// 这会儿水里、草地上该有哪些动物：镜头附近几天的，和存下的。
+    private var stock: Wild.Stock {
         let ledger = budget.ledger, today = budget.today
         guard !budget.needsSetup else {
-            // 设置的时候只有今天，照正在试的分法；还没选到分几份就一条都没有。
+            // 设置的时候只有今天，照正在试的分法；还没选到分几份就一只都没有。
             let count = draft?.portions(on: today) ?? 0
             return .init(pages: count > 0 ? [.init(day: today, count: count, gone: [])] : [], stored: 0)
         }
-        // 新一天那一段：昨天剩下的几条「抛」的时候往下游进存放处，昨天以前存下的从左边游进来，也往下去。
+        // 新一天那一段：昨天剩下的几只「抛」的时候往下进存放处，昨天以前存下的从左边进来，也往下去。
         let tossed = ceremony?.tossed == true
         let pages = ((ceremony == nil ? 0 : -1)...(max(focus, 0) + 2 + homing)).map { ahead in
             let day = today + ahead
-            return Lagoon.Stock.Page(day: day, count: ledger.portions(on: day), gone: ledger.spentIndexes(on: day), closed: sealed(day),
-                                     stowed: ledger.isClosedEarly(day) || ahead < 0 && tossed)
+            return Wild.Stock.Page(day: day, count: ledger.portions(on: day), gone: ledger.spentIndexes(on: day), closed: sealed(day),
+                                   stowed: ledger.isClosedEarly(day) || ahead < 0 && tossed)
         }
         return .init(pages: pages, stored: ceremony.map { tossed ? $0.after : max($0.after - $0.arriving, 0) } ?? stored,
                      passing: tossed && !reduceMotion ? ceremony?.strays ?? 0 : 0)
@@ -621,8 +618,8 @@ struct CanvasView: View {
     /// 顶上那一排按钮离安全区上沿多远：板子和顶上之间的正中。
     private func topRow(side: CGFloat, in size: CGSize) -> CGFloat { max(8, (size.height * 0.385 - side / 2) / 2 - 18) }
 
-    /// 整块屏幕上哪里是什么，给水里的鱼看，从屏幕左上角量起。
-    private func places(side: CGFloat, in size: CGSize, top: CGFloat, height: CGFloat) -> Lagoon.Layout {
+    /// 整块屏幕上哪里是什么，给水里的鱼、草地上的羊看，从屏幕左上角量起。
+    private func places(side: CGFloat, in size: CGSize, top: CGFloat, height: CGFloat) -> Wild.Layout {
         let middle = CGPoint(x: size.width / 2, y: top + size.height * 0.385), slot = storeSlot ?? StoreScreen.estimatedSlot(in: size)
         // 数字和底下两三行小字。
         let reading = middle.y + side / 2 + size.height * 0.115, settingUp = budget.needsSetup
@@ -631,16 +628,19 @@ struct CanvasView: View {
         // 按钮：数字右边的回退；顶上右边「提前存下」「能花的那天」，看着以后时左边多一个「‹ 今天」。
         let row = top + topRow(side: side, in: size)
         var signs = [CGRect(x: middle.x + 120, y: reading - 50, width: 48, height: 48), CGRect(x: size.width - 130, y: row, width: 130, height: 36)]
-        if focus > 0 { signs.append(CGRect(x: 0, y: row, width: 100, height: 36)) }
-        // 刚花完时底下那一排标签：花掉第一条起鱼就让开，过一小会儿才摆出来（`tagBar`）。
+        let back = CGRect(x: 0, y: row, width: 100, height: 36)
+        if focus > 0 { signs.append(back) }
+        // 刚花完时底下那一排标签：花掉第一只起它们就让开，过一小会儿才摆出来（`tagBar`）。
         let tags = tagStrip(side: side, in: size).offsetBy(dx: 0, dy: top)
+        // 这些字和按钮底下不开花。第一次设置时下半截全是。
+        let plain = settingUp ? [CGRect(x: 0, y: middle.y + side / 2 - 10, width: size.width, height: height)] : Array(signs.prefix(2)) + [back, tags]
         if tagging != nil { signs.append(tags) }
         if settingUp { signs = [CGRect(x: 0, y: top, width: 60, height: 48)] }
         return .init(size: CGSize(width: size.width, height: height), leaf: middle, leafRadius: side * 0.47, words: words,
-                     signs: signs, later: settingUp ? [] : [tags],
+                     signs: signs, later: settingUp ? [] : [tags], plain: plain,
                      clear: CGRect(x: 0, y: top + slot.minY, width: size.width, height: slot.height),
                      roof: top + 4,
-                     // 第一次设置时下半截是按钮，鱼只在上半截游。
+                     // 第一次设置时下半截是按钮，它们只在上半截。
                      floor: settingUp ? middle.y + side / 2 : height)
     }
 
@@ -656,8 +656,8 @@ struct CanvasView: View {
     /// 这一点按在正看着的板子上一份还能花的东西上（橘子的一瓣、一张钞票……）。按在这里拖是花钱；
     /// 板子上的空白、已经花掉的空位、两边露出的几天都不算，从那里左右拖就是翻页。判断和板子自己的一样。
     private func touchesPortion(_ point: CGPoint, size: CGSize, side: CGFloat) -> Bool {
-        // 还轮不到、或者已经过了能花的时候的日子只能看，整块板子都能拿来翻页。水里的鱼到处都是，点一下才花，从它身上拖开也是翻页。
-        guard !skin.openWater, onBoard(point, size: size, side: side), spendable(focusDay) else { return false }
+        // 还轮不到、或者已经过了能花的时候的日子只能看，整块板子都能拿来翻页。水里的鱼、草地上的羊到处都是，点一下才花，从它身上拖开也是翻页。
+        guard wild == nil, onBoard(point, size: size, side: side), spendable(focusDay) else { return false }
         let scale = Board.side / side
         let local = CGPoint(x: (point.x - (size.width - side) / 2) * scale, y: (point.y - (size.height * 0.385 - side / 2)) * scale)
         let ledger = budget.ledger, day = focusDay
@@ -797,7 +797,7 @@ struct CanvasView: View {
         switch screen {
         case .today:
             let center = size.height * 0.385
-            if skin.openWater { return true }
+            if wild != nil { return true }
             return start.y < center - side / 2 || start.y > center + side / 2
         case .store:
             return true
@@ -836,7 +836,7 @@ struct CanvasView: View {
         guard pan.held else { return }
         let (way, flung) = pan.release(at: value.time), step = step(side: side, width: size.width)
         // 从板子上开始的，至少要拖开 24 点：按在空位上短于这个，板子会当作点空位放回一份，两件事不能一起发生。
-        let brief = !skin.openWater && onBoard(value.startLocation, size: size, side: side) && abs(value.translation.width) < 24
+        let brief = wild == nil && onBoard(value.startLocation, size: size, side: side) && abs(value.translation.width) < 24
         guard !brief, abs(way + flung) * step > size.width * 0.25 || abs(way) * step > size.width * 0.4 else { return pan.go(to: 0) }
         // 拖只走一天，往后哪天都能去，往回最多到今天。
         let turn = way + flung > 0 ? 1 : -1
@@ -906,10 +906,10 @@ struct CanvasView: View {
         withTransaction(quiet) { focus = open }
     }
 
-    /// 在消费历史里退了款、这个月多存下几份的，回到存放处，盖子掀开，看着它们落进罐子里。水里（锦鲤）没有罐子，它们自己游进来。
+    /// 在消费历史里退了款、这个月多存下几份的，回到存放处，盖子掀开，看着它们落进罐子里。水里、草地上没有罐子，它们自己进来。
     private func dropRefund() {
         let count = stored - storedBefore
-        guard count > 0, !reduceMotion, !skin.openWater else { return }
+        guard count > 0, !reduceMotion, wild == nil else { return }
         var quiet = Transaction()
         quiet.disablesAnimations = true
         withTransaction(quiet) {
@@ -1093,9 +1093,9 @@ struct CanvasView: View {
         #if DEBUG
         guard await wait(DebugLaunch.hold) else { return }
         #endif
-        // 锦鲤的水还没画出来（刚打开，着色器正在编译）：等一等，不然看见的时候昨天的几条已经游走了。
-        if skin.openWater, !lagoon.ready {
-            for _ in 0..<40 where !lagoon.ready { guard await wait(0.05) else { return } }
+        // 水、草地还没画出来（刚打开，着色器正在编译）：等一等，不然看见的时候昨天的几只已经走了。
+        if let wild, !wild.ready {
+            for _ in 0..<40 where !wild.ready { guard await wait(0.05) else { return } }
             guard await wait(0.3) else { return }
         }
         guard let start = ceremony else { return }
@@ -1125,13 +1125,13 @@ struct CanvasView: View {
             return finishNewDay()
         }
         // 盖子掀开一点就开始抛。第一份快到罐口时，罐子里接着往下落，一份份接上。
-        // 最后一份进了罐口，镜头回今天；罐子里落得差不多了盖上盖子；镜头快到了，今天的打开。
+        // 最后一份进了罐口（水里、草地上是最后一只走了），镜头回今天；罐子里落得差不多了盖上盖子；镜头快到了，今天的打开。
         // 换月：昨天还是上个月的，落完、盖好再换罐子，换完再回今天；昨天已经是这个月的，先换罐子（`lead`），再往新罐子里抛。
         // 镜头先滑回旧的那天的，滑到了再开始。
         let ready = start.approach ? Self.approachTime : 0
         let lead = ready + (rollover.map { $0.intoOld ? 0 : Motion.swapTime } ?? 0)
         let toss = lead + 0.25, fall = toss + Stow.flight * 0.85
-        let thrown = toss + Stow.duration(max(start.left, start.strays)), fallen = fall + Arrival.duration(start.arriving)
+        let thrown = toss + Stow.duration(max(start.left, start.strays)) + (wild?.trek ?? 0), fallen = fall + Arrival.duration(start.arriving)
         let shut = max(thrown + 0.05, fallen - 0.25)
         let swapAt = rollover.map { $0.intoOld ? shut + 0.1 : ready }
         let pan = swapAt.map { rollover?.intoOld == true ? $0 + 0.5 : thrown + 0.1 } ?? thrown + 0.1
@@ -1335,7 +1335,7 @@ struct CanvasView: View {
 
     /// 隔了几天才打开：昨天以前存下的从屏幕左边飞进存放处。减弱动态效果时不飞，罐子里照样淡入。
     private func strays(_ ceremony: Ceremony, in size: CGSize) -> some View {
-        let count = reduceMotion || skin.openWater ? 0 : ceremony.strays
+        let count = reduceMotion || wild != nil ? 0 : ceremony.strays
         let entry = StoreView.entry(for: skin)
         let mouth = jarPoint(entry.point, in: size), token = entry.size * Haul.peek
         return ZStack {
@@ -1422,8 +1422,8 @@ struct CanvasView: View {
         // 提前存下了的今天还剩 0 份能花，0 元。
         let left = saving?.dropped ?? ledger.usable(on: focusDay)
         let money = ledger.leftAmount(on: focusDay)
-        // 水里的鱼会游到字底下，手指要穿过字点得到它。回退按钮照样点得到。
-        let ink = skin.palette.ink(scheme), purchase = self.purchase, solid = !skin.openWater
+        // 水里的鱼会游到字底下，草地上的羊会走到字边上，手指要穿过字点得到。回退按钮照样点得到。
+        let ink = skin.palette.ink(scheme), purchase = self.purchase, solid = wild == nil
         // 大字写还剩多少钱，下面一行写还剩几份、一份多少钱。旁白已经在板子上读过份数和金额，这里只读板子上没有的：一份多少钱、这一次花了多少，还有回退按钮。
         return VStack(spacing: 0) {
             HStack(spacing: 10) {
@@ -1513,10 +1513,10 @@ struct CanvasView: View {
         return CGRect(x: 0, y: (words + jar - height) / 2, width: size.width, height: height)
     }
 
-    /// 锦鲤的鱼到处游，标签一下子摆出来会盖在鱼身上，接着点下一条鱼就点到了标签：先等 1.2 秒，鱼让开了、手也停了再摆。
+    /// 锦鲤、小羊到处走，标签一下子摆出来会盖在它们身上，接着点下一只就点到了标签：先等 1.2 秒，它们让开了、手也停了再摆。
     /// 摆出来以后，这一次接着花就一直摆着。
     private func tagBar(height: CGFloat) -> some View {
-        let current = tagging, shown = current != nil && (!skin.openWater || current?.start == tagsCleared)
+        let current = tagging, shown = current != nil && (wild == nil || current?.start == tagsCleared)
         return ZStack {
             if let current, shown {
                 TagBar(tags: budget.ledger.tagChoices, chosen: current.tag, skin: skin, height: height, slides: $tagsSlide) { tag($0) }
@@ -1526,7 +1526,7 @@ struct CanvasView: View {
         }
         .animation(Motion.portion, value: shown)
         .task(id: current?.end) {
-            guard skin.openWater, let current, current.start != tagsCleared else { return }
+            guard wild != nil, let current, current.start != tagsCleared else { return }
             try? await Task.sleep(for: .seconds(max(budget.seconds(until: current.end) + 1.2, 0)))
             if !Task.isCancelled { tagsCleared = current.start }
         }
@@ -1714,9 +1714,12 @@ struct CanvasView: View {
 
     // MARK: 存放处露出的一截
 
-    /// 水面上漂着的几片小荷叶，点一下进存放处。用点按手势而不用 Button，理由同罐子。
-    private var lilies: some View {
-        Lilies(skin: skin)
+    /// 去存放处的入口：水面上漂着的几片小荷叶；草地上是一丛高草，跟着草地一起画（`Meadow.clump`），这里只有点得到的地方。
+    /// 点一下进存放处。用点按手势而不用 Button，理由同罐子。
+    private var way: some View {
+        ZStack {
+            if skin.wild == .water { Lilies(skin: skin) } else { Color.clear.frame(width: Meadow.clump.width, height: Meadow.clump.height) }
+        }
             .contentShape(Rectangle())
             .onTapGesture { go(.store) }
             .accessibilityElement(children: .ignore)
@@ -1728,13 +1731,12 @@ struct CanvasView: View {
             .accessibilityHidden(away)
     }
 
-    /// 存放处的罐子（羊圈、保险柜）。镜头在今天时只在画面底下露出一截，在存放处时停在那一页的空位里，中间按比例走。
+    /// 存放处的罐子（保险柜）。镜头在今天时只在画面底下露出一截，在存放处时停在那一页的空位里，中间按比例走。
     private func jar(in size: CGSize) -> some View {
         // 点罐口也能进存放处。用点按手势而不用 Button：从罐子上开始拖时，Button 会在松手时再算一次点按，
         // 又调一次 `go(.store)`，打断松手后那段动画；按下时还会变暗。点按手势一拖动就不算了。
         // 正赶上新的一期时，这一期里还没有收进来的几份，也照样先看着它们落进去。
-        // 跟着手机动时，罐子里的东西、羊圈里的羊照它算出来的样子画。正在收进新的几份时，玻璃罐照码好的画；
-        // 羊圈里原来的羊还在它们走到的地方，新来的落到码好的位置上。
+        // 跟着手机动时，罐子里的东西照它算出来的样子画。正在收进新的几份时，照码好的画。
         // 换月时（12-19）：上个月的罐子盖好往左边走开，这个月的从右边进来（减弱动态效果时原地淡掉、淡入）。
         // 落进来的几份和掀开的盖子只在接东西的那个罐子上。
         // 盖子还没盖好罐子就走开了：`geometryGroup` 让两段位移各算各的。少了它，SwiftUI 把罐子的位移并进盖子自己正在走的那一段，
@@ -1768,6 +1770,18 @@ struct CanvasView: View {
     }
 }
 
+/// 两片活的地方，用到哪片才建哪片。换成别的样子再换回来，还是原来那片。
+@MainActor private final class Wilds {
+    private var made: [Wild.Kind: any Habitat] = [:]
+
+    subscript(kind: Wild.Kind) -> any Habitat {
+        if let ready = made[kind] { return ready }
+        let fresh = kind.habitat()
+        made[kind] = fresh
+        return fresh
+    }
+}
+
 /// 手感：长按打开挑皮肤时重一点，回退时轻一点；新一天收昨天剩下的时候，落进存放处轻轻一下，盖子盖上重一点。
 private struct Feel: ViewModifier {
     var picking: Bool
@@ -1790,7 +1804,7 @@ private struct Berth: ViewModifier {
     /// 是正看着的那天往后第几天。
     var ahead: Int
     var pan: Track
-    /// 停稳时相邻两天的中心隔多远；手指拖满多远换一天。水里两样不一样：荷叶在边上只露一点，走到中间时跟着水一起走。
+    /// 停稳时相邻两天的中心隔多远；手指拖满多远换一天。水里、草地上两样不一样：荷叶在边上只露一点，走到中间时跟着水一起走。
     var step: CGFloat
     var page: CGFloat
     var middle: CGPoint

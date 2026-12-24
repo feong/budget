@@ -392,4 +392,32 @@ import Testing
             for one in lagoon.fish { #expect(simd_distance(color(one.at.x, one.at.y), water) > (night == 0 ? 0.04 : 0.3)) }
         }
     }
+
+    /// 水底的光网是细线：照手机屏幕的像素画一张，一行行扫过去，亮起来的每一道到半高处有多宽。
+    /// 原来先画在只有屏幕一半细的小图上，再抹开 2 点，最细的也有十几个像素，在真机上看着是虚的（12-23 Feong 看出来的）。
+    @Test func linesOfLightAreThin() async throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { return }
+        let paint = try #require(await LagoonPaint.make(device)), lagoon = Lagoon()
+        lagoon.arrange(.init(size: Self.size, leaf: .zero, leafRadius: 0, words: .zero, clear: .zero, floor: Self.size.height))
+        lagoon.fill(.init(pages: [], stored: 0))
+        lagoon.night = 1
+        Watch().run(lagoon, 4)
+        let image = try #require(paint.picture(lagoon.shot, scale: 3))
+        let data = try #require(image.dataProvider?.data), bytes = try #require(CFDataGetBytePtr(data))
+        let near = 40
+        var widths: [Int] = []
+        for y in stride(from: 6, to: image.height, by: 12) {
+            let row = (0..<image.width).map { Int(bytes[y * image.bytesPerRow + $0 * 4 + 1]) }
+            for x in near..<(row.count - near) where row[x] > row[x + 1] && row[x] >= row[x - 1] {
+                let left = row[(x - near)...x], right = row[x...(x + near)]
+                guard let low = [left.min() ?? 0, right.min() ?? 0].max(), row[x] - low >= 24, left.max() == row[x], right.max() == row[x] else { continue }
+                let half = (row[x] + low) / 2
+                if let from = left.lastIndex(where: { $0 <= half }), let to = right.firstIndex(where: { $0 <= half }) { widths.append(to - from - 1) }
+            }
+        }
+        widths.sort()
+        try #require(widths.count > 60)
+        // 斜着穿过去的看着宽，所以看最细的那四分之一。
+        #expect(widths[widths.count / 4] < 12, "\(widths[widths.count / 4])")
+    }
 }

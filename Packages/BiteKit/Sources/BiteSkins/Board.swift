@@ -17,7 +17,6 @@ public struct Board: View {
     var size: CGFloat
     var closed: Bool
     var stow: Stow?
-    var graze: Graze?
     var bare: Bool
     /// 只给 `SkinSheet` 看盖子打开到一半的样子用：盖子开到几成，不看 `closed`。
     package var opened: Double?
@@ -27,10 +26,9 @@ public struct Board: View {
 
     /// `closed`：还没轮到这一天，盖着（整个的橘子、合上的皮夹、夜里的羊）。变成 false 时打开，变回 true 时盖回去。
     /// `stow`：零点结算时，剩下的几份收进存放处。
-    /// `graze`：草地上的羊闲着时自己吃草、抬头（只有 App 里今天的板子有，小组件里的不动）。
-    /// `bare`：只画盖子。东西在别处画着（锦鲤在整块屏幕的水里游，见 `Lagoon`）。
+    /// `bare`：只画盖子。东西在别处画着（锦鲤、小羊在整块屏幕里到处走，见 `Habitat`）。
     public init(skin: any Skin, count: Int, spent: Set<Int>, held: Set<Int> = [], size: CGFloat, closed: Bool = false, stow: Stow? = nil,
-                graze: Graze? = nil, bare: Bool = false) {
+                bare: Bool = false) {
         self.skin = skin
         self.count = count
         self.spent = spent
@@ -38,7 +36,6 @@ public struct Board: View {
         self.size = size
         self.closed = closed
         self.stow = stow
-        self.graze = graze
         self.bare = bare
     }
 
@@ -59,9 +56,9 @@ public struct Board: View {
                     .transaction(value: closed) { $0.animation = Cover.motion(cover.opening, still: false) }
             }
             // 锦鲤盖着的那天，鱼都躲在荷叶底下看不见，不画：不然会从叶子边上露出头尾，小组件也省一份内存。
-            ForEach(bare || skin.openWater && open == 0 ? 0..<0 : 0..<count, id: \.self) { index in
-                let piece = skin.piece(index, of: count)
-                Piece(photo: piece, head: graze == nil ? nil : skin.head(index, of: count), spot: graze?.spot(index))
+            ForEach(bare || skin.wild == .water && open == 0 ? 0..<0 : 0..<count, id: \.self) { index in
+                let piece = (open < 0.5 ? skin.asleep(index, of: count) : nil) ?? skin.piece(index, of: count)
+                PhotoView(photo: piece)
                     .modifier(Departure(
                         gone: spent.contains(index),
                         held: held.contains(index),
@@ -97,38 +94,6 @@ public struct Board: View {
         let scale = stow.size / max(piece.subject.width, piece.subject.height, 1)
         return Tossing(progress: stow.gone ? 1 : 0, from: spot, to: to, scale: scale, spin: index % 2 == 0 ? 38 : -38,
                        still: stow.still, delay: Double(order) * Stow.gap(kept))
-    }
-}
-
-/// 一份的照片。闲着会动的（草地上的羊）头挪到哪就换成哪一格（`Skin.head`），挪到两格中间时两张叠着淡入淡出。
-/// 只有这一份读 `spot`：头动的时候只重画这一只。
-struct Piece: View {
-    var photo: Photo
-    var head: Head?
-    var spot: Graze.Spot?
-
-    var body: some View {
-        // 外面这一层一直在，里面怎么换画法都不影响加在它身上的动画。少了它，羊头一动就换成另一个画面，
-        // 花掉时的走开、淡出（`Departure`）会从终点开始，看着是一下就没了。
-        ZStack { drawn }
-    }
-
-    @ViewBuilder private var drawn: some View {
-        if let head, let spot, spot.reach > 0 {
-            let steps = head.frames.count, at = min(spot.reach, 1) * Double(steps)
-            let lower = min(Int(at), steps - 1), mix = at - Double(lower)
-            // 两张按比例加起来，影子和羊毛的毛边才不会在中间变淡：照片是乘过透明度的颜色，相加正好是两张之间。
-            ZStack {
-                Shown(cell: lower == 0 ? photo.cell : head.frames[lower - 1]).opacity(1 - mix)
-                if mix > 0 { Shown(cell: head.frames[lower]).opacity(mix).blendMode(.plusLighter) }
-            }
-            .compositingGroup()
-            .frame(width: photo.frame.width, height: photo.frame.height)
-            .position(x: photo.frame.midX, y: photo.frame.midY)
-            .transition(.identity)
-        } else {
-            PhotoView(photo: photo).transition(.identity)
-        }
     }
 }
 

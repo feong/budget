@@ -9,15 +9,15 @@ public protocol Skin: Sendable {
     var id: SkinID { get }
     var palette: Palette { get }
     var store: StoreKind { get }
-    /// 没有容器，整块屏幕都是水，今天的几份和存下的都在里面自己游（锦鲤）。App 里它们在哪、点中了谁都归 `Lagoon` 管，
-    /// 下面这些固定的位置只给不会动的地方用：小组件、换样子的卡片。
-    var openWater: Bool { get }
-    /// 不会动的地方，板子底下铺满的一张（锦鲤的水），见 `Backdrop`。nil 就是只有底色。
+    /// 没有容器，整块屏幕是一片活的地方，今天的几份和存下的都在里面自己动：锦鲤的水、小羊的草地。App 里它们在哪、点中了谁都归 `Habitat` 管，
+    /// 下面这些固定的位置只给不会动的地方用：小组件、换样子的卡片。nil 就是有容器。
+    var wild: Wild.Kind? { get }
+    /// 不会动的地方，板子底下铺满的一张（一片水、一片草地），见 `Backdrop`。nil 就是只有底色。
     func scene(_ scheme: ColorScheme) -> Photo?
 
     /// 每一份的中心。数组长度必须等于 `count`。
     func spots(count: Int) -> [CGPoint]
-    /// 一份画成着色器里原来大小的几倍。一个个分开摆的（蓝莓、草莓、羊）份数少时画大些，好摆满画布；别的都是 1。
+    /// 一份画成着色器里原来大小的几倍。一个个分开摆的（蓝莓、草莓）份数少时画大些，好摆满画布；别的都是 1。
     func scale(count: Int) -> CGFloat
     /// 手指滑过时，离一份的中心多近才算经过了它。
     func reach(count: Int) -> CGFloat
@@ -31,7 +31,9 @@ public protocol Skin: Sendable {
 
     /// 一份，连同它落在下面的影子。
     func piece(_ index: Int, of count: Int) -> Photo
-    /// 垫在所有份下面、不能花的部分，比如橘子皮。花掉后露出的空位也拍在里面。没有容器的（锦鲤）是 nil。
+    /// 还没轮到的那天，这一份是什么样子：羊趴着睡。nil 就是和平时一样。
+    func asleep(_ index: Int, of count: Int) -> Photo?
+    /// 垫在所有份下面、不能花的部分，比如橘子皮。花掉后露出的空位也拍在里面。没有容器的（锦鲤、小羊）是 nil。
     func back(count: Int, scheme: ColorScheme) -> Photo?
     /// 挡在所有份前面的部分，比如钱包的袋口。
     func front(count: Int) -> Photo?
@@ -49,12 +51,10 @@ public protocol Skin: Sendable {
     func lift(_ index: Int, of count: Int) -> CGSize
     /// 花掉时往哪里走，放回时照原路退回来。
     func exit(_ index: Int, of count: Int) -> Exit
-    /// 闲着时自己会动的一份（草地上的羊）：头怎么动。不会动的是 nil。
-    func head(_ index: Int, of count: Int) -> Head?
 }
 
 public extension Skin {
-    var openWater: Bool { false }
+    var wild: Wild.Kind? { nil }
     func scene(_ scheme: ColorScheme) -> Photo? { nil }
     var hub: Hub? { nil }
     var drawsUp: Bool { false }
@@ -68,13 +68,13 @@ public extension Skin {
         let away = spots(count: count).map { hypot($0.x - point.x, $0.y - point.y) }
         return away.indices.min { away[$0] < away[$1] }.flatMap { away[$0] <= limit ? $0 : nil }
     }
+    func asleep(_ index: Int, of count: Int) -> Photo? { nil }
     func front(count: Int) -> Photo? { nil }
     func cover(count: Int, scheme: ColorScheme) -> Cover? { nil }
     var snug: CGFloat { 0.6 }
     var feel: Feel { Feel() }
     var shade: Shade { Shade(offset: CGVector(dx: 0.055, dy: 0.1), blur: 8, strength: 0.3) }
     func lift(_ index: Int, of count: Int) -> CGSize { CGSize(width: 0, height: -7) }
-    func head(_ index: Int, of count: Int) -> Head? { nil }
 
     /// 单独一份有八个样子，存放处里轮着用，堆在一起才不会个个一样。`variant` 随便给，`dim` 是暗几档。
     /// `part` 是整张照片，还是只要东西本身、只要影子（罐子里分开画）。
@@ -126,19 +126,6 @@ public struct Hub: Sendable {
     }
 }
 
-/// 一份闲着时头怎么动（草地上的羊）：从平时那张照片（`Skin.piece`）往另一头挪，每一格都拍好了，`Graze` 照着挪。
-public struct Head: Sendable {
-    /// 往另一头去的每一格，不含平时那张；最后一格就是另一头。挪到两格之间时两张叠着淡入淡出。
-    package var frames: [Cell]
-    /// 平时就低着头在吃草：闲着时抬起头看看、嚼两口。别的平时抬着头，闲着时低下去吃一会儿草。
-    package var low: Bool
-
-    package init(frames: [Cell], low: Bool) {
-        self.frames = frames
-        self.low = low
-    }
-}
-
 public struct Exit: Sendable {
     public var offset: CGSize
     public var turn: Angle
@@ -177,11 +164,11 @@ public struct Cover: Sendable {
     }
 }
 
-/// 存下的放在哪：水果进玻璃罐，羊进羊圈，钞票进保险柜，鱼就在水里，没有装它的东西。
+/// 存下的放在哪：水果进玻璃罐，钞票进保险柜；鱼就在水里，羊就在草地上，没有装它们的东西。
 public enum StoreKind: CaseIterable, Sendable {
-    case jar, pen, water, safe
+    case jar, water, meadow, safe
 
-    /// 里面的东西跟着手机动：玻璃罐里的滚，羊圈里的羊走（`Jostle`），水里的鱼游（`Lagoon`）。保险柜里一捆捆码好的钞票不动。
+    /// 里面的东西跟着手机动：玻璃罐里的滚（`Jostle`），水里的鱼游，草地上的羊跑（`Habitat`）。保险柜里一捆捆码好的钞票不动。
     public var moves: Bool { self != .safe }
 }
 
@@ -192,7 +179,7 @@ public struct Palette: Sendable {
     public var accent: Color
     /// 深色模式下照在东西上的光。白的就是和白天一样。
     var night: UInt32
-    /// 次要的小字写多实，0 到 1。字底下有鱼游过的（锦鲤）要写实一点才读得清。
+    /// 次要的小字写多实，0 到 1。字底下是一片水、一片草的（锦鲤、小羊）要写实一点才读得清。
     public var quiet: Double
 
     public init(backdrop: UInt32, dark: UInt32, accent: UInt32, night: UInt32 = 0xFFFFFF, quiet: Double = 0.55) {

@@ -1,7 +1,7 @@
 import BiteCore
 import SwiftUI
 
-/// 零点结算时落进存放处的几份，就是那一堆里最后的 `count` 份。`down` 变成 true，它们一份接一份从罐口（栅栏顶、柜门上沿）
+/// 零点结算时落进存放处的几份，就是那一堆里最后的 `count` 份。`down` 变成 true，它们一份接一份从罐口（柜门上沿）
 /// 落到自己的位置上，和从板子上抛过来的一份份接上。
 public struct Arrival: Equatable, Sendable {
     public var count: Int
@@ -102,61 +102,10 @@ private struct Roll: ViewModifier {
     }
 }
 
-/// 羊圈里的一只：影子贴着草地，身子走起来一颠一颠、左右晃，吓着了会蹦，影子跟着淡一点；
-/// 转身时横着收窄，换成朝另一边的那张照片再撑开。在哪、怎么样都照 `jostle` 的，装的不是这些羊时站在码好的位置上。
-/// 只有这一只动了才重算，所以照片也在这里挑。
-private struct Lamb: View {
-    var skin: any Skin
-    var place: Heap.Place
-    var index: Int
-    var jostle: Jostle
-    var contents: Jostle.Contents
-
-    /// 脚踩在照片的哪里：左右晃、转身都绕着它。
-    static let feet = UnitPoint(x: 0.5, y: 0.78)
-
-    var body: some View {
-        let pose = jostle.pose(index, in: contents) ?? Jostle.Pose(center: place.center, turn: 0)
-        let side = place.size * TokenView.margin
-        let variant = pose.flipped ? index ^ 1 : index
-        let feet = CGPoint(x: side * Self.feet.x, y: side * Self.feet.y)
-        let shift = CGSize(width: pose.center.x - place.center.x, height: pose.center.y - place.center.y)
-        // 蹦得越高，影子越小越淡。
-        let shrink = 1 - pose.hop / 80
-        ZStack {
-            Shown(cell: skin.token(variant, part: .cast))
-                .frame(width: side, height: side)
-                .transformEffect(CGAffineTransform(translationX: feet.x + shift.width, y: feet.y + shift.height)
-                    .scaledBy(x: pose.squash * shrink, y: shrink)
-                    .translatedBy(x: -feet.x, y: -feet.y))
-                .opacity(1 - min(Double(pose.hop) / 30, 0.45))
-            Shown(cell: skin.token(variant, part: .bare))
-                .frame(width: side, height: side)
-                .transformEffect(CGAffineTransform(translationX: feet.x + shift.width, y: feet.y + shift.height - pose.hop)
-                    .rotated(by: pose.turn * .pi / 180)
-                    .scaledBy(x: pose.squash, y: 1)
-                    .translatedBy(x: -feet.x, y: -feet.y))
-        }
-        .frame(width: place.size, height: place.size)
-    }
-}
-
-/// 前后次序。羊走来走去，谁挡着谁跟着变；别的照码好的。
-private struct Rank: ViewModifier {
-    var jostle: Jostle?
-    var contents: Jostle.Contents
-    var index: Int
-    var home: Double
-
-    func body(content: Content) -> some View {
-        content.zIndex(jostle?.pose(index, in: contents)?.depth ?? home)
-    }
-}
-
 /// 存放处里的一堆：每一份都真的画出来，一直是一样大，不会为了多装几份缩小。
 /// 装满了（`capacity`）就是满的：再存下的照样抛进罐口，只是不再往里放。
 /// 同一份每次都落在同一个地方，再存一份，前面的不会乱跳。
-/// 跟着手机动时（`jostle`），玻璃罐里的每一份在哪、转了多少、暗几档，羊圈里的每一只在哪、朝哪边、颠多高，都照它算出来的画。
+/// 跟着手机动时（`jostle`），玻璃罐里的每一份在哪、转了多少、暗几档，都照它算出来的画。
 struct Heap: View, Equatable {
     var skin: any Skin
     var portions: Int
@@ -170,24 +119,23 @@ struct Heap: View, Equatable {
     /// 罐底两边圆角的半径，按一份的中心能到的地方量。
     static let bend: CGFloat = 46
 
-    /// 最多装几份：一份 `size` 那么大时装得下几份。玻璃罐 61 份，羊圈 45 只，保险柜 28 捆。
-    /// 水里的一群只画在架子上，12 条，再多就密成一团了。
+    /// 最多装几份：一份 `size` 那么大时装得下几份。玻璃罐 61 份，保险柜 28 捆。
+    /// 水里、草地上的一群只画在架子上，12 条、12 只，再多就密成一团了。
     static func capacity(_ kind: StoreKind) -> Int {
         switch kind {
         case .jar: Int(jar.width * jar.height / (size * size * 0.36) * 0.83)
-        case .pen: herd.columns * herd.rows
-        case .water: school.columns * school.rows
+        case .water, .meadow: school.columns * school.rows
         case .safe: shelf.columns * shelf.layers
         }
     }
 
     /// 这种皮肤的一份在存放处里画多大。罐子里隔开的距离都一样，瘦长的（橘子瓣）挨得更近、画得大一点，才不显得空。
-    /// 水里的一群没有东西围着，在架子上小小一团，鱼画大些才看得清。
+    /// 水里、草地上的一群没有东西围着，在架子上小小一团，画大些才看得清。
     static func size(of skin: any Skin) -> CGFloat {
         switch skin.store {
         case .jar: size * 0.6 / skin.snug
-        case .water: size * 1.5
-        case .pen, .safe: size
+        case .water, .meadow: size * 1.5
+        case .safe: size
         }
     }
 
@@ -215,8 +163,6 @@ struct Heap: View, Equatable {
                     let token = Group {
                         if skin.store == .jar || skin.store == .water {
                             Bead(skin: skin, place: place, index: index, jostle: jostle, contents: contents)
-                        } else if skin.store == .pen, let jostle {
-                            Lamb(skin: skin, place: place, index: index, jostle: jostle, contents: contents)
                         } else {
                             TokenView(skin: skin, size: place.size, variant: index, dim: place.dim).rotationEffect(.degrees(place.turn))
                         }
@@ -235,17 +181,16 @@ struct Heap: View, Equatable {
                     }
                 }
                 .position(place.center)
-                .modifier(Rank(jostle: skin.store == .pen ? jostle : nil, contents: contents, index: index, home: place.depth))
+                .zIndex(place.depth)
             }
         }
     }
 
-    /// 从哪里落进去，存放处自己坐标里的高度：罐口、羊圈后面的栅栏顶、保险柜门的上沿。水里没有入口。
+    /// 从哪里落进去，存放处自己坐标里的高度：罐口、保险柜门的上沿。水里、草地上没有入口。
     static func mouth(_ kind: StoreKind) -> CGFloat {
         switch kind {
         case .jar: 70
-        case .pen: 64
-        case .water: 0
+        case .water, .meadow: 0
         case .safe: 96
         }
     }
@@ -273,9 +218,8 @@ struct Heap: View, Equatable {
 
     /// 能放东西的范围，用存放处自己的坐标。
     static let jar = CGRect(x: 14, y: 84, width: 252, height: 224)
-    static let pen = CGRect(x: 32, y: 80, width: 216, height: 182)
     static let safe = CGRect(x: 41, y: 104, width: 198, height: 166)
-    static let water = CGRect(x: 30, y: 40, width: 220, height: 250)
+    static let open = CGRect(x: 30, y: 40, width: 220, height: 250)
 
     /// 码法算过一次就记住，每种皮肤、每个份数各记一份：存放处架子上以前月份的小罐子份数各不一样，
     /// 跟这个月的罐子、`Jostle` 量的满罐子轮流来算，只记一个就要来回重算。一种皮肤最多记 `capacity` 加一种。
@@ -287,8 +231,8 @@ struct Heap: View, Equatable {
         if let ready = known[skin.id]?[count] { return ready }
         let places = switch skin.store {
         case .jar: tumbled(count, size: size(of: skin))
-        case .pen: grazing(count)
-        case .water: schooling(count, size: size(of: skin))
+        case .water: around(count, size: size(of: skin), turning: true)
+        case .meadow: around(count, size: size(of: skin), turning: false)
         case .safe: stacked(count)
         }
         known[skin.id, default: [:]][count] = places
@@ -359,51 +303,26 @@ struct Heap: View, Equatable {
         }
     }
 
-    // MARK: 羊圈里：东一只西一只，多了才挤
-
-    /// 羊圈里一排站几只、站几排。前后错开站，所以挨得比身子还近。
-    private static let herd = (columns: Int(pen.width / (size * 0.80)), rows: Int(pen.height / (size * 0.42)))
-
-    private static func grazing(_ count: Int) -> [Place] {
-        let (columns, rows) = herd
-        let pitch = CGSize(width: pen.width / CGFloat(columns), height: pen.height / CGFloat(rows))
-        var free = (0..<rows * columns).map { slot in
-            let row = slot / columns
-            return CGPoint(x: pen.minX + (CGFloat(slot % columns) + (row % 2 == 0 ? 0.36 : 0.64)) * pitch.width,
-                           y: pen.minY + (CGFloat(row) + 0.5) * pitch.height)
-        }
-        return (0..<min(count, free.count)).map { index in
-            // 这两个数列出来的点总是隔得开，先来的几只就不会扎堆。
-            let wish = CGPoint(x: pen.minX + (0.5 + Double(index + 1) * 0.7548776662).truncatingRemainder(dividingBy: 1) * pen.width,
-                               y: pen.minY + (0.5 + Double(index + 1) * 0.5698402910).truncatingRemainder(dividingBy: 1) * pen.height)
-            func far(_ p: CGPoint) -> CGFloat { hypot(p.x - wish.x, p.y - wish.y) }
-            var spot = free.remove(at: free.indices.min { far(free[$0]) < far(free[$1]) } ?? 0)
-            spot.x += noise(index, 1) * pitch.width * 0.12
-            spot.y += noise(index, 2) * pitch.height * 0.16
-            return Place(center: spot, size: size, depth: spot.y)
-        }
-    }
-
-    // MARK: 水里：一小群，绕着圈
+    // MARK: 水里、草地上：一小群
 
     /// 一群横着几条、上下几排。
     private static let school = (columns: 3, rows: 4)
 
-    /// 从中间往外添，头都差不多顺时针绕着中间，各自偏一点。
-    private static func schooling(_ count: Int, size: CGFloat) -> [Place] {
+    /// 从中间往外添。鱼（`turning`）的头都差不多顺时针绕着中间，各自偏一点；羊朝哪边照片里就是哪边，下面的站在前面。
+    private static func around(_ count: Int, size: CGFloat, turning: Bool) -> [Place] {
         let (columns, rows) = school
-        let pitch = CGSize(width: water.width / CGFloat(columns), height: water.height / CGFloat(rows))
-        func far(_ p: CGPoint) -> CGFloat { hypot((p.x - water.midX) / water.width, (p.y - water.midY) / water.height) }
+        let pitch = CGSize(width: open.width / CGFloat(columns), height: open.height / CGFloat(rows))
+        func far(_ p: CGPoint) -> CGFloat { hypot((p.x - open.midX) / open.width, (p.y - open.midY) / open.height) }
         let spots = (0..<rows * columns).map { slot in
             let row = slot / columns
-            return CGPoint(x: water.minX + (CGFloat(slot % columns) + (row % 2 == 0 ? 0.38 : 0.62)) * pitch.width,
-                           y: water.minY + (CGFloat(row) + 0.5) * pitch.height)
+            return CGPoint(x: open.minX + (CGFloat(slot % columns) + (row % 2 == 0 ? 0.38 : 0.62)) * pitch.width,
+                           y: open.minY + (CGFloat(row) + 0.5) * pitch.height)
         }.sorted { far($0) < far($1) }
         return spots.prefix(count).enumerated().map { index, spot in
-            let around = atan2(spot.y - water.midY, spot.x - water.midX) + .pi / 2 + noise(index, 3) * 0.6
+            let around = atan2(spot.y - open.midY, spot.x - open.midX) + .pi / 2 + noise(index, 3) * 0.6
             // 照片里的鱼头本来就朝着右上。
             return Place(center: CGPoint(x: spot.x + noise(index, 1) * pitch.width * 0.10, y: spot.y + noise(index, 2) * pitch.height * 0.12), size: size,
-                         turn: (around - KoiSkin.tilt) * 180 / .pi, depth: noise(index, 5))
+                         turn: turning ? (around - KoiSkin.tilt) * 180 / .pi : 0, depth: turning ? noise(index, 5) : spot.y)
         }
     }
 

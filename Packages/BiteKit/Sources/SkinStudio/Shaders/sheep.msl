@@ -1,148 +1,102 @@
-// 一小块草地，像桌上的模型，从斜上方看。草是一根根的，羊毛是一团团卷，木栅栏在后沿。
+// App 里活的羊、活的草地用的标本（`Fleece`），从斜上方看：一团羊毛、单独一撮毛、一块草皮、一朵朵小花。草是一根根的，羊毛是一团团卷。
 // 世界坐标：x 往右，y 往画面深处，z 往上；地面在 z = 0。
-#define CEILING (62.0f * size(spots))
+#define CEILING 62.0f
 #define HAS_FUZZ
 #define FUZZ_REACH 0.42f
 #define BOUNCES 10
 
+/// 标志位 1 是拍羊毛，2 是有草地；拍哪一样：2048 是只有身子的一团毛，4096 是单独一撮，都悬在画面正中，`s.f` 是朝哪边
+/// （弧度，0 朝右，往画面深处转为正）；8192 是四边接得上的一块草皮，宽 2a、深 2b，正中在 (c, d)；16384 是单独一朵小花，
+/// `s.f` 是哪一种，`s.variant` 是第几朵。
+constant uint BODY = 2048, PUFF = 4096, TILE = 8192, SPRIG = 16384;
 constant float SOIL = -13;
+/// 身子正中：在自己身上的哪里，离地多高。
+constant float3 MIDDLE = float3(-3.5f, 0, 21.5f);
 
-/// 羊画成原来的几倍（`Skin.scale`）。没给的（羊圈、存下的一只）是 1。
-static float size(constant float4 *spots) { return spots[0].w > 0 ? spots[0].w : 1; }
+// MARK: 羊毛
 
-/// 落点给的是画面上羊身子的正中；换算成它站在地上的哪里。
-static float3 stand(int i, constant Shot &s, constant float4 *spots) {
-    return float3(spots[i].x, (spots[i].y - cos(s.elevation) * 20 * size(spots)) / sin(s.elevation), 0);
+/// 身子正中在画面正中时，羊站在地上的哪里。
+static float3 stand(constant Shot &s) { return float3(0, -cos(s.elevation) * MIDDLE.z / sin(s.elevation), 0); }
+/// 转到羊自己的方向：x 朝前。
+static float3 heading(float3 p, constant Shot &s) { return float3(turn(p.xy, -s.f) + MIDDLE.xy, p.z); }
+
+/// 羊毛一团团卷：`p` 这里往外鼓多少。两团之间的缝填得浅，大团上再起一层小卷：缝深了，从后面看像背上有一张闭着眼的脸。
+static float curls(float3 p) {
+    float f = pits(p / 7.4f, 0.9f), g = pits(p / 3.5f + 3, 0.9f);
+    return 4.2f * sqrt(max(1 - f * f / 0.64f, 0.17f)) + 1.15f * sqrt(max(1 - g * g / 0.64f, 0.0f)) - 0.6f;
 }
 
-/// 转到这只羊自己的方向。草地上的都朝右；羊圈里的（variant 从 100 起）左右都有，但都看得见脸。
-static float3 heading(float3 p, int i, constant Shot &s) {
-    float r = hash11(i * 4.7f + s.variant * 1.9f) * 2 - 1;
-    if (s.variant >= 100) {
-        if (s.variant % 2) p.x = -p.x;
-        p.xy = turn(p.xy, r * 0.36f + 0.16f);
-    } else p.xy = turn(p.xy, r * 0.16f);
-    return p;
+static float wool(float3 p, constant Shot &s) {
+    if (!(s.flags & 1)) return 1e5f;
+    float3 q = p - stand(s);
+    float far = length(q - float3(0, 0, 20)) - 34;
+    if (far > 5) return far;
+    q = heading(q, s);
+    // 不带尾巴：App 里另外画，会摇。
+    bool puff = s.flags & PUFF;
+    float d = puff ? length(q - MIDDLE) - 3.4f : ellipsoid(q - MIDDLE, float3(18.5f, 12, 12));
+    return d > 9 ? d - 5 : (d - curls(puff ? q - MIDDLE : q)) * 0.75f;
 }
 
-struct Pose { float3 crown, nose, cap; };
-/// 头的几种样子：1 转过来看着你，3 低着吃草，4 抬得高，别的是平常抬着。
-static Pose stance(int kind) {
-    if (kind == 1) return { float3(17, -4, 32), float3(23, -10.5f, 25.5f), float3(14.5f, -2.5f, 36) };
-    if (kind == 3) return { float3(20, -3, 18), float3(25.5f, -5, 9.5f), float3(17, -2, 23.5f) };
-    if (kind == 4) return { float3(17, -2, 34), float3(25, -4, 28.5f), float3(14, -1.5f, 37.5f) };
-    return { float3(17.5f, -2.5f, 31.5f), float3(24.5f, -6, 24.5f), float3(14.5f, -2, 35.5f) };
+// MARK: 草
+
+/// 草一格一根，每格多大。
+constant float BLADE = 1.25f, GRASS = 4.6f, TALL = 7.4f;
+/// 草皮标本横着、竖着各有几格草。
+static float2 plots(constant Shot &s) { return round(float2(s.a, s.b) * 2 / BLADE); }
+/// 平滑的二维噪声，每 `n` 格重复一遍。
+static float ringed(float2 p, float2 n, float odd) {
+    float2 i = floor(p), f = p - i;
+    f = f * f * f * (f * (f * 6 - 15) + 10);
+    float2 a = i - n * floor(i / n), b = i + 1 - n * floor((i + 1) / n);
+    return mix(mix(hash13(float3(a.x, a.y, odd)), hash13(float3(b.x, a.y, odd)), f.x),
+               mix(hash13(float3(a.x, b.y, odd)), hash13(float3(b.x, b.y, odd)), f.x), f.y);
 }
-
-/// 头抬着、转过来、低着吃草，各不一样。`s.h` 是头往另一头挪了几成（草地上的羊闲着时一格一格拍）：
-/// 平时抬着头的低下去吃草，平时在吃草的抬起来看着你。
-static Pose pose(int i, constant Shot &s) {
-    int kind = (i + s.variant) % 5;
-    Pose from = stance(kind);
-    if (s.h <= 0) return from;
-    Pose to = stance(kind == 3 ? 1 : 3);
-    return { mix(from.crown, to.crown, s.h), mix(from.nose, to.nose, s.h), mix(from.cap, to.cap, s.h) };
-}
-
-/// 羊身上的硬东西：脸、耳朵、腿。
-static float limbs(float3 p, int i, constant Shot &s) {
-    Pose a = pose(i, s);
-    float3 way = normalize(a.nose - a.crown);
-    float3 q = p - a.crown;
-    float tall = length(a.nose - a.crown);
-    float3 side = normalize(cross(way, float3(0, 0, 1))), up = cross(side, way);
-    float d = roundcone(float3(dot(q, side), dot(q, way), dot(q, up)), 5.3f, 3.7f, tall);
-    for (int k = -1; k <= 1; k += 2) {
-        float3 root = a.crown + side * (k * 4.2f) + up * 1.6f, to = normalize(side * k + up * 0.10f - way * 0.15f);
-        float3 e = p - root - to * 4.2f;
-        float3 flat_ = float3(dot(e, to), dot(e, way), dot(e, cross(to, way)));
-        d = smin(d, ellipsoid(flat_, float3(5.2f, 2.5f, 1.25f)), 1.2f);
-    }
-    for (int k = 0; k < 4; k++) {
-        float2 at = float2(k < 2 ? -13.5f : 7, k % 2 ? 5.5f : -5.5f);
-        at.x += (hash11(i * 3.3f + k + s.variant) - 0.5f) * 3;
-        d = min(d, capsule(p, float3(at, 14), float3(at.x + (k < 2 ? -0.6f : 0.4f), at.y, 0.6f), 2.0f));
-    }
-    return d;
-}
-
-/// 羊毛一团团卷：`p` 这里往外鼓多少。
-static float curls(float3 p, float3 odd) {
-    float f = pits(p / 7.4f + odd, 0.9f);
-    return 4.6f * sqrt(max(1 - f * f / 0.64f, 0.0f));
-}
-
-/// 头顶那撮毛从平时的地方挪开了多远。头没挪（`s.h` 是 0）时是 0。
-static float3 moved(int i, constant Shot &s) {
-    return pose(i, s).cap - stance((i + s.variant) % 5).cap;
-}
-
-/// 这一点有几成算头顶那撮毛的：在那撮毛里面是 1，离它比离身子远 3 以上是 0。
-static float tuft(float body, float cap) { return smoothstep(3.0f, -3.0f, cap - body); }
-
-/// 羊毛的外形：身子、头顶一撮、尾巴，外面鼓着一团团卷。头顶那撮毛带着自己的卷：头挪开时（`s.h`）卷跟着它走，
-/// 不留在原地，不然这撮毛每一格都换个样子，挪到半路边上还会毛糙一下。
-/// 离那撮毛远的地方（`tuft` 是 0，`smin` 也就是 `min`）算出来的数和头挪没挪一点关系都没有：碰不到头的光线每一格都和平时那张一样，
-/// 身子只有头底下那一块跟着变暗变亮。
-static float wool(float3 p, int i, constant Shot &s) {
-    float body = ellipsoid(p - float3(-3.5f, 0, 21.5f), float3(18.5f, 12, 12));
-    body = smin(body, length(p - float3(-22.5f, 0.5f, 22.5f)) - 2.6f, 3);
-    float cap = length(p - pose(i, s).cap) - 3.4f, d = smin(body, cap, 3);
-    if (d > 9) return d - 5;
-    float3 odd = float3(i * 11.3f + s.variant * 7.7f, i * 3.1f, 0);
-    float bump = curls(p, odd), own = tuft(body, cap);
-    if (own > 0) bump = mix(bump, curls(p - moved(i, s), odd), own);
-    return (d - bump) * 0.8f;
-}
-
-static float flock(float3 p, constant Shot &s, constant float4 *spots, bool hard, thread int &mine) {
-    float best = 1e5f, k = size(spots);
-    if (!(s.flags & 1)) return best;
-    for (int i = 0; i < s.count; i++) {
-        float3 q = (p - stand(i, s, spots)) / k;
-        float far = length(q - float3(0, 0, 20)) - 34;
-        if (far > 5) { best = min(best, far); continue; }
-        q = heading(q, i, s);
-        float d = hard ? limbs(q, i, s) : wool(q, i, s);
-        if (d < best) { best = d; mine = i; }
-    }
-    return best * k;
+/// 草的深浅、长短、歪向哪边，都是一片一片地变：大约 `wide` 格草变一回。草皮标本照整块的几分之一来，四边才接得上。
+static float patch_(float2 id, float wide, float odd, constant Shot &s) {
+    if (!(s.flags & TILE)) return noise3(float3(id / wide, odd));
+    float2 all = plots(s), n = round(all / wide);
+    return ringed(id / all * n, n, odd);
 }
 
 struct Field { float edge, top; };
 /// 草地这块板：离边多远，表面有一点起伏。
 static Field field(float2 p, constant Shot &s) {
+    if (s.flags & TILE) return { -50, 0 };
     return { box2(p - float2(s.c, s.d), float2(s.a, s.b), s.e), (noise3(float3(p / 42, 1)) - 0.5f) * 2.4f };
 }
-constant float GRASS = 4.6f, TALL = 7.4f;
 
-/// 羊站过的地方，草被踩平一小块：1 是正中间，0 是没踩到。羊跑了以后靠它看出空位。
-static float trodden(float2 p, constant Shot &s, constant float4 *spots) {
-    float most = 0;
-    for (int i = 0; i < s.count; i++) {
-        float2 q = ((p - stand(i, s, spots).xy) / size(spots) - float2(-2, 0)) / float2(24, 17);
-        float rough = (noise3(float3(p / 5, 3)) - 0.5f) * 0.35f;
-        most = max(most, smoothstep(1.05f, 0.62f, length(q) + rough));
-    }
-    return most;
+/// 羊站着的地方，草被踩平一小块：1 是正中间，0 是没踩到。
+static float trodden(float2 p, constant Shot &s) {
+    float2 q = (p - stand(s).xy + float2(2, 0)) / float2(24, 17);
+    float rough = (noise3(float3(p / 5, 3)) - 0.5f) * 0.35f;
+    return smoothstep(1.05f, 0.62f, length(q) + rough);
 }
 
-/// 草里开着的小花：一格最多一朵，整朵都在自己那一格里。一小片一小片地开，羊站的地方和草地边上不开。
-/// 单拍一只羊的时候（只有一只）草地上不开花，不然羊的照片里会带着花。
-constant float PLOT = 13;
+static float lawn(float3 p, constant Shot &s) {
+    if (!(s.flags & 2)) return 1e5f;
+    if (p.z > 14) return p.z - 10;
+    Field f = field(p.xy, s);
+    return slab(f.edge, p.z - f.top, -3, TALL, 2.5f);
+}
+static float soil(float3 p, constant Shot &s) {
+    if (!(s.flags & 2)) return 1e5f;
+    Field f = field(p.xy, s);
+    return slab(f.edge + 1.2f, p.z - f.top, SOIL, 0, 5);
+}
+
+// MARK: 小花
+
 struct Bloom { float3 at; float wide; int kind; };
-static bool blooms(float2 id, constant Shot &s, constant float4 *spots, thread Bloom &b) {
-    if (s.count == 1) return false;
-    float3 r = hash33(float3(id, 17)), t = hash33(float3(id, 23));
-    float thick = smoothstep(0.50f, 0.74f, noise3(float3(id / 3.1f, 5)));
-    if (r.z > 0.03f + 0.40f * thick) return false;
-    b.kind = t.x < 0.70f ? 0 : 1;
-    b.wide = b.kind == 0 ? mix(2.2f, 2.9f, t.y) : mix(1.3f, 1.7f, t.y);
-    float2 at = (id + 0.5f + (r.xy - 0.5f) * (1 - 2 * (b.wide + 0.6f) / PLOT)) * PLOT;
-    Field f = field(at, s);
-    if (f.edge > -9 || trodden(at, s, spots) > 0.02f) return false;
-    b.at = float3(at, f.top + GRASS * mix(1.0f, 1.35f, t.z));
-    return true;
+/// 花心悬在画面正中。`at` 那一点点零头让每一朵歪得不一样、花瓣转到不一样的地方。
+static Bloom bloom(constant Shot &s) {
+    float r = hash11(s.variant * 3.7f + 1);
+    Bloom b;
+    b.kind = s.f < 0.5f ? 0 : 1;
+    b.wide = b.kind == 0 ? mix(2.4f, 3.0f, r) : mix(1.5f, 1.9f, r);
+    b.at = float3(s.variant * 0.013f, 0, 6);
+    b.at.y = -cos(s.elevation) * b.at.z / sin(s.elevation) + s.variant * 0.017f;
+    return b;
 }
 
 /// 换到一朵花自己的坐标：花面朝上，朝看的人歪过来一些，各歪各的。
@@ -153,15 +107,11 @@ static float3 faced(float3 p, Bloom b) {
     return q;
 }
 
-/// 白的是雏菊：一圈细花瓣，正中黄的一团。黄的是毛茛：五片圆的，往里收成浅碗。
-static float flowers(float3 p, constant Shot &s, constant float4 *spots, thread int &part) {
-    if (!(s.flags & 2) || s.count == 1) return 1e5f;
+/// 白的是雏菊：一圈细花瓣，正中黄的一团。黄的是毛茛：五片圆的，往里收成浅碗。`part` 给回来 0 是白花瓣，1 是黄花瓣，2 是花心。
+static float flower(float3 p, constant Shot &s, thread int &part) {
+    if (!(s.flags & SPRIG)) return 1e5f;
     if (p.z > 14) return p.z - 10;
-    float2 id = floor(p.xy / PLOT), in_ = abs(p.xy / PLOT - id - 0.5f) * PLOT;
-    // 别的格里的花离这一格的边至少 0.5。
-    float far = PLOT * 0.5f - max(in_.x, in_.y) + 0.5f;
-    Bloom b;
-    if (!blooms(id, s, spots, b)) return far;
+    Bloom b = bloom(s);
     float3 q = faced(p, b);
     float r = length(q.xy), a = atan2(q.y, q.x), d, eye;
     if (b.kind == 0) {
@@ -173,110 +123,25 @@ static float flowers(float3 p, constant Shot &s, constant float4 *spots, thread 
         d = max(abs(q.z - 0.22f * r * r) - 0.20f, r - b.wide * (0.72f + 0.28f * petal));
         eye = ellipsoid(q - float3(0, 0, 0.1f), float3(0.45f, 0.45f, 0.45f));
     }
-    part = eye < d ? 202 : 200 + b.kind;
-    return min(min(d, eye) * 0.6f, max(far, 0.5f));
+    part = eye < d ? 2 : b.kind;
+    return min(d, eye) * 0.6f;
 }
 
-/// 一段木栅栏：`x` 顺着栅栏走，从 -half_ 到 half_，`y` 是厚度方向，`gaps` 是隔成几档。
-static float fence(float3 q, float half_, float gaps, float odd, thread int &part) {
-    float gap = 2 * half_ / gaps, slot = clamp(round((q.x + half_) / gap), 0.0f, gaps), r = hash11(slot * 1.3f + odd);
-    float3 post = float3(q.x + half_ - slot * gap, q.y, q.z - 20);
-    post.xz = turn(post.xz, (r - 0.5f) * 0.05f);
-    float stake = box3(post, float3(4.6f, 2.8f, 26 + r * 1.6f), 2.2f);
-    float low = box3(q - float3(0, 3.4f, 18), float3(half_ + 9, 1.5f, 3.4f), 1.3f), top = box3(q - float3(0, 3.4f, 34), float3(half_ + 9, 1.5f, 3.4f), 1.3f);
-    part = stake < min(low, top) ? 1 + int(slot + odd * 10) : 100 + int(q.z > 26) + int(odd * 4);
-    return min(stake, min(low, top));
+// MARK: 拼起来
+
+static float solid(float3 p, constant Shot &s, constant float4 *) {
+    int part = 0;
+    return min(soil(p, s), flower(p, s, part));
 }
 
-/// 羊圈前面的小门：两根横板、一根斜撑、三根竖板。
-static float gate(float3 q, thread int &part) {
-    float3 a = q - float3(0, 0, 17), b = q - float3(0, 0, 33), c = q - float3(0, 1.8f, 25);
-    float bars = min(box3(a, float3(38, 1.5f, 3.2f), 1.2f), box3(b, float3(38, 1.5f, 3.2f), 1.2f));
-    c.xz = turn(c.xz, -0.34f);
-    bars = min(bars, box3(c, float3(32, 1.2f, 2.6f), 1));
-    float slot = clamp(round(q.x / 18), -2.0f, 2.0f);
-    float slats = box3(q - float3(slot * 18, -2.6f, 25), float3(3.4f, 1.5f, 18.5f + (slot == 0 ? 1.5f : 0)), 1.4f);
-    part = slats < bars ? 40 + int(slot) : 140;
-    return min(bars, slats);
-}
+static float coat(float3 p, constant Shot &s, constant float4 *) { return min(wool(p, s) - 1.3f, lawn(p, s)); }
 
-/// 泥土和栅栏。标志位 8 是只有后沿的栅栏，16 是三面围起来的圈，32 是前面一排，64 是前面的小门。
-static float ground(float3 p, constant Shot &s, constant float4 *spots, thread int &part) {
-    part = 0;
-    float d = 1e5f;
-    Field f = field(p.xy, s);
-    if (s.flags & 2) d = slab(f.edge + 1.2f, p.z - f.top, SOIL, 0, 5);
-    if (!(s.flags & (8 | 16 | 32 | 64))) return d;
-    // 羊画得大，栅栏也跟着高一点。
-    float k = size(spots) > 1 ? 1.22f : 1;
-    if (p.z > 60 * k) return min(d, p.z - 50 * k);
-    int here = 0;
-    float far = s.d + s.b - s.g, near = s.d - s.b + s.g, half_ = s.a - s.e * 0.30f;
-    if (s.flags & 24) {
-        float w = fence((p - float3(s.c, far, 0)) / k, half_ / k, s.f, 0, here) * k;
-        if (w < d) { d = w; part = here; }
-    }
-    if (s.flags & 16) {
-        // 两侧的栅栏往画面深处走。
-        float deep = (far - near) * 0.5f - 18;
-        for (int k = -1; k <= 1; k += 2) {
-            float3 q = float3(p.y - (far + near) * 0.5f, (p.x - s.c) * k - (s.a - 9), p.z);
-            q.y = -q.y;
-            float w = fence(q, deep, 6, 2 + k, here);
-            if (w < d) { d = w; part = here + 20; }
-        }
-    }
-    if (s.flags & 32) {
-        // 前面一排中间留出门的位置。
-        const float open = 46;
-        float wide = (half_ - open) * 0.5f;
-        for (int k = -1; k <= 1; k += 2) {
-            float3 q = p - float3(s.c + k * (open + wide), near, 0);
-            q.y = -q.y;
-            float w = fence(q, wide, 2, 5 + k, here);
-            if (w < d) { d = w; part = here + 10; }
-        }
-    }
-    if (s.flags & 64) {
-        float w = gate(p - float3(s.c, near, 0), here);
-        if (w < d) { d = w; part = here; }
-    }
-    return d;
-}
-
-static float solid(float3 p, constant Shot &s, constant float4 *spots) {
-    int mine = 0, part = 0;
-    float d = min(min(flock(p, s, spots, true, mine), ground(p, s, spots, part)), flowers(p, s, spots, part));
-    if (s.flags & 4) d = min(d, p.z - SOIL);
-    return d;
-}
-
-static float lawn(float3 p, constant Shot &s) {
-    if (!(s.flags & 2)) return 1e5f;
-    if (p.z > 14) return p.z - 10;
-    Field f = field(p.xy, s);
-    return slab(f.edge, p.z - f.top, -3, TALL, 2.5f);
-}
-
-static float coat(float3 p, constant Shot &s, constant float4 *spots) {
-    int mine = 0;
-    return min(flock(p, s, spots, false, mine) - 1.3f * size(spots), lawn(p, s));
-}
-
-static float4 fuzz(float3 p, constant Shot &s, constant float4 *spots) {
-    int mine = 0;
-    float k = size(spots), w = flock(p, s, spots, false, mine) / k;
+static float4 fuzz(float3 p, constant Shot &s, constant float4 *) {
+    float w = wool(p, s);
     if (w < 1.4f) {
         // 卷毛：外缘毛茸茸，往里越来越密。
-        float3 q = heading((p - stand(mine, s, spots)) / k, mine, s);
-        float curl = noise3(q * 1.25f + mine * 9.1f) * 0.65f + noise3(q * 2.9f + 4) * 0.35f;
-        // 头顶那撮毛的绒毛也跟着头走，和身子挨着的地方两边按 `tuft` 掺着算。
-        float body = ellipsoid(q - float3(-3.5f, 0, 21.5f), float3(18.5f, 12, 12)), cap = length(q - pose(mine, s).cap) - 3.4f;
-        float own = tuft(body, cap);
-        if (own > 0) {
-            float3 r = q - moved(mine, s);
-            curl = mix(curl, noise3(r * 1.25f + mine * 9.1f) * 0.65f + noise3(r * 2.9f + 4) * 0.35f, own);
-        }
+        float3 q = heading(p - stand(s), s);
+        float curl = noise3(q * 1.25f) * 0.65f + noise3(q * 2.9f + 4) * 0.35f;
         float dense = smoothstep(0.55f, -1.1f, w + (curl - 0.5f) * 3.0f);
         float deep = smoothstep(0.5f, -3.0f, w);
         return float4(mix(float3(0.997f, 0.994f, 0.985f), float3(0.990f, 0.978f, 0.950f), deep), dense);
@@ -284,28 +149,30 @@ static float4 fuzz(float3 p, constant Shot &s, constant float4 *spots) {
     // 一根根草：每格一根，各自歪向一边，越往上越细。
     Field f = field(p.xy, s);
     float high = p.z - f.top;
-    const float cell = 1.25f;
-    float flat_ = trodden(p.xy, s, spots);
-    // 一大片一大片的深浅：`lush` 高的地方草长得密、长，颜色也深。
-    float lush = smoothstep(0.30f, 0.72f, fbm(float3(p.xy / 62, 12), 3)) * (1 - flat_);
+    const bool tile = s.flags & TILE;
+    const float2 cell = tile ? float2(s.a, s.b) * 2 / plots(s) : float2(BLADE), from = tile ? float2(s.c - s.a, s.d - s.b) : float2(0);
+    float flat_ = tile ? 0 : trodden(p.xy, s);
+    // 一大片一大片的深浅：`lush` 高的地方草长得密、长，颜色也深。草皮标本铺开来会一遍遍重复，大片的深浅由 App 现加。
+    float lush = tile ? 0.35f : smoothstep(0.30f, 0.72f, fbm(float3(p.xy / 62, 12), 3)) * (1 - flat_);
     if (high < 0.2f) return float4(mix(mix(hex(0xBFDF8E), hex(0x9FCE7E), lush), hex(0xD8E8A8), flat_), 1);
     float best = 0;
     float3 hue = 0;
-    float2 base = floor(p.xy / cell);
+    float2 base = floor((p.xy - from) / cell);
     for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
-        float2 id = base + float2(x, y);
+        float2 id = base + float2(x, y), here = id;
+        if (tile) id -= plots(s) * floor(id / plots(s));
         float3 r = hash33(float3(id, 7));
-        float tall = GRASS * mix(0.55f, 1.15f, r.z) * mix(0.75f, 1.15f, noise3(float3(id / 9, 2))) * mix(0.88f, 1.22f, lush);
+        float tall = GRASS * mix(0.55f, 1.15f, r.z) * mix(0.75f, 1.15f, patch_(id, 9, 2, s)) * mix(0.88f, 1.22f, lush);
         if (f.edge > -2.5f) tall *= 0.8f;
         tall *= 1 - 0.62f * flat_;
         if (high > tall) continue;
         float t = high / tall;
-        float2 lean = (hash22(id + 31.7f) - 0.5f) * 3.4f + (float2(noise3(float3(id / 14, 4)), noise3(float3(id / 14, 8))) - 0.5f) * 3;
-        float2 at = (id + r.xy) * cell + lean * t * t;
+        float2 lean = (hash22(id + 31.7f) - 0.5f) * 3.4f + (float2(patch_(id, 14, 4, s), patch_(id, 14, 8, s)) - 0.5f) * 3;
+        float2 at = from + (here + r.xy) * cell + lean * t * t;
         float far = length(p.xy - at), wide = 0.42f * (1 - t * 0.75f);
         if (far < wide) {
             best = 1;
-            float tone = hash12(id + 5.5f), patch = noise3(float3(id / 26, 6));
+            float tone = hash12(id + 5.5f), patch = patch_(id, 26, 6, s);
             float3 low = mix(hex(0xCDE79C), hex(0xB4DC92), lush), up = mix(hex(0xE3F5B8), hex(0xF5FCDC), tone * 0.6f + patch * 0.5f);
             up *= mix(float3(1), float3(0.93f, 0.975f, 0.90f), lush);
             hue = mix(low, up, smoothstep(0.0f, 0.6f, t));
@@ -320,45 +187,20 @@ static float scene(float3 p, constant Shot &s, constant float4 *spots) {
     return min(solid(p, s, spots), coat(p, s, spots));
 }
 
-static Matter look(float3 p, float3 n, constant Shot &s, constant float4 *spots) {
+static Matter look(float3 p, float3, constant Shot &s, constant float4 *) {
     Matter m;
-    int a = 0, b = 0, part = 0;
-    float hard = flock(p, s, spots, true, a), soft = flock(p, s, spots, false, b) - 1.3f * size(spots), earth = ground(p, s, spots, part), grass = lawn(p, s);
-    float table = s.flags & 4 ? p.z - SOIL : 1e5f;
-    int kind = 0;
-    float bloom = flowers(p, s, spots, kind), firm = min(min(min(hard, earth), table), bloom);
-    // 已经贴着硬东西了就按硬东西算，哪怕它裹在毛里。
-    if (firm > 0.015f) { m.kind = FUZZ; m.layer = soft < grass ? 1 : 2; return m; }
-    if (firm == table) { m.layer = 3; m.color = 0.8f; m.spec = 0; return m; }
-    if (firm == hard) {
-        m.layer = 1;
-        m.color = mix(hex(0x4A434E), hex(0x5C5460), noise3(p * 0.6f / size(spots)));
-        m.rough = 0.6f;
-        m.sheen = float3(0.9f);
-        return m;
-    }
-    if (firm == bloom) {
-        m.layer = 2;
-        m.color = kind == 200 ? float3(0.97f, 0.97f, 0.96f) : kind == 201 ? hex(0xFFDC38) : hex(0xF6B721);
-        m.rough = 0.6f;
-        m.spec = 0.02f;
-        return m;
-    }
-    if (part > 0) {
-        bool bar = part >= 100;
-        m.layer = s.flags & 96 ? 1 : 2;
-        bool along = s.flags & 16 && abs(n.x) > 0.5f && bar;
-        float3 g = p / (size(spots) > 1 ? 1.22f : 1);
-        Timber w = timber(along ? g.yzx : bar ? g.xzy : g.zxy, part * 3.7f);
-        m.color = mix(hex(0xF4D9B0), hex(0xD2A26B), w.ring);
-        m.color = mix(m.color, hex(0x8C6239), w.fleck * 0.4f);
-        m.rough = 0.55f;
-        m.spec = 0.03f;
-        return m;
-    }
-    float clod = fbm(p * 0.35f, 3);
-    m.color = mix(hex(0x6E4C33), hex(0x9A7350), clod);
-    m.rough = 0.8f;
+    int part = 0;
+    float soft = wool(p, s) - 1.3f, grass = lawn(p, s), earth = soil(p, s), petal = flower(p, s, part);
+    // 已经贴着硬东西了就按硬东西算，哪怕它裹在草里。
+    if (min(earth, petal) > 0.015f) { m.kind = FUZZ; m.layer = soft < grass ? 1 : 2; return m; }
     m.spec = 0.02f;
+    if (petal < earth) {
+        m.layer = 1;
+        m.color = part == 0 ? float3(0.97f, 0.97f, 0.96f) : part == 1 ? hex(0xFFDC38) : hex(0xF6B721);
+        m.rough = 0.6f;
+        return m;
+    }
+    m.color = mix(hex(0x6E4C33), hex(0x9A7350), fbm(p * 0.35f, 3));
+    m.rough = 0.8f;
     return m;
 }

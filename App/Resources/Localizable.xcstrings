@@ -1592,6 +1592,23 @@
         }
       }
     },
+    "store.detail.total.over %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ over so far"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "累计多花 %@"
+          }
+        }
+      }
+    },
     "store.detail.tonight %@": {
       "extractionState": "manual",
       "localizations": {
@@ -1605,6 +1622,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "今晚累计 %@"
+          }
+        }
+      }
+    },
+    "store.detail.tonight.over %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ over by tonight"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "到今晚累计多花 %@"
           }
         }
       }

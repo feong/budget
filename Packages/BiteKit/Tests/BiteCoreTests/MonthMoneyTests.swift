@@ -170,6 +170,105 @@ import Testing
         #expect(same(next?.total, ledger.saved(since: Day(2026, 12, 1), before: today + 2).amount))
     }
 
+    /// 第一天就花超、天天都是负的：零线还在图里，在最上面，第一天的点在它下面，深多少就是多花了多少（12-24 Feong）。
+    /// 原来零被挤到图外，第一天的点正好画在零线上。
+    @Test func zeroStaysOnTheChartWhenEveryDayIsBelowIt() {
+        let first = Day(2026, 12, 19), today = Day(2026, 12, 24)
+        var ledger = makeLedger(makePlan(4000, count: 10), today: first)
+        // 一天 10 份每份 12。19 日花了 1500，20 日花了 669.42（31 日最后一份带着零头），22 日 60，23 日 120。
+        for (day, count) in [(first, 125), (first + 1, 46), (first + 3, 5), (first + 4, 10)] {
+            ledger.spend(count, today: day, at: noon(day))
+        }
+        let curve = MonthCurve(month(ledger, today: today))
+        #expect(curve.values.map { ($0 * 100).rounded() / 100 } == [0, -1380, -1929.42, -1809.42, -1749.42, -1749.42, -1629.42])
+        #expect(curve.start == 18, "从开始前一天的 0 画起")
+        #expect(curve.high == 0)
+        #expect(curve.height(of: 0) == 1, "零线在最上面")
+        #expect(curve.height(of: curve.values.min() ?? 0) == 0, "最低的那天在最下面")
+        #expect(abs(curve.height(of: -1380) - (1 - 1380 / 1929.42)) < 0.0001, "第一天在零线下面")
+        #expect(curve.slopes[0] == 0, "顺着零线离开")
+        #expect(curve.slopes[2] == 0, "最低的那天就是最低处")
+        #expect(curve.slopes[4] == 0 && curve.slopes[5] == 0, "一样多的两天之间是平的")
+    }
+
+    /// 天天有剩的月份，零线在最下面；有正有负的在中间；一分不差的也算得出来。
+    @Test func zeroIsAtTheBottomWhenNothingIsOverspent() {
+        var ledger = fromFirst()
+        #expect(MonthCurve(month(ledger)).low == 0)
+        #expect(MonthCurve(month(ledger)).height(of: 0) == 0)
+        #expect(MonthCurve(month(ledger)).start == 0)
+        ledger.spend(200, today: today, at: noon(today))
+        let mixed = MonthCurve(month(ledger))
+        #expect(mixed.low < 0 && mixed.high > 0)
+        #expect(mixed.height(of: 0) > 0 && mixed.height(of: 0) < 1)
+        var even = makeLedger()
+        even.spend(9, today: today, at: noon(today))
+        #expect(MonthCurve(month(even)).height(of: 0) == 0)
+        // 还没到的月份没有线，只有零线。
+        let later = MonthCurve(ledger.month(of: Day(2027, 1, 1), today: today, in: utc))
+        #expect(later.values.isEmpty && later.slopes.isEmpty && later.height(of: 0) == 0)
+    }
+
+    /// 曲线圆滑但不冲过头：两天之间的控制点都在这两天的数之间，曲线就出不去，不会画出账上没有的数。
+    @Test(arguments: 1...12) func theCurveNeverGoesPastTheDays(seed: UInt64) {
+        var state = seed &* 0x9E37_79B9_7F4A_7C15
+        var ledger = makeLedger(today: Day(2026, 12, Int(seed)))
+        for day in (Int(seed)...31).map({ Day(2026, 12, $0) }) {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            let dice = Int((state >> 33) % 60)
+            ledger.spend(dice > 56 ? dice : dice % 13, today: day, at: noon(day))
+            let curve = MonthCurve(month(ledger, today: day)), values = curve.values, slopes = curve.slopes
+            #expect(values.count == day.parts.day - curve.start + 1 && slopes.count == values.count)
+            for index in values.indices.dropLast() {
+                let range = min(values[index], values[index + 1]) - 0.0001...max(values[index], values[index + 1]) + 0.0001
+                #expect(range.contains(values[index] + slopes[index] / 3), "\(day) \(index)")
+                #expect(range.contains(values[index + 1] - slopes[index + 1] / 3), "\(day) \(index)")
+            }
+        }
+    }
+
+    /// 12 月提前用到了 1 月：1 月从欠着的数画起，过一天补回一天，补到零那天正好又能花。
+    /// 原来 1 月从 0 往上涨，头几天一分都没有，却写着累计存下好几百（12-24）。
+    @Test func aMonthStartsBelowZeroWhenItsDaysWereUsedAhead() {
+        let last = Day(2026, 12, 31), first = Day(2027, 1, 1)
+        var ledger = fromFirst()
+        // 31 日花了 31 日的 9 份，又用了 1 月 1 日到 3 日的 27 份。
+        ledger.spend(36, today: last, at: noon(last))
+        let december = ledger.month(of: last, today: last, in: utc).last
+        let january = ledger.month(of: first, today: first + 4, in: utc)
+        #expect(january.first?.opening == Decimal(-27 * 21))
+        let expected: [Decimal] = [-378, -189, 0, 189, 378]
+        #expect(january.compactMap(\.total) == expected)
+        #expect(ledger.openDay(today: first) == first + 3)
+        // 12 月底停在哪，1 月就接着从哪走：差的是已经放进 12 月罐子的。
+        let saved = ledger.saved(since: Day(2026, 12, 1), before: first).amount
+        #expect(same(december?.total.map { $0 - saved }, january.first?.opening))
+        // 照这样花：1 月已经少了 3 天的钱。
+        #expect(same(ledger.monthEndForecast(today: first + 1, in: utc), Decimal(6000 - 27 * 21)))
+    }
+
+    /// 随便怎么花、怎么退、怎么提前存下，隔着月也一样：曲线上今天的数，总等于这个月罐子里存下的减去提前用掉的。
+    @Test(arguments: 1...12) func theLineAlwaysAgreesWithTheJar(seed: UInt64) {
+        var state = seed &* 0x9E37_79B9_7F4A_7C15
+        func roll(_ limit: Int) -> Int {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int((state >> 33) % UInt64(limit))
+        }
+        let start = Day(2026, 11, 19)
+        var ledger = makeLedger(makePlan(4000, count: 3 + Int(seed) % 8), today: start), refunds = 0
+        for today in (0..<100).map({ start + $0 }) {
+            if roll(3) > 0 { ledger.spend(roll(roll(6) == 0 ? 160 : 14), today: today, at: noon(today)) }
+            if roll(9) == 0 { ledger.closeEarly(today: today, at: noon(today).addingTimeInterval(600)) }
+            if roll(12) == 0, let old = ledger.history(in: utc).flatMap(\.list).dropFirst(roll(8)).first {
+                if ledger.refund(old.purchase, today: today, in: utc) != nil { refunds += 1 }
+            }
+            let parts = today.parts, days = ledger.month(of: today, today: today, in: utc)
+            let jar = ledger.saved(since: Day(parts.year, parts.month, 1), before: today + 1).amount
+            #expect(same(days.last { $0.total != nil }?.total, jar - ledger.borrowedAmount(today: today)), "\(today)")
+        }
+        #expect(refunds > 0)
+    }
+
     @Test func daysBeforeTheFirstPlanAreLeftOut() {
         let ledger = makeLedger(today: Day(2026, 12, 10))
         let days = month(ledger)

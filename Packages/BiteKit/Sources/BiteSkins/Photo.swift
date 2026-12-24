@@ -24,7 +24,7 @@ package struct Cell: Hashable, Sendable {
         /// 还在东西底下，没有挪开，画的时候再往右下挪。
         case shade(blur: Double, strength: Double)
         /// 照片里拍下的影子，`bare` 原地叠在它上面，和整张照片几乎一样（只差在东西的毛边）。
-        /// 东西挡住的地方照片里没有，照四周的影子补上，羊蹦起来时，身子底下的草地也是暗的。
+        /// 东西挡住的地方照片里没有，照四周的影子补上，盖子拿起来时，底下也是暗的。
         case cast
     }
 
@@ -385,10 +385,10 @@ package enum Darkroom {
 
 public extension Skins {
     /// 先把一种皮肤要用的照片读好，等画面用到时就不会卡一下。`store`：连存放处的一起读。`covers`：连还没轮到的日子盖着的一起读。
-    /// `board`：板子上的几份也读。App 里自己游的鱼不用照片，正用着锦鲤时不读。几个文件同时读。
+    /// `board`：板子上的几份也读。App 里自己动的鱼和羊不用照片，正用着它们时不读。几个文件同时读。
     static func load(_ skin: any Skin, counts: [Int], scheme: ColorScheme, store: Bool, covers: Bool = false, board: Bool = true) {
         var cells = store ? skin.store.photos.map(\.cell) + [skin.token(0)] : [], layers: [Cell] = []
-        if store, skin.openWater { cells.append(Lilies.photo.cell) }
+        if store, skin.wild == .water { cells.append(Lilies.photo.cell) }
         if board, let scene = skin.scene(scheme) { cells.append(scene.cell) }
         for count in Set(counts) where Board.counts.contains(count) {
             if board { cells += [skin.back(count: count, scheme: scheme), skin.piece(0, of: count), skin.front(count: count)].compactMap { $0?.cell } }
@@ -411,15 +411,11 @@ public extension Skins {
             DispatchQueue.concurrentPerform(iterations: parts.count) { _ = Darkroom.photo(parts[$0]) }
             let darker = variants.flatMap { variant in (1...Darkroom.deepest).map { skin.token(variant, dim: $0, part: .bare) } }
             DispatchQueue.concurrentPerform(iterations: darker.count) { _ = Darkroom.photo(darker[$0]) }
-        case .pen:
-            // 羊圈里的羊走起来身子一颠一颠，影子留在草地上，也分开画。
-            let parts = variants.flatMap { [skin.token($0, part: .bare), skin.token($0, part: .cast)] }
-            DispatchQueue.concurrentPerform(iterations: parts.count) { _ = Darkroom.photo(parts[$0]) }
         case .water:
             // 鱼朝哪边影子都在右下方，也分开画。
             let parts = variants.flatMap { [skin.token($0, part: .bare), skin.token($0, part: skin.shade.part)] }
             DispatchQueue.concurrentPerform(iterations: parts.count) { _ = Darkroom.photo(parts[$0]) }
-        case .safe:
+        case .meadow, .safe:
             break
         }
     }

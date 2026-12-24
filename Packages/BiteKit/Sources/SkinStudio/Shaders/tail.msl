@@ -287,6 +287,7 @@ static float3 follow(float3 o, float3 d, thread uint &seed, thread int &layer, E
         float3 p = o + d * t, n = normalAt(p, s, spots);
         Matter m = look(p, n, s, spots);
         if (layer < 0 && m.unseen) { layer = 0; return 0; }
+        if (layer < 0 && s.flags & 1024 && m.kind != FUZZ) { layer = m.layer; return max(p.z, 0.0f) * 0.1f; }
         // 调试：256 看朝向，512 看本色，坏掉的值显示成洋红。
         if (s.flags & 768) {
             layer = m.layer;
@@ -299,7 +300,11 @@ static float3 follow(float3 o, float3 d, thread uint &seed, thread int &layer, E
             int met = drift(q, d, hue, seed, s, spots);
             o = q;
             if (met == 1) {
-                if (layer < 0) layer = look(q, n, s, spots).layer;
+                if (layer < 0) {
+                    layer = look(q, n, s, spots).layer;
+                    // 1024：不要光，要第一眼看到的那一点离地多高（草皮标本用）。
+                    if (s.flags & 1024) return max(q.z, 0.0f) * 0.1f;
+                }
                 power *= hue;
                 Beam b = aim(q, 0, seed, e, s, spots);
                 light += min(power * b.glow / (4 * PI), 12.0f);
@@ -392,12 +397,10 @@ static float3 follow(float3 o, float3 d, thread uint &seed, thread int &layer, E
 
 // MARK: 一轮
 
-/// 每个像素射出几条光线，按第一眼看到的东西分开累加：会花掉的一份、容器、桌面。`wanted` 是 0 的像素不拍（见 `Stage.expose`）。
+/// 每个像素射出几条光线，按第一眼看到的东西分开累加：会花掉的一份、容器、桌面。
 kernel void expose(uint2 at [[thread_position_in_grid]], constant Shot &s [[buffer(0)]], constant float4 *spots [[buffer(1)]],
-                   device float4 *portion [[buffer(2)]], device float4 *holder [[buffer(3)]], device float4 *table [[buffer(4)]],
-                   device const uchar *wanted [[buffer(5)]]) {
+                   device float4 *portion [[buffer(2)]], device float4 *holder [[buffer(3)]], device float4 *table [[buffer(4)]]) {
     uint index = at.y * s.width + at.x;
-    if (!wanted[index]) return;
     uint seed = index * 1973u + s.pass * 92837111u + 689287499u;
     scramble(seed);
     seed ^= at.x * 73856093u ^ at.y * 19349663u;

@@ -279,7 +279,7 @@ final class HistoryTests: XCTestCase {
         app.buttons["store"].tap()
         let chart = any("month-chart")
         XCTAssertTrue(chart.comesUp())
-        chart.coordinate(withNormalizedOffset: CGVector(dx: 2.0 / 30, dy: 0.75)).tap() // 3 日
+        chart.coordinate(withNormalizedOffset: CGVector(dx: 3.0 / 31, dy: 0.75)).tap() // 3 日
         XCTAssertTrue(any("day-history").waitForExistence(timeout: 3))
         any("day-history").tap()
         XCTAssertTrue(app.buttons["history-close"].comesUp())

@@ -2,12 +2,11 @@ import BiteSkins
 import CoreMotion
 import QuartzCore
 
-/// 存放处里的东西跟着手机动：一帧一帧读手机怎么斜、怎么晃，交给 `Jostle` 去算玻璃罐里的东西滚到哪、羊圈里的羊走到哪。
-/// 水里的鱼（锦鲤）归 `Lagoon` 管，画水的那边自己来问（`water`）。
+/// 存放处里的东西跟着手机动：一帧一帧读手机怎么斜、怎么晃，交给 `Jostle` 去算玻璃罐里的东西滚到哪。
+/// 水里的鱼、草地上的羊归 `Habitat` 管，画它们的那边自己来问（`wild`）。
 ///
 /// 只在看着存放处的时候读手机（`begin`）。离开存放处、退到后台（`end`）就不再读，
-/// 罐子里的东西照竖着拿的样子落稳了、羊都站住了，屏幕刷新也不再叫。都停稳了就只偶尔看一眼手机动没动，几乎不花电；
-/// 羊圈里隔一会儿有一只自己走两步，走的时候才一帧一帧地算。
+/// 罐子里的东西照竖着拿的样子落稳了，屏幕刷新也不再叫。都停稳了就只偶尔看一眼手机动没动，几乎不花电。
 @MainActor
 final class Tilt: NSObject {
     let jostle = Jostle()
@@ -16,8 +15,8 @@ final class Tilt: NSObject {
     private var link: CADisplayLink?
     /// 正看着存放处，跟着手机动。
     private var listening = false
-    /// 看着的是整块屏幕的水：鱼归 `Lagoon` 管，画水的那边一帧一帧来问（`water`），这里不用自己跟着屏幕刷新。
-    private var wet = false
+    /// 看着的是整块屏幕的水、草地：画它们的那边一帧一帧来问（`wild`），这里不用自己跟着屏幕刷新。
+    private var open = false
     #if DEBUG
     /// 模拟器里没有手机的动静：`-tilt 1` 时照着一段写好的动作来回斜、倒过来、摇一摇，从哪一刻开始的。
     private var script: (start: Double?, on: Bool) = (nil, false)
@@ -26,8 +25,8 @@ final class Tilt: NSObject {
     /// 看着存放处了：罐子里装的是这种皮肤的 `count` 份。保险柜里的不动。
     func begin(_ skin: any Skin, count: Int) {
         guard skin.store.moves else { return end() }
-        wet = skin.openWater
-        if wet {
+        open = skin.wild != nil
+        if open {
             if link != nil { stop() }
         } else {
             jostle.fill(skin, count: count)
@@ -39,7 +38,7 @@ final class Tilt: NSObject {
             return run()
         }
         #endif
-        // 模拟器里读不到手机，当作竖着拿着不动：罐子里的不会滚，羊照样隔一会儿自己走两步。
+        // 模拟器里读不到手机，当作竖着拿着不动。
         guard motion.isDeviceMotionAvailable else { return run() }
         if !motion.isDeviceMotionActive {
             motion.deviceMotionUpdateInterval = 1.0 / 100
@@ -48,26 +47,25 @@ final class Tilt: NSObject {
         run()
     }
 
-    /// 水里的鱼这会儿觉得手机怎么样，见 `feeling`。没在看存放处的水时是 nil。
-    func water(at time: Double) -> (pull: CGVector, shake: CGVector)? {
-        listening && wet ? feeling(at: time).map { ($0.pull, $0.shake) } : nil
+    /// 水里的鱼、草地上的羊这会儿觉得手机怎么样，见 `feeling`。没在看它们的存放处时是 nil。
+    func wild(at time: Double) -> (pull: CGVector, shake: CGVector)? {
+        listening && open ? feeling(at: time).map { ($0.pull, $0.shake) } : nil
     }
 
-    /// 不看存放处了：不再读手机，罐子里的东西竖着落稳了、羊站住了就停。
+    /// 不看存放处了：不再读手机，罐子里的东西竖着落稳了就停。
     func end() {
         guard listening else { return }
         listening = false
-        jostle.leave()
         if motion.isDeviceMotionActive { motion.stopDeviceMotionUpdates() }
         #if DEBUG
         script = (nil, false)
         #endif
-        guard !wet else { return }
+        guard !open else { return }
         if jostle.settled { stop() } else { run() }
     }
 
     private func run() {
-        guard !wet else { return }
+        guard !open else { return }
         if link == nil {
             let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
             link.add(to: .main, forMode: .common)
@@ -81,12 +79,11 @@ final class Tilt: NSObject {
         link = nil
     }
 
-    /// 滚着的时候跟着屏幕刷新一帧一帧地算（要到 120Hz，Info.plist 里得有 `CADisableMinimumFrameDurationOnPhone`）；
-    /// 羊走得慢，60 次就够（`Jostle.pace`）。停稳了只要一秒看二十来次手机动没动。
+    /// 滚着的时候跟着屏幕刷新一帧一帧地算（要到 120Hz，Info.plist 里得有 `CADisableMinimumFrameDurationOnPhone`）。
+    /// 停稳了只要一秒看二十来次手机动没动。
     private func pace() {
-        let pace = Float(jostle.pace)
         let range = jostle.resting ? CAFrameRateRange(minimum: 10, maximum: 30, preferred: 20)
-                                   : CAFrameRateRange(minimum: min(pace, 60), maximum: pace, preferred: pace)
+                                   : CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         if link?.preferredFrameRateRange != range { link?.preferredFrameRateRange = range }
     }
 
@@ -99,7 +96,7 @@ final class Tilt: NSObject {
             return
         }
         if let now = feeling(at: time) {
-            jostle.step(to: time, pull: now.pull, press: now.press, shake: now.shake)
+            jostle.step(to: time, pull: now.pull, press: now.press)
         }
         pace()
     }
@@ -112,7 +109,7 @@ final class Tilt: NSObject {
     ///
     /// 手机自己晃的那一下也算在里面：手机往右一甩，里面的东西就往左撞。CoreMotion 给的 `gravity + userAcceleration`
     /// 正好是罐子里觉得的重力（自由落体时是 0）。手稳不住的那一点点晃不算，不然停着的东西会一直轻轻抖。
-    /// `shake` 是 `pull` 里晃的那一下（放大以后的），羊圈和水里要把斜和晃分开。
+    /// `shake` 是 `pull` 里晃的那一下（放大以后的），鱼和羊要把斜和晃分开。
     private func feeling(at time: Double) -> (pull: CGVector, press: Double, shake: CGVector)? {
         #if DEBUG
         if script.on {

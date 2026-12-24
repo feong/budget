@@ -20,10 +20,8 @@ struct DayBoard: View, Equatable {
     var closed = false
     /// 新一天开始时，这一天（昨天）剩下的几份收进存放处。
     var stow: Stow? = nil
-    /// 草地上的羊闲着时自己吃草、抬头。只有今天的有。
-    var graze: Graze? = nil
-    /// 整块屏幕的水（锦鲤）：鱼不在板子上，在水里到处游，整块屏幕都点得到。这里只画盖着的荷叶。
-    var lagoon: Lagoon? = nil
+    /// 整块屏幕的水、草地（锦鲤、小羊）：几份不在板子上，在里面到处走，整块屏幕都点得到。这里只画锦鲤盖着的荷叶。
+    var wild: (any Habitat)? = nil
     /// 按住不动一会儿：换皮肤。只有今天的画面才有。
     var longPressed: (() -> Void)? = nil
     var spent: () -> Void
@@ -47,13 +45,12 @@ struct DayBoard: View, Equatable {
     @GestureState private var touching = false
 
     /// `blocking`：按在一份上，可这一天现在不能花。松手时没怎么动才算点了一下，告诉画布；拖开了是翻页，什么都不说。
-    private enum Gesturing { case idle, collecting, returning(Int), blocking, ignored }
+    private enum Gesturing { case idle, collecting, returning(Int), blocking(Int), ignored }
 
     /// 画布每次重算都会给一套新的回调，样子没变就不用跟着重算。账本变了它自己会知道。
     nonisolated static func == (a: DayBoard, b: DayBoard) -> Bool {
         a.skin.id == b.skin.id && a.day == b.day && a.side == b.side && a.lane == b.lane && a.active == b.active
-            && a.spendable == b.spendable && a.draft == b.draft && a.closed == b.closed && a.stow == b.stow && a.graze === b.graze
-            && a.lagoon === b.lagoon
+            && a.spendable == b.spendable && a.draft == b.draft && a.closed == b.closed && a.stow == b.stow && a.wild === b.wild
     }
 
     var body: some View {
@@ -61,19 +58,17 @@ struct DayBoard: View, Equatable {
         let count = (ledger.plan(on: day) ?? draft)?.portions(on: day) ?? 0, gone = ledger.spentIndexes(on: day)
         GeometryReader { proxy in
             board(count: count, gone: gone)
-                .contentShape(.interaction, Rectangle().inset(by: active && lagoon != nil ? -2000 : 0))
+                .contentShape(.interaction, Rectangle().inset(by: active && wild != nil ? -2000 : 0))
                 .gesture(touch(count: count, gone: gone, in: proxy), isEnabled: active)
         }
         .frame(width: side, height: side)
-        // 花掉的、手指按着的羊不自己吃草。
-        .onChange(of: gone.union(held), initial: true) { _, away in graze?.away = away }
-        .onChange(of: held) { _, held in if active { lagoon?.held = Set(held) } }
+        .onChange(of: held) { _, held in if active { wild?.held = Set(held) } }
         .onChange(of: touching) { _, touching in
             guard !touching else { return }
             Task { if !self.touching, !held.isEmpty { finish(.ignored, moved: 0) } }
         }
         .modifier(Taps(held: held.count, gone: gone.count, returned: returned, active: active, ahead: day > budget.today))
-        // 水里点得到的是整块屏幕，旁白框住的还是板子那一块。
+        // 水里、草地上点得到的是整块屏幕，旁白框住的还是板子那一块。
         .contentShape(.accessibility, Rectangle())
         .accessibilityElement()
         .accessibilityLabel("board.label")
@@ -90,8 +85,8 @@ struct DayBoard: View, Equatable {
 
     private func board(count: Int, gone: Set<Int>) -> some View {
         ZStack {
-            Board(skin: skin, count: count, spent: gone, held: pushedIn ? [] : Set(held), size: side, closed: closed, stow: stow, graze: graze,
-                  bare: lagoon != nil)
+            Board(skin: skin, count: count, spent: gone, held: pushedIn ? [] : Set(held), size: side, closed: closed, stow: stow,
+                  bare: wild != nil)
                 // 份数变了就整块换掉，不让每一瓣各自变形。旧的等新的盖上来再退，中间不会变淡。
                 .id(count)
                 .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2)),
@@ -120,8 +115,8 @@ struct DayBoard: View, Equatable {
                     // 点在空白处什么都不发生，碰到还在的就花，碰到空位就放回。
                     if passing(value.startLocation.x) {
                         begin(nil)
-                    } else if let lagoon {
-                        begin(fish(in: lagoon, at: value.startLocation, start, count: count, gone: gone))
+                    } else if let wild {
+                        begin(animal(in: wild, at: value.startLocation, start, count: count, gone: gone))
                     } else {
                         begin(Touch.target(at: start, on: skin, count: count, spent: gone))
                     }
@@ -130,8 +125,8 @@ struct DayBoard: View, Equatable {
                 }
                 // 手指挪开超过 10 点就不算长按了。
                 if hypot(point.x - start.x, point.y - start.y) > 10 { pressing?.cancel() }
-                if lagoon != nil {
-                    // 鱼到处都是，点一下才花：手指一拖开就放了它，是翻页、进存放处（画布那边也是走开 12 点算拖）。
+                if wild != nil {
+                    // 它们到处都是，点一下才花：手指一拖开就放了它，是翻页、进存放处（画布那边也是走开 12 点算拖）。
                     if case .collecting = gesture, hypot(value.translation.width, value.translation.height) >= Track.slack {
                         gesture = .ignored
                         withAnimation(Motion.touch) { held = [] }
@@ -147,15 +142,16 @@ struct DayBoard: View, Equatable {
             }
     }
 
-    /// 手指点在水里：点中的鱼。还盖着的话，点荷叶算点它底下的一条。都没点中，水面荡开一圈。
-    private func fish(in lagoon: Lagoon, at point: CGPoint, _ local: CGPoint, count: Int, gone: Set<Int>) -> Touch? {
-        if closed {
+    /// 手指点在整块屏幕的水里、草地上：点中的鱼、羊（天没亮，羊也趴在那里，点得到）。
+    /// 鱼还盖着的话，点荷叶算点它底下的一条。都没点中，水面荡开一圈，草往外倒一圈。
+    private func animal(in wild: any Habitat, at point: CGPoint, _ local: CGPoint, count: Int, gone: Set<Int>) -> Touch? {
+        if closed, skin.wild == .water {
             let middle = Board.side / 2
             guard hypot(local.x - middle, local.y - middle) < middle * 0.95 else { return nil }
             return (0..<count).first { !gone.contains($0) }.map { .spend($0) }
         }
-        if let slot = lagoon.touch(point, on: day) { return .spend(slot) }
-        lagoon.stir(at: point, on: day)
+        if let slot = wild.touch(point, on: day) { return .spend(slot) }
+        wild.stir(at: point, on: day)
         return nil
     }
 
@@ -179,8 +175,7 @@ struct DayBoard: View, Equatable {
             gesture = .collecting
             withAnimation(Motion.touch) { held = [index] }
         case .putBack(let index): gesture = .returning(index)
-        case .spend:
-            gesture = .blocking
+        case .spend(let index): gesture = .blocking(index)
         case nil: gesture = .ignored
         }
     }
@@ -248,7 +243,8 @@ struct DayBoard: View, Equatable {
             returned += 1
             withAnimation(Motion.portion) { budget.putBack(Slot(day, index)) }
             spent()
-        case .blocking where moved < 24:
+        case .blocking(let index) where moved < 24:
+            wild?.refuse(index, on: day)
             blocked()
         default:
             withAnimation(Motion.touch) { held = [] }

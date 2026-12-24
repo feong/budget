@@ -23,8 +23,9 @@ while !words.isEmpty {
 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 setvbuf(stdout, nil, _IOLBF, 0)
 
-let stage = try Stage(), paint = await LagoonPaint.make(stage.device)
-let list = Assignments(stage: stage, care: care, paint: paint).all.filter { job in
+// 水、草地和羊的照片拿 App 里那两套画，用的标本是编译时带进来的：重拍了标本，要重新编译再拍它们。
+let stage = try Stage(), water = await LagoonPaint.make(stage.device), grass = await MeadowPaint.make(stage.device)
+let list = Assignments(stage: stage, care: care, water: water, grass: grass).all.filter { job in
     names.isEmpty || names.contains { $0.hasSuffix("$") ? job.file == $0.dropLast() : job.file.hasPrefix($0) }
 }
 let started = Date()

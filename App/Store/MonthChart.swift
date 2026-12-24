@@ -2,9 +2,12 @@ import BiteCore
 import SwiftUI
 
 /// 存放处下面的曲线：这个月从 1 号起一共存下多少，一天天攒起来（12-18 Feong 选的，只有这一种）。下面铺一层淡淡的皮肤主色。
-/// 横着从 1 号排到月底，一根淡淡的底线一直画到月底，底下标着 1 号、15 号和月底；还没开始记账的日子空着；
+/// 圆滑的一条，不是折线（12-24 Feong），每天的数都准准地在线上（`MonthCurve`）。
+/// 横着从 1 号排到月底，一天一格，底下标着 1 号、15 号和月底；还没开始记账的日子空着；
 /// 线只画到今天，今天这一点是今天不再花的话今晚的数。
-/// 竖着按实际存下的多少定高低，最高的那天顶到上面（12-18 Feong 去掉了「一分不花能存多少」那根虚线）。
+/// 一根淡淡的零线一直画到月底，右头写着 ¥0（12-24 Feong 看不出上面那条线是零）：线在它上面多高就是累计存下多少，在下面多深就是累计多花了多少。
+/// 竖着按实际的多少定高低，零总在图里（12-18 Feong 去掉了「一分不花能存多少」那根虚线）。
+/// 线从零画起，第一天花超了，也看得出从零掉下去多少；上个月就提前用掉了这个月的，从欠着的数画起。
 /// 一次花的钱整笔算在点下去的那天（12-18 Feong），连着用掉以后几天的那天，线会往下掉，甚至掉到零下面；那几天到了、没再花，又补回来。
 /// 存放处空出来的地方都给曲线，最高 `tallest`。
 ///
@@ -64,55 +67,69 @@ struct MonthChart: View {
     }
 
     var body: some View {
-        let scale = Scale(days)
+        let curve = MonthCurve(days)
         let shown = selected.flatMap { day in days.first { $0.day == day } }
         VStack(alignment: .leading, spacing: 10) {
             DayDetail(ledger: ledger, day: shown, today: today, first: first, currency: currency, ink: ink, open: open)
-            GeometryReader { proxy in
-                let size = proxy.size
-                ZStack(alignment: .topLeading) {
-                    Lines(days: days, length: length, scale: scale, ink: ink, mark: mark)
-                        .equatable()
-                        .modifier(Reveal(rise: rise))
-                    if let index = days.firstIndex(where: { $0.day == today }), let total = days[index].total {
-                        TodayDot(rise: rise, mark: mark)
-                            .position(point(index, total, scale: scale, in: size))
-                    }
-                    if let selected, let index = days.firstIndex(where: { $0.day == selected }) {
-                        // 停着的那天：一根竖线，存下的线上一个点。
-                        Rectangle()
-                            .fill(ink.opacity(0.3))
-                            .frame(width: 1, height: size.height)
-                            .position(x: x(index, in: size.width), y: size.height / 2)
-                        if let total = days[index].total {
-                            Circle()
-                                .fill(mark)
-                                .stroke(ink.opacity(0.8), lineWidth: 1.5)
-                                .frame(width: 8, height: 8)
-                                .position(point(index, total, scale: scale, in: size))
-                        }
-                    }
+            HStack(alignment: .zeroLine, spacing: 6) {
+                VStack(spacing: 10) {
+                    plot(curve)
+                    DayMarks(length: length, first: first, ink: ink)
                 }
-                .contentShape(Rectangle())
-                .gesture(scrub(width: size.width))
+                ZeroMark(currency: currency, ink: ink)
             }
-            .frame(minHeight: Self.shortest, maxHeight: Self.tallest)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text("store.chart"))
-            .accessibilityValue((selected ?? spoken).flatMap { day in days.first { $0.day == day } }.map(words) ?? Text(""))
-            .accessibilityAdjustableAction { direction in
-                let current = (selected ?? spoken).flatMap { day in days.firstIndex { $0.day == day } }
-                    ?? days.firstIndex { $0.day == today } ?? days.count - 1
-                let next = direction == .increment ? current + 1 : current - 1
-                if days.indices.contains(next) { selected = days[next].day }
-                spoken = selected
-            }
-            .accessibilityIdentifier("month-chart")
-            DayMarks(length: length, first: first, ink: ink)
         }
         // 只在手指按着换日子时轻轻一格；默认停回今天时不震。
         .sensoryFeedback(.selection, trigger: selected) { _, now in now != nil && pressed != nil }
         .modifier(Clearing(rise: rise, selected: $selected, home: Self.home(days, today: today)))
+    }
+
+    /// 线、今天那个点、停着的那天。按住左右划换日子（`scrub`）。
+    private func plot(_ curve: MonthCurve) -> some View {
+        GeometryReader { proxy in
+            let size = proxy.size
+            ZStack(alignment: .topLeading) {
+                Lines(curve: curve, length: length, ink: ink, mark: mark)
+                    .equatable()
+                    .modifier(Reveal(rise: rise))
+                    .frame(width: size.width + Lines.overhang)
+                if let day = days.first(where: { $0.day == today }), let total = day.total {
+                    TodayDot(rise: rise, mark: mark)
+                        .position(point(day.day, total, on: curve, in: size))
+                }
+                if let selected, let day = days.first(where: { $0.day == selected }) {
+                    // 停着的那天：一根竖线，存下的线上一个点。
+                    Rectangle()
+                        .fill(ink.opacity(0.3))
+                        .frame(width: 1, height: size.height)
+                        .position(x: x(day.day, in: size.width), y: size.height / 2)
+                    if let total = day.total {
+                        Circle()
+                            .fill(mark)
+                            .stroke(ink.opacity(0.8), lineWidth: 1.5)
+                            .frame(width: 8, height: 8)
+                            .position(point(day.day, total, on: curve, in: size))
+                    }
+                }
+            }
+            // 月底那天在最右边，手指按在旁边的 ¥0 上也算。
+            .contentShape(Rectangle().size(width: size.width + 24, height: size.height))
+            .gesture(scrub(width: size.width))
+        }
+        .frame(minHeight: Self.shortest, maxHeight: Self.tallest)
+        .alignmentGuide(.zeroLine) { Lines.y(0, on: curve, height: $0.height) }
+        .contentShape(.accessibility, Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("store.chart"))
+        .accessibilityValue((selected ?? spoken).flatMap { day in days.first { $0.day == day } }.map(words) ?? Text(""))
+        .accessibilityAdjustableAction { direction in
+            let current = (selected ?? spoken).flatMap { day in days.firstIndex { $0.day == day } }
+                ?? days.firstIndex { $0.day == today } ?? days.count - 1
+            let next = direction == .increment ? current + 1 : current - 1
+            if days.indices.contains(next) { selected = days[next].day }
+            spoken = selected
+        }
+        .accessibilityIdentifier("month-chart")
     }
 
     /// 旁白读的一天：日期和那天的数。
@@ -125,17 +142,17 @@ struct MonthChart: View {
         Day.daysInMonth(year: first.parts.year, month: first.parts.month)
     }
 
-    private func x(_ index: Int, in width: CGFloat) -> CGFloat {
-        Lines.x(days[index].day, length: length, width: width)
+    private func x(_ day: Day, in width: CGFloat) -> CGFloat {
+        Lines.x(Double(day.parts.day), length: length, width: width)
     }
 
     /// 离手指最近的、有账的那天。
-    private func nearest(_ location: CGFloat, width: CGFloat) -> Int? {
-        days.indices.min { abs(x($0, in: width) - location) < abs(x($1, in: width) - location) }
+    private func nearest(_ location: CGFloat, width: CGFloat) -> Day? {
+        days.map(\.day).min { abs(x($0, in: width) - location) < abs(x($1, in: width) - location) }
     }
 
-    private func point(_ index: Int, _ value: Decimal, scale: Scale, in size: CGSize) -> CGPoint {
-        CGPoint(x: x(index, in: size.width), y: scale.y(value, height: size.height))
+    private func point(_ day: Day, _ value: Decimal, on curve: MonthCurve, in size: CGSize) -> CGPoint {
+        CGPoint(x: x(day, in: size.width), y: Lines.y(NSDecimalNumber(decimal: value).doubleValue, on: curve, height: size.height))
     }
 
     /// 按住就停在手指底下那天，左右划跟着换；松手还停着。只是点了一下停着的那天，就收起。
@@ -152,10 +169,10 @@ struct MonthChart: View {
                     selected = press.before
                     return
                 }
-                guard let index = nearest(value.location.x, width: width) else { return }
-                if selected != days[index].day {
+                guard let day = nearest(value.location.x, width: width) else { return }
+                if selected != day {
                     if pressed != nil { press.moved = true }
-                    selected = days[index].day
+                    selected = day
                 }
             }
             .onEnded { _ in
@@ -179,7 +196,9 @@ private struct Clearing: ViewModifier {
 }
 
 /// 曲线上面那一块：停着的那天的明细（原来是月历上点开、后来是曲线上弹出的小框）。高度固定，换一天、收起来，曲线都不跳。
-/// 第一行是日期和那天用的皮肤；第二行大字是那天存下多少（还没过完的今天是还剩多少，以后提前用过的日子是提前用了多少），右边小字是到那天累计多少；
+/// 第一行是日期和那天用的皮肤，右边是到那天累计多少，和曲线上那个点的高低是同一个数；
+/// 第二行大字是那天存下多少（还没过完的今天是还剩多少，以后提前用过的日子是提前用了多少），自己占一整行：
+/// 原来累计写在大字右边，「这天的钱已在 12月19日 提前用掉」放不下，后面被省略了（12-24 Feong）；
 /// 第三行是那天几点花了多少钱：连着点的几份合成一次（和今天画面上“这一次花了多少”同一个规则），记过标签的写上标签，只写金额，不写几份。
 /// 一行放不下的后面省略，点一下打开消费历史看那天的全部（12-23，以前花得多的日子后面几次看不到）。
 /// 过去和今天按点下去的那天算（`Ledger.purchases(madeOn:)`），一次用掉以后几天的份也整笔写在点下去的那天；
@@ -200,23 +219,21 @@ struct DayDetail: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             if let day {
-                (Text(day.day.utcDate, format: Date.FormatStyle(timeZone: .gmt).month().day().weekday())
-                    + Text(verbatim: " · ") + Text(SkinChoice.fixed(ledger.skin(on: day.day)).name))
-                    .font(.system(size: 13, weight: .medium, design: .rounded))
-                    .opacity(quiet)
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Self.headline(day, ledger: ledger, currency: currency)
-                        .font(.system(size: 22, weight: .semibold, design: .rounded))
+                    Text(day.day.utcDate, format: Date.FormatStyle(timeZone: .gmt).month().day().weekday())
+                        + Text(verbatim: " · ") + Text(SkinChoice.fixed(ledger.skin(on: day.day)).name)
                     Spacer(minLength: 0)
-                    if let total = Self.total(day, ledger: ledger, currency: currency) {
-                        total
-                            .font(.system(size: 13, weight: .medium, design: .rounded))
-                            .opacity(quiet)
-                    }
+                    if let total = Self.total(day, ledger: ledger, currency: currency) { total.monospacedDigit() }
                 }
-                .monospacedDigit()
+                .font(.system(size: 13, weight: .medium, design: .rounded))
+                .opacity(quiet)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
+                Self.headline(day, ledger: ledger, currency: currency)
+                    .font(.system(size: 22, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                 purchases(day)
                     .font(.system(size: 13, weight: .medium, design: .rounded))
                     .monospacedDigit()
@@ -298,9 +315,12 @@ struct DayDetail: View {
         }
     }
 
-    /// 大字右边的小字：到那天累计存下多少（今天是今晚累计）；以后提前用过的日子是还能花多少；没动过的以后的日子没有。
+    /// 第一行右边：到那天累计存下多少（今天是今晚累计）；以后提前用过的日子是还能花多少；没动过的以后的日子没有。
+    /// 曲线在零线下面的日子写「累计多花」，不写负号（12-24）：「累计 -¥1,629」看不出是什么的累计。
     static func total(_ day: DayMoney, ledger: Ledger, currency: String) -> Text? {
-        if let total = day.total {
+        if let total = day.total, total < -0.005 {
+            day.left != nil ? Text("store.detail.tonight.over \((-total).money(currency))") : Text("store.detail.total.over \((-total).money(currency))")
+        } else if let total = day.total {
             day.left != nil ? Text("store.detail.tonight \(total.money(currency))") : Text("store.detail.total \(total.money(currency))")
         } else if day.ahead != nil {
             Text("store.detail.canSpend \(ledger.leftAmount(on: day.day).money(currency))")
@@ -309,7 +329,7 @@ struct DayDetail: View {
         }
     }
 
-    /// 旁白读的那天的数：大字和右边的小字。
+    /// 旁白读的那天的数：大字和到那天累计多少。
     static func amounts(_ day: DayMoney, ledger: Ledger, currency: String) -> Text {
         let headline = headline(day, ledger: ledger, currency: currency)
         guard let total = total(day, ledger: ledger, currency: currency) else { return headline }
@@ -328,9 +348,9 @@ private struct DayMarks: View {
         GeometryReader { proxy in
             let width = proxy.size.width
             ZStack(alignment: .topLeading) {
-                mark(1).frame(width: width, alignment: .leading)
-                mark(15).position(x: Lines.x(Day(first.parts.year, first.parts.month, 15), length: length, width: width), y: 7)
-                mark(length).frame(width: width, alignment: .trailing)
+                ForEach([1, 15, length], id: \.self) { day in
+                    mark(day).position(x: Lines.x(Double(day), length: length, width: width), y: 7)
+                }
             }
         }
         .frame(height: 14)
@@ -346,67 +366,85 @@ private struct DayMarks: View {
     }
 }
 
-/// 竖着从多少画到多少：最下面是零（一次用掉以后几天、累计到了零下面时是最低的那天），最上面是存得最多的那天。
-private struct Scale: Equatable {
-    var low: Decimal
-    var high: Decimal
-
-    init(_ days: [DayMoney]) {
-        let totals = days.compactMap(\.total)
-        low = min(totals.min() ?? 0, 0)
-        high = max(totals.max() ?? 0, low + 0.01)
+extension VerticalAlignment {
+    private enum ZeroLine: AlignmentID {
+        static func defaultValue(in context: ViewDimensions) -> CGFloat { context[VerticalAlignment.center] }
     }
 
-    /// 金额的纵坐标，上下各留一点给线的粗细。
-    func y(_ value: Decimal, height: CGFloat) -> CGFloat {
-        let inset: CGFloat = 2
-        let ratio = CGFloat(NSDecimalNumber(decimal: (value - low) / (high - low)).doubleValue)
-        return height - inset - min(max(ratio, 0), 1) * (height - inset * 2)
+    /// 曲线的零线有多高，右头的「¥0」对着它。
+    fileprivate static let zeroLine = VerticalAlignment(ZeroLine.self)
+}
+
+/// 零线右头的「¥0」。单独占一窄条，曲线画到月底也不会压着它；不占高度，零线在最上面时曲线不会被它顶下来。
+private struct ZeroMark: View {
+    var currency: String
+    var ink: Color
+    @Environment(\.quiet) private var quiet
+
+    var body: some View {
+        Text(verbatim: Decimal(0).money(currency))
+            .font(.system(size: 11, weight: .medium, design: .rounded))
+            .foregroundStyle(ink.opacity(quiet - 0.15))
+            .fixedSize()
+            .frame(height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
 /// 存下的线和下面那层淡色，还有一直画到月底的零线。账本没变就不重画，镜头怎么走都不用重算。
 private struct Lines: View, Equatable {
-    var days: [DayMoney]
+    var curve: MonthCurve
     var length: Int
-    var scale: Scale
     var ink: Color
     var mark: Color
 
+    /// 画布比曲线宽出来一点：画到月底时，线头的圆角不会被切掉。
+    static let overhang: CGFloat = 3
+
     var body: some View {
         Canvas { context, size in
-            func at(_ index: Int, _ value: Decimal) -> CGPoint {
-                CGPoint(x: Self.x(days[index].day, length: length, width: size.width), y: scale.y(value, height: size.height))
+            let width = size.width - Self.overhang
+            func at(_ number: Double, _ value: Double) -> CGPoint {
+                CGPoint(x: Self.x(number, length: length, width: width), y: Self.y(value, on: curve, height: size.height))
             }
-            // 零线从 1 号一直画到月底，看得出这个月还剩多少天；累计掉到零下面时它在中间。
-            let zero = scale.y(0, height: size.height)
+            // 零线从 1 号一直画到月底，看得出这个月还剩多少天。天天有剩时它在最下面，天天都是负的时在最上面。
+            let zero = at(0, 0).y
             var line = Path()
             line.move(to: CGPoint(x: 0, y: zero))
-            line.addLine(to: CGPoint(x: size.width, y: zero))
+            line.addLine(to: CGPoint(x: width, y: zero))
             context.stroke(line, with: .color(ink.opacity(0.12)), lineWidth: 1)
-            // 到今天为止的日子（有存下的线的）。
-            let reached = days.indices.filter { days[$0].total != nil }
-            guard reached.count > 1 else { return }
+            // 从这个月开始时的数（零，或者上个月就欠着的）画起，到今天为止。
+            let values = curve.values, slopes = curve.slopes, start = Double(curve.start)
+            guard values.count > 1 else { return }
+            var saved = Path()
+            saved.move(to: at(start, values[0]))
+            for index in 1..<values.count {
+                let day = start + Double(index)
+                saved.addCurve(to: at(day, values[index]),
+                               control1: at(day - 2 / 3, values[index - 1] + slopes[index - 1] / 3),
+                               control2: at(day - 1 / 3, values[index] - slopes[index] / 3))
+            }
             // 存下的线，和它到零之间的淡色。
-            let totals = reached.map { at($0, days[$0].total ?? 0) }
-            var area = Path()
-            area.addLines([CGPoint(x: totals[0].x, y: zero)] + totals + [CGPoint(x: totals[totals.count - 1].x, y: zero)])
+            var area = saved
+            area.addLine(to: at(start + Double(values.count - 1), 0))
+            area.addLine(to: at(start, 0))
             area.closeSubpath()
             context.fill(area, with: .color(mark.opacity(0.18)))
-            context.stroke(Self.line(totals), with: .color(mark), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+            context.stroke(saved, with: .color(mark), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
         }
         .accessibilityHidden(true)
     }
 
-    private static func line(_ points: [CGPoint]) -> Path {
-        var path = Path()
-        path.addLines(points)
-        return path
+    /// 几号过完时的横坐标：一天一格，最左边（0）是这个月刚开始，月底在最右，没账的日子也占着位置。
+    nonisolated static func x(_ number: Double, length: Int, width: CGFloat) -> CGFloat {
+        width * number / CGFloat(length)
     }
 
-    /// 那天的横坐标：1 号在最左，月底在最右，没账的日子也占着位置。
-    static func x(_ day: Day, length: Int, width: CGFloat) -> CGFloat {
-        length > 1 ? width * CGFloat(day.parts.day - 1) / CGFloat(length - 1) : width / 2
+    /// 金额的纵坐标，上下各留一点给线的粗细。
+    nonisolated static func y(_ value: Double, on curve: MonthCurve, height: CGFloat) -> CGFloat {
+        let inset: CGFloat = 2
+        return height - inset - curve.height(of: value) * (height - inset * 2)
     }
 }
 

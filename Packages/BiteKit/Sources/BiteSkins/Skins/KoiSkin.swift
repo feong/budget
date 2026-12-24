@@ -8,7 +8,7 @@ import SwiftUI
 package struct KoiSkin: Skin {
     package let id = SkinID.koi
     package let store = StoreKind.water
-    package let openWater = true
+    package let wild: Wild.Kind? = .water
     /// 底色是两张水（`scene`）的平均颜色。夜里的光和 App 里照在鱼身上的月光（`lagoon.msl`）一样。
     package let palette = Palette(backdrop: 0xCAEAE4, dark: 0x05232A, accent: 0x2A8C99, night: 0xC2CED6, quiet: 0.78)
 

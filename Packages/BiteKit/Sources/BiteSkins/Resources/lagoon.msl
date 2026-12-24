@@ -1,6 +1,6 @@
 // 锦鲤的那片水，整块屏幕都是，没有盆也没有岸。每一帧从头画五遍：
 //   slopes  水面每一处往哪边斜：慢慢起伏的波，加上荡开的涟漪。小图，一点一个像素
-//   net     光穿过起伏的水面，照到水底聚成一张亮网。真的把光一格一格折过去，聚在一起的地方就亮。小图
+//   net     光穿过起伏的水面，照到水底聚成一张亮网。真的把光一格一格折过去，聚在一起的地方就亮。和屏幕一样细
 //   shade   鱼落在水底的影子。小图
 //   ground、fish  水底和鱼，画成一整张
 //   top     隔着水面往下看：上面那张按水面的斜度歪一点，再加上水面的反光
@@ -16,7 +16,7 @@ struct Water {
     float2 scroll;    // 镜头走了多远：水底、水面的波跟着它挪
     float time;
     float night;      // 0 是白天，1 是夜里
-    float detail;     // 一点几个像素
+    float detail;     // 光网一点几个像素
     int rings;
 };
 constant int NODES = 12;
@@ -86,10 +86,13 @@ vertex Beam beam(uint id [[vertex_id]], uint row [[instance_id]], constant Water
     float2 lands = from - FOCUS * slope(from, w, ring);
     return { float4(lands.x / w.size.x * 2 - 1, 1 - lands.y / w.size.y * 2, 0, 1), from };
 }
+/// 水面平着时水底有多亮。底下的颜色都照它调的。
+constant float PLAIN = 1 / 2.25f;
 /// 原来多大一片水面的光落在这一点上：聚拢了就亮。几片光叠在一起就加起来。
-fragment float net(Beam in [[stage_in]]) {
-    float2 x = dfdx(in.from), y = dfdy(in.from);
-    return min(abs(x.x * y.y - x.y * y.x), 12.0f);
+fragment float net(Beam in [[stage_in]], constant Water &w [[buffer(0)]]) {
+    // 一个像素挪开了几点，折算成一点挪开几点：网画得多细都一样亮。
+    float2 x = dfdx(in.from) * w.detail, y = dfdy(in.from) * w.detail;
+    return min(PLAIN * abs(x.x * y.y - x.y * y.x), 12.0f);
 }
 
 /// 光网在 `at` 有多亮，抹开 `wide` 点：用缩小的那几级，再取四处平均，放大了也看不出格子。
@@ -212,7 +215,8 @@ static float cloud(float2 p) {
 /// 水底。白天是浅浅的水绿；夜里是深深的青蓝，网是淡淡的月光。
 fragment float4 ground(Screen in [[stage_in]], constant Water &w [[buffer(0)]], texture2d<float> net_ [[texture(0)]], texture2d<float> shade_ [[texture(1)]]) {
     float2 uv = in.at / w.size, p = in.at + w.scroll;
-    float dark = shade_.sample(smooth_, uv).r, sun = glow(net_, in.at, 2, w);
+    // 只抹开一点点，刚好看不出锯齿。原来抹开 2 点，光聚得再细，线也有十几个像素宽，看着是虚的（12-23 Feong 在真机上看出来的）。
+    float dark = shade_.sample(smooth_, uv).r, sun = glow(net_, in.at, 0.65f, w);
     // 影子里没有直射的光，也就没有网。
     sun = mix(sun, 0.45f, dark * 0.9f);
     float drift = (cloud(p / 230) + 0.5f * cloud(p / 90 + 7)) / 1.5f - 0.5f;

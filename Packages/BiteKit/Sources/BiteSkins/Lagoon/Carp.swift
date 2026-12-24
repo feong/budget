@@ -8,18 +8,6 @@ import simd
 /// 位置记的是肩膀（身长三成的地方，身子最宽，转弯绕着它），用它住的那一页自己的坐标：左上角是原点，y 往下，和手指的坐标一样。
 /// 朝向 0 是朝右，顺时针为正。
 struct Carp {
-    /// 住在哪一页：某一天（能花的），或者存放处（存下的）。
-    enum Home: Hashable {
-        case day(Day)
-        case store
-    }
-
-    /// 是哪天的第几份。存下以后还记着，取回来时认得出是它。存放处里早先存下的没有。
-    struct Tag: Hashable {
-        var day: Day
-        var slot: Int
-    }
-
     enum Act: Equatable {
         /// 自在地游。
         case swim
@@ -33,8 +21,8 @@ struct Carp {
         case rush
     }
 
-    var home: Home
-    var tag: Tag?
+    var home: Wild.Home
+    var tag: Wild.Tag?
     /// 第几种花纹。
     var coat: Int
     /// 叠在一起时谁在上面，大的在上。
@@ -84,7 +72,7 @@ struct Carp {
     /// 一节最多比前一节多弯多少，弧度。
     static let supple = 0.24
 
-    init(home: Home, tag: Tag?, coat: Int, layer: Double, length: Double, at: SIMD2<Double>, heading: Double, beat: Double) {
+    init(home: Wild.Home, tag: Wild.Tag?, coat: Int, layer: Double, length: Double, at: SIMD2<Double>, heading: Double, beat: Double) {
         self.home = home
         self.tag = tag
         self.coat = coat
