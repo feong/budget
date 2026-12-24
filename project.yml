@@ -73,6 +73,8 @@ targets:
       - path: Intents
       # 和 App 共用一份文字。
       - path: App/Resources/Localizable.xcstrings
+      # 隐私清单也共用：两边用到的都只有 App Group 里的 UserDefaults。
+      - path: App/Resources/PrivacyInfo.xcprivacy
     dependencies:
       - package: BiteKit
       - sdk: WidgetKit.framework
