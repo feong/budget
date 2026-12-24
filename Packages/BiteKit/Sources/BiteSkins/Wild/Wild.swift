@@ -73,43 +73,62 @@ public enum Wild {
         }
     }
 
+    /// 试份数的那一页（设置里的「分成几份」）住着的几只，算是「这一天」的：不是真的日子，只是好和别的几页分开。
+    /// 它不挨着哪天，在存放处右边两个屏幕的地方。
+    public static let trial = Day(number: 10_000_000)
+
     /// 屏幕上哪里是什么，都按整块屏幕的坐标（连上下安全区）。
     public struct Layout: Equatable, Sendable {
+        /// 待着动物的一页上，字和按钮在哪，动物最高、最低能到哪里。
+        public struct Page: Equatable, Sendable {
+            /// 今天的数字那一块。鱼可以从底下游过去，但不在那里歇着；羊绕着走。
+            public var words: CGRect
+            /// 今天那一页上的按钮（回退、提前存下……）。动物绕着走：在按钮底下的话，想点它会点到按钮。
+            public var signs: [CGRect]
+            /// 过一会儿会出来按钮的地方（花完以后的那排标签）。平时照常过去，只是刚打开时不摆在那里：
+            /// 减弱动态效果时动物一直待在原处，按钮出来就把它盖住了，点不到。
+            public var later: [CGRect]
+            /// 哪一天的那一页上，什么时候会出来按钮的都算上，最多四处：草地上那里不开花，字才读得清。
+            public var plain: [CGRect]
+            /// 动物最高、最低能到哪里。上面让开刘海；下面平时到屏幕底，第一次设置、试份数时下半截是按钮，只到板子底边。
+            public var roof: CGFloat
+            public var floor: CGFloat
+
+            public init(words: CGRect, signs: [CGRect] = [], later: [CGRect] = [], plain: [CGRect] = [], roof: CGFloat = 40, floor: CGFloat) {
+                self.words = words
+                self.signs = signs
+                self.later = later
+                self.plain = plain
+                self.roof = roof
+                self.floor = floor
+            }
+        }
+
         public var size: CGSize
         /// 荷叶的中心：没轮到的那天，鱼都躲在它底下。草地上没有。
         public var leaf: CGPoint
         public var leafRadius: CGFloat
-        /// 今天的数字那一块。鱼可以从底下游过去，但不在那里歇着；羊绕着走。
-        public var words: CGRect
-        /// 今天那一页上的按钮（回退、提前存下……）。动物绕着走：在按钮底下的话，想点它会点到按钮。
-        public var signs: [CGRect]
-        /// 过一会儿会出来按钮的地方（花完以后的那排标签）。平时照常过去，只是刚打开时不摆在那里：
-        /// 减弱动态效果时动物一直待在原处，按钮出来就把它盖住了，点不到。
-        public var later: [CGRect]
-        /// 哪一天的那一页上，什么时候会出来按钮的都算上，最多四处：草地上那里不开花，字才读得清。
-        public var plain: [CGRect]
+        /// 每天的那一页，和试份数的那一页（`Wild.trial`）。
+        public var daily: Page
+        public var trial: Page?
         /// 存放处里空着的那一块，存下的多半在这里转。
         public var clear: CGRect
-        /// 动物最高、最低能到哪里。上面让开刘海；下面平时到屏幕底，第一次设置时下半截是按钮，只到板子底边。
-        public var roof: CGFloat
-        public var floor: CGFloat
 
         public init(size: CGSize, leaf: CGPoint, leafRadius: CGFloat, words: CGRect, signs: [CGRect] = [], later: [CGRect] = [], plain: [CGRect] = [],
-                    clear: CGRect, roof: CGFloat = 40, floor: CGFloat) {
+                    clear: CGRect, roof: CGFloat = 40, floor: CGFloat, trial: Page? = nil) {
             self.size = size
             self.leaf = leaf
             self.leafRadius = leafRadius
-            self.words = words
-            self.signs = signs
-            self.later = later
-            self.plain = plain
+            daily = Page(words: words, signs: signs, later: later, plain: plain, roof: roof, floor: floor)
+            self.trial = trial
             self.clear = clear
-            self.roof = roof
-            self.floor = floor
         }
+
+        /// 住在 `home` 的几只，照哪一页的字和按钮让。
+        func on(_ home: Home) -> Page { home == .day(Wild.trial) ? trial ?? daily : daily }
     }
 
-    /// 镜头：左右正看着哪天（`Day.number`，拖着时带小数），上下从今天（0）到存放处（1），再往右走开了几个屏幕（设置、换样子这些页）。
+    /// 镜头：左右正看着哪天（`Day.number`，拖着时带小数），上下从今天（0）到存放处（1），再往右走开了几个屏幕（设置、换样子这些页，再往里的「分成几份」是第二个）。
     /// 用绝对的日子，不用「今天往后第几天」：跨过零点时今天换了，看着的那天没换，画面就不会跳。
     public struct Lens: Equatable, Sendable {
         public var along: Double
@@ -169,6 +188,8 @@ public enum Wild {
 
         func origin(_ home: Home) -> SIMD2<Double> {
             switch home {
+            // 从存放处往右，过了设置再过一页。
+            case .day(Wild.trial): lens.flat ? .zero : SIMD2((2 - lens.aside) * width, (1 - lens.rise) * height)
             case .day(let day): SIMD2((Double(day.number) - lens.along - (lens.flat ? 0 : lens.aside)) * width, lens.flat ? 0 : -lens.rise * height)
             case .store: lens.flat ? .zero : SIMD2(-lens.aside * width, (1 - lens.rise) * height)
             }
@@ -181,6 +202,7 @@ public enum Wild {
 
         func shown(_ home: Home) -> Double {
             switch home {
+            case .day(Wild.trial): fade * (lens.flat ? lens.rise * min(max(lens.aside - 1, 0), 1) : 1)
             case .day: fade * (lens.flat ? 1 - lens.rise : 1)
             // 存放处的也跟着淡：它们会从屏幕底下探上来一截。
             case .store: fade * (lens.flat ? lens.rise * (1 - min(lens.aside, 1)) : 1)

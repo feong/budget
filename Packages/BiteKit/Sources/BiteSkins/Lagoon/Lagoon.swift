@@ -81,12 +81,22 @@ import simd
         // 那天已经过去了，取不回来了，就是存放处里普通的一条。
         for index in fish.indices { if let tag = fish[index].tag, !days.contains(tag.day) { fish[index].tag = nil } }
         for page in next.pages {
-            let before = old?.pages.first { $0.day == page.day }
+            let before = old?.pages.first { $0.day == page.day }, home = Wild.Home.day(page.day)
             let length = Self.length(of: page.count, in: layout.size)
-            // 份数变了，那天整个换掉；已经存下的就当成存放处里的鱼。
+            /// 份数变了，正看着：多出来的一条接一条潜下去，不够的一条接一条浮上来，留下的慢慢变大、变小（`swim`）。
+            var moving = false
+            /// 减弱动态效果时：原来的几条淡掉，新的几条淡入。
+            var fresher = false
             if let before, before.count != page.count {
-                fish.removeAll { $0.home == .day(page.day) }
-                for index in fish.indices where fish[index].tag?.day == page.day { fish[index].tag = nil }
+                let watched = !fresh && sees(home) && ![before, page].contains { $0.closed || $0.stowed }
+                (moving, fresher) = (watched && !still, watched && still)
+                if moving {
+                    thin(home, to: page.count)
+                } else {
+                    // 那天整个换掉；已经存下的就当成存放处里的鱼。
+                    if fresher { vanish(home) } else { fish.removeAll { $0.home == home } }
+                    for index in fish.indices where fish[index].tag?.day == page.day { fish[index].tag = nil }
+                }
             }
             // 存放处里有几条其实早就花掉了（引导练完，换回真的账）：拿掉，下面重新当成花掉的。
             fish.removeAll { one in one.home == .store && one.tag.map { $0.day == page.day && page.gone.contains($0.slot) } == true }
@@ -98,7 +108,7 @@ import simd
                 }
             }
             // 荷叶刚漂开：从底下游出来。镜头不在那里时没人看见，直接都在水里。
-            let opening = !fresh && before?.closed == true && !page.closed && sees(.day(page.day))
+            let opening = !fresh && before?.closed == true && !page.closed && sees(home)
             var order = 0
             let homes = spots(page.count, on: page.day, length: length)
             for slot in 0..<max(page.count, 0) {
@@ -107,13 +117,13 @@ import simd
                 if page.closed {
                     // 盖回去：荷叶漂回来，还在的鱼躲到底下。镜头不在那里，或者还没画过一帧，就不用演，直接没有。
                     if let index {
-                        if !sees(.day(page.day)) || time < 0.3 { fish.remove(at: index) } else if fish[index].alive { dive(index, quiet: true) }
+                        if !sees(home) || time < 0.3 { fish.remove(at: index) } else if fish[index].alive { dive(index, quiet: true) }
                     }
                     continue
                 }
                 if index == nil {
                     if page.stowed && !page.gone.contains(slot) { continue }
-                    fish.append(born(.day(page.day), tag: tag, coat: slot % Specimen.coats, length: length, at: homes[slot]))
+                    fish.append(born(home, tag: tag, coat: slot % Specimen.coats, length: length, at: homes[slot]))
                     index = fish.count - 1
                     if page.gone.contains(slot) {
                         fish[index!].act = .under
@@ -122,6 +132,8 @@ import simd
                         continue
                     }
                     if opening, !still { emerge(index!, to: homes[slot].at, after: 0.15 + 0.07 * Double(order)) }
+                    if moving { come(index!, order: order) }
+                    if fresher { fish[index!].seen = 0 }
                     order += 1
                     continue
                 }
@@ -131,11 +143,18 @@ import simd
                 } else if page.stowed {
                     if fish[index].home != .store { send(index, to: .store, after: 0.06 * Double(order)); order += 1 }
                 } else if fish[index].home == .store {
-                    send(index, to: .day(page.day), after: 0.05 * Double(order))
+                    send(index, to: home, after: 0.05 * Double(order))
                     fish[index].goal = homes[slot].at
                     order += 1
                 } else if opening {
                     if still { fish[index].place(at: homes[slot].at, heading: homes[slot].heading) } else { emerge(index, to: homes[slot].at, after: 0.15 + 0.07 * Double(order)) }
+                    order += 1
+                } else if fish[index].act == .dive, fish[index].age < 0 {
+                    // 还排着队没潜：不潜了。刚浮到一半的接着浮，不然就停在半透明。
+                    let deep = fish[index].deep
+                    (fish[index].act, fish[index].age) = deep > 0 ? (.rise, 0.95 * (1 - deep)) : (.swim, 0)
+                } else if moving, fish[index].act == .under {
+                    come(index, order: order)
                     order += 1
                 } else if fish[index].act == .dive || fish[index].act == .under {
                     surface(index)
@@ -164,7 +183,39 @@ import simd
     public func hush(_ on: Bool) {
         guard on != still else { return }
         still = on
-        if on { settle() }
+        guard !on else { return settle() }
+        // 正淡掉的，不等了。
+        fish.removeAll { $0.act == .under && $0.tag == nil }
+        for index in fish.indices where fish[index].act == .under { fish[index].seen = 0 }
+    }
+
+    /// 份数变成 `count` 了：多出来的排着队，一条接一条潜下去。
+    private func thin(_ home: Wild.Home, to count: Int) {
+        // 早就在深处的，还没浮上来的，不用演。
+        fish.removeAll { one in
+            guard one.home == home, let slot = one.tag?.slot, slot >= count else { return false }
+            return one.act == .under || one.act == .rise && one.age < 0
+        }
+        var order = 0
+        for index in fish.indices where fish[index].home == home && fish[index].act != .dive {
+            guard let slot = fish[index].tag?.slot, slot >= count else { continue }
+            (fish[index].act, fish[index].age) = (.dive, -Self.step * Double(1 + 3 * order))
+            order += 1
+        }
+    }
+
+    /// 不要了的几条，在原处淡掉（`fadeStill`），淡完就没了。
+    private func vanish(_ home: Wild.Home) {
+        for index in fish.indices where fish[index].home == home { (fish[index].tag, fish[index].act) = (nil, .under) }
+    }
+
+    /// 份数加了，第 `order` 条从深处浮上来：挑一处空地方，头大致朝着里面。
+    private func come(_ index: Int, order: Int) {
+        let home = fish[index].home, length = whole(fish[index]), page = page(home).insetBy(dx: length * 0.35, dy: length * 0.35)
+        let spot = open(in: page, length: length, among: home, for: nil, tries: 30), inward = atan2(page.midY - spot.y, page.midX - spot.x)
+        fish[index].length = length
+        fish[index].place(at: spot, heading: inward + dice.between(-1.2, 1.2))
+        rise(index, after: 0.08 * Double(order))
     }
 
     /// 都停在该在的样子上，不播动画：该潜下去的淡出（`fadeStill`），正往别处游的直接到了。
@@ -204,8 +255,12 @@ import simd
     private func dive(_ index: Int, quiet: Bool = false) {
         fish[index].act = .dive
         fish[index].age = 0
-        fish[index].speed = max(fish[index].speed, fish[index].length * (quiet ? 0.8 : 2.4))
-        if !quiet { ring(fish[index].home, at: fish[index].at, force: 1) }
+        plunge(&fish[index], quiet: quiet)
+    }
+
+    private func plunge(_ one: inout Carp, quiet: Bool = false) {
+        one.speed = max(one.speed, one.length * (quiet ? 0.8 : 2.4))
+        if !quiet { ring(one.home, at: one.at, force: 1) }
     }
 
     /// 放回来：从潜下去的地方后面一点浮上来，往前游。
@@ -251,7 +306,7 @@ import simd
         fish[index].turning = 0
         fish[index].goal = open(in: page(fish[index].home), length: fish[index].length, among: fish[index].home)
         fish[index].patience = 8
-        if !quiet { ring(fish[index].home, at: fish[index].at + fish[index].ahead * (fish[index].length * 0.45), force: 0.55, after: 0.35) }
+        if !quiet { ring(fish[index].home, at: fish[index].at + fish[index].ahead * (fish[index].length * 0.45), force: 0.55, after: wait + 0.35) }
     }
 
     /// 游到另一页去：屏幕上看着的位置不变，换成那一页的坐标，再自己游过去。
@@ -331,17 +386,17 @@ import simd
     /// 鱼的肩膀能到的地方，那一页自己的坐标。身子可以伸出屏幕一截，肩膀一直在画面里，点得到。
     private func page(_ home: Wild.Home) -> CGRect {
         guard let layout else { return .zero }
-        let low = home == .store ? layout.size.height - 24 : min(layout.floor, layout.size.height - 74)
-        return CGRect(x: 14, y: layout.roof, width: layout.size.width - 28, height: max(low - layout.roof, 80))
+        let page = layout.on(home), low = home == .store ? layout.size.height - 24 : min(page.floor, layout.size.height - 74)
+        return CGRect(x: 14, y: page.roof, width: layout.size.width - 28, height: max(low - page.roof, 80))
     }
 
     // MARK: 去哪
 
     /// 挑一个空一点的地方：随便挑几处，取离别的鱼、和它们要去的地方最远的。数字底下少去；存放处里多去空着的那一块。
-    private func open(in page: CGRect, length: Double, among home: Wild.Home, for mine: Int? = nil) -> SIMD2<Double> {
+    private func open(in page: CGRect, length: Double, among home: Wild.Home, for mine: Int? = nil, tries: Int = 6) -> SIMD2<Double> {
         guard let layout else { return .zero }
         var best = SIMD2(Double(page.midX), Double(page.midY)), most = -Double.infinity
-        for _ in 0..<(home == .store ? 3 : 6) {
+        for _ in 0..<(home == .store ? 3 : tries) {
             let room = home == .store && dice.next() < 0.6 ? layout.clear.insetBy(dx: -20, dy: -10) : page
             let spot = SIMD2(dice.between(room.minX, room.maxX), dice.between(room.minY, room.maxY))
             var near = 400.0
@@ -352,20 +407,20 @@ import simd
             }
             // 别老在原地打转。
             if let mine { near = min(near, simd_distance(fish[mine].at, spot) * 1.2) }
-            if home != .store, layout.words.contains(CGPoint(x: spot.x, y: spot.y)) || signed(spot, within: length * 0.4) { near *= 0.25 }
+            if home != .store, layout.on(home).words.contains(CGPoint(x: spot.x, y: spot.y)) || signed(spot, on: home, within: length * 0.4) { near *= 0.25 }
             if near > most { (best, most) = (spot, near) }
         }
         return best
     }
 
-    /// 离哪个按钮不到 `reach`。
-    private func signed(_ spot: SIMD2<Double>, within reach: Double) -> Bool {
-        layout?.signs.contains { $0.insetBy(dx: -reach, dy: -reach).contains(CGPoint(x: spot.x, y: spot.y)) } ?? false
+    /// 离那一页上的哪个按钮不到 `reach`。
+    private func signed(_ spot: SIMD2<Double>, on home: Wild.Home, within reach: Double) -> Bool {
+        layout?.on(home).signs.contains { $0.insetBy(dx: -reach, dy: -reach).contains(CGPoint(x: spot.x, y: spot.y)) } ?? false
     }
 
     /// 刚打开时那天的几条待在哪：散开，头各朝各的。每次都一样。
     private func spots(_ count: Int, on day: Day, length: Double) -> [(at: SIMD2<Double>, heading: Double)] {
-        guard let layout else { return [] }
+        guard let marked = layout?.on(.day(day)) else { return [] }
         var dice = Dice(state: UInt64(bitPattern: Int64(day.number)) &* 31 &+ UInt64(max(count, 0)))
         let page = page(.day(day)).insetBy(dx: length * 0.22, dy: length * 0.22)
         var found: [(at: SIMD2<Double>, heading: Double)] = []
@@ -375,8 +430,8 @@ import simd
                 let spot = SIMD2(dice.between(page.minX, page.maxX), dice.between(page.minY, page.maxY))
                 var near = found.map { simd_distance($0.at, spot) }.min() ?? 300
                 let point = CGPoint(x: spot.x, y: spot.y)
-                if layout.words.insetBy(dx: -10, dy: -length * 0.2).contains(point) || signed(spot, within: length * 0.4)
-                    || layout.later.contains(where: { $0.insetBy(dx: -length * 0.4, dy: -length * 0.4).contains(point) }) { near *= 0.3 }
+                if marked.words.insetBy(dx: -10, dy: -length * 0.2).contains(point) || signed(spot, on: .day(day), within: length * 0.4)
+                    || marked.later.contains(where: { $0.insetBy(dx: -length * 0.4, dy: -length * 0.4).contains(point) }) { near *= 0.3 }
                 if near > most { (best, most) = (spot, near) }
             }
             // 头大致朝着页面里面，一打开不会就冲着边去。
@@ -428,12 +483,15 @@ import simd
             fish[index].seen += (want - fish[index].seen) * min(elapsed / 0.12, 1)
             if abs(want - fish[index].seen) < 0.01 { fish[index].seen = want }
         }
+        fish.removeAll { $0.act == .under && $0.tag == nil && $0.seen == 0 }
     }
 
     private func swim(_ index: Int) {
         let h = Self.step
         var one = fish[index]
         defer { fish[index] = one }
+        // 份数变了，留下的慢慢变大、变小。
+        if one.home != .store, one.act == .swim || one.act == .rise { one.length += (whole(one) - one.length) * min(h / 0.30, 1) }
         let length = one.length
         one.age += h
         // 还没轮到它动。
@@ -444,9 +502,12 @@ import simd
         switch one.act {
         case .under:
             return
-        case .dive:
-            one.deep = Self.smooth(one.age / 0.75)
-            one.seen = 1 - Self.smooth((one.age - 0.40) / 0.45)
+        case .dive where one.age >= 0:
+            // 排着队潜的，轮到它了。
+            if one.age < h { plunge(&one) }
+            // 刚浮到一半又潜的，从当时的深浅接着来，不先亮一下。
+            one.deep = max(one.deep, Self.smooth(one.age / 0.75))
+            one.seen = min(one.seen, 1 - Self.smooth((one.age - 0.40) / 0.45))
             if one.age > 0.9 {
                 one.act = .under
                 one.seen = 0
@@ -474,7 +535,7 @@ import simd
                 (one.act, one.age) = (.swim, 0)
                 one.length = whole
             }
-        case .swim, .rush:
+        case .swim, .rush, .dive:
             one.patience -= h
             if one.patience <= 0 || simd_distance(one.goal, one.at) < length * 0.55 {
                 one.goal = open(in: room, length: length, among: one.home, for: index)
@@ -489,7 +550,7 @@ import simd
             }
             pace = one.cruise * length * (one.pushing ? 1.4 : 0.62) * (1 - 0.7 * one.crowd)
             // 数字底下不久留，快点过去。
-            if one.home != .store, let layout, layout.words.contains(CGPoint(x: one.at.x, y: one.at.y)) { pace = max(pace, length * 0.42) }
+            if one.home != .store, let layout, layout.on(one.home).words.contains(CGPoint(x: one.at.x, y: one.at.y)) { pace = max(pace, length * 0.42) }
             hurry = one.pushing ? 0.6 : 1.3
             wish = simd_normalize(one.goal - one.at + SIMD2(1e-6, 0))
             if calm { (pace, wish) = (0, one.ahead) }
@@ -586,8 +647,8 @@ import simd
                 cost += out / one.length * 1.2
                 // 数字底下能不过就不过，字才好读。
                 guard let layout, one.home != .store else { continue }
-                if layout.words.contains(CGPoint(x: here.x, y: here.y)) { cost += 0.4 }
-                if signed(here, within: one.length * 0.2) { cost += 1.5 }
+                if layout.on(one.home).words.contains(CGPoint(x: here.x, y: here.y)) { cost += 0.4 }
+                if signed(here, on: one.home, within: one.length * 0.2) { cost += 1.5 }
             }
             if cost < least { (best, least) = (way, cost) }
         }
@@ -620,7 +681,7 @@ import simd
         push *= one.length * 0.10
         // 停在按钮底下的，慢慢往上、往下挪出来。
         if let layout, one.home != .store {
-            for sign in layout.signs where sign.insetBy(dx: -14, dy: -14).contains(CGPoint(x: one.at.x, y: one.at.y)) {
+            for sign in layout.on(one.home).signs where sign.insetBy(dx: -14, dy: -14).contains(CGPoint(x: one.at.x, y: one.at.y)) {
                 push.y += one.at.y < Double(sign.midY) ? -24 : 24
             }
         }
@@ -637,7 +698,7 @@ import simd
         // 从头到尾哪一段在字底下都算。
         let body = [one.at + one.ahead * (one.length * 0.45), one.at, one.trailing(3), one.trailing(6)]
         if one.home == .store { return 0.52 * Self.smooth(body.map { far($0, layout.clear) }.max()! / 60) }
-        let near = body.map { far($0, layout.words) }.min()!, close = body.map { point in layout.signs.map { far(point, $0) }.min() ?? 99 }.min()!
+        let page = layout.on(one.home), near = body.map { far($0, page.words) }.min()!, close = body.map { point in page.signs.map { far(point, $0) }.min() ?? 99 }.min()!
         return 0.55 * max(1 - Self.smooth(near / 36), 1 - Self.smooth(close / 20))
     }
 

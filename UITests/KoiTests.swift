@@ -42,6 +42,11 @@ final class KoiTests: XCTestCase {
         add(shot)
     }
 
+    func testTryingCountsBringsFishAndSendsThemAway() {
+        launch()
+        tryCounts(app, under: true)
+    }
+
     func testTappingAFishSpendsItAndTheWaterDoesNothing() {
         launch()
         snapshot("koi-today")

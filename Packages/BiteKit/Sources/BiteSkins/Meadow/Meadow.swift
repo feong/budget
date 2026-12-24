@@ -112,10 +112,20 @@ import simd
     private func fill(_ page: Wild.Stock.Page, before: Wild.Stock.Page?, fresh: Bool, in layout: Wild.Layout) {
         let home = Wild.Home.day(page.day), size = Self.size(of: page.count, in: layout.size), seen = sees(home)
         if dusk[page.day] == nil || !seen { dusk[page.day] = page.closed ? 1 : 0 }
-        // 份数变了，那天整个换掉；已经存下的就当成存放处里的羊。
+        /// 份数变了，正看着：多出来的一只接一只跑掉，不够的一只接一只跑进来，留下的慢慢变大、变小（`move`）。
+        var moving = false
+        /// 减弱动态效果时：原来的几只淡掉，新的几只淡入。
+        var fresher = false
         if let before, before.count != page.count {
-            flock.removeAll { $0.home == home }
-            for index in flock.indices where flock[index].tag?.day == page.day { flock[index].tag = nil }
+            let watched = !fresh && seen && ![before, page].contains { $0.closed || $0.stowed }
+            (moving, fresher) = (watched && !still, watched && still)
+            if moving {
+                thin(home, to: page.count)
+            } else {
+                // 那天整个换掉；已经存下的就当成存放处里的羊。
+                if fresher { vanish(home) } else { flock.removeAll { $0.home == home } }
+                for index in flock.indices where flock[index].tag?.day == page.day { flock[index].tag = nil }
+            }
         }
         // 存放处里有几只其实早就花掉了（引导练完，换回真的账）：拿掉，下面重新当成花掉的。
         flock.removeAll { one in one.home == .store && one.tag.map { $0.day == page.day && page.gone.contains($0.slot) } == true }
@@ -146,8 +156,12 @@ import simd
                     one.left *= dice.between(0.3, 1)
                     one.pose(nod: one.mood == .graze ? 1 : 0)
                 }
-                if spent { (one.act, one.seen) = (.gone, 0) }
+                if spent { (one.act, one.seen) = (.gone, 0) } else if fresher { one.seen = 0 }
                 flock.append(one)
+                if moving, !spent {
+                    come(flock.count - 1, order: Int(order))
+                    order += 1
+                }
                 continue
             }
             if spent {
@@ -157,6 +171,12 @@ import simd
             } else if flock[index].home == .store {
                 homes = homes ?? spots(page.count, on: page.day, size: size)
                 send(index, to: home, after: 0.07 * order, goal: homes![slot].at)
+                order += 1
+            } else if flock[index].act == .bolt, flock[index].age < 0 {
+                // 还排着队没跑：不跑了。
+                (flock[index].act, flock[index].age) = (.roam, 0)
+            } else if moving, flock[index].act == .gone {
+                come(index, order: Int(order))
                 order += 1
             } else if !flock[index].alive {
                 comeBack(index, seen: seen)
@@ -178,13 +198,55 @@ import simd
     public func hush(_ on: Bool) {
         guard on != still else { return }
         still = on
-        if on { settle() } else { for index in flock.indices where flock[index].mood != .nap { begin(&flock[index], .walk) } }
+        guard !on else { return settle() }
+        // 正淡掉的，不等了。
+        flock.removeAll { $0.act == .gone && $0.tag == nil }
+        for index in flock.indices {
+            if flock[index].act == .gone { flock[index].seen = 0 }
+            if flock[index].mood != .nap { begin(&flock[index], .walk) }
+        }
+    }
+
+    /// 份数变成 `count` 了：多出来的排着队，一只接一只跑掉。
+    private func thin(_ home: Wild.Home, to count: Int) {
+        // 早就跑没影了的，还等在外面没进来的，不用演。
+        flock.removeAll { one in
+            guard one.home == home, let slot = one.tag?.slot, slot >= count else { return false }
+            return one.act == .gone || one.act == .back && one.age < 0
+        }
+        var order = 0
+        for index in flock.indices where flock[index].home == home && flock[index].alive {
+            guard let slot = flock[index].tag?.slot else { continue }
+            guard slot >= count else {
+                // 大小变了，别的也有来有走：正走着的换个地方去。
+                if flock[index].act == .roam, flock[index].mood == .walk, !flock[index].leaving { (flock[index].goal, flock[index].glance) = (spot(in: home, size: whole(flock[index]), for: index), 0) }
+                continue
+            }
+            (flock[index].act, flock[index].age) = (.bolt, -Self.step * Double(1 + 3 * order))
+            order += 1
+        }
+    }
+
+    /// 不要了的几只，在原处淡掉（`fadeStill`），淡完就没了。
+    private func vanish(_ home: Wild.Home) {
+        for index in flock.indices where flock[index].home == home { (flock[index].tag, flock[index].act, flock[index].den) = (nil, .gone, flock[index].at) }
+    }
+
+    /// 份数加了，第 `order` 只从近的那边跑进来，站到一处空地方。
+    private func come(_ index: Int, order: Int) {
+        let home = flock[index].home, size = whole(flock[index]), spot = spot(in: home, size: size, tries: 30)
+        (flock[index].den, flock[index].goal, flock[index].size) = (spot, spot, size)
+        flock[index].flee = spot.x < Double(layout?.size.width ?? 0) / 2 ? .pi : 0
+        flock[index].act = .gone
+        comeBack(index, seen: true, after: 0.08 * Double(order))
     }
 
     /// 都停在该在的样子上，不播动画：跑掉的淡出（`fadeStill`），正往别处跑的直接到了。站着的有的低头吃草，有的抬着头。
     private func settle() {
         for index in flock.indices {
             var one = flock[index]
+            // 份数变了，不要了的，就那样淡掉。
+            if one.act == .gone, one.tag == nil { continue }
             switch one.act {
             case .bolt, .gone:
                 one.act = .gone
@@ -261,22 +323,22 @@ import simd
         }
     }
 
-    /// 放回来：从跑出去的那边跑回原来站的地方，还在画面里就掉头。
-    private func comeBack(_ index: Int, seen: Bool) {
+    /// 放回来：从跑出去的那边跑回原来站的地方，还在画面里就掉头。`wait`：过几秒再进来，头也先别探进来。
+    private func comeBack(_ index: Int, seen: Bool, after wait: Double = 0) {
         guard let layout else { return }
         var one = flock[index]
-        let far = 30 * one.size, wide = Double(layout.size.width), x = one.at.x + origin(one.home).x
-        one.den = clear(one.den, size: one.size) ? one.den : spot(in: one.home, size: one.size)
+        let far = (wait > 0 ? 40 : 30) * one.size, wide = Double(layout.size.width), x = one.at.x + origin(one.home).x
+        one.den = clear(one.den, size: one.size, on: one.home) ? one.den : spot(in: one.home, size: one.size)
         if one.act == .gone || x < -far || x > wide + far {
             let right = cos(one.flee) >= 0
-            one.at = SIMD2(right ? wide + far : -far, one.den.y + dice.between(-14, 14))
+            one.at = SIMD2((right ? wide + far : -far) - origin(one.home).x, one.den.y + dice.between(-14, 14))
             one.pose(nod: 0)
             one.heading = right ? .pi : 0
             one.speed = 150
         }
         one.course = one.heading
         one.act = .back
-        one.age = 0
+        one.age = -wait
         one.seen = 1
         if !seen {
             one.act = .roam
@@ -403,8 +465,8 @@ import simd
             let top = layout.clear.minY + 42 * size
             return CGRect(x: left, y: top, width: wide, height: max(min(layout.clear.maxY, layout.size.height - 20) - top, 40))
         }
-        let top = layout.roof + 38 * size
-        return CGRect(x: left, y: top, width: wide, height: max(min(layout.floor - 6, layout.size.height - 20) - top, 60))
+        let page = layout.on(home), top = page.roof + 38 * size
+        return CGRect(x: left, y: top, width: wide, height: max(min(page.floor - 6, layout.size.height - 20) - top, 60))
     }
 
     /// 两只隔多远：前后按屏幕上看的算，不按地上的。前面的挡住后面的太多，看不清，也点不着。
@@ -413,34 +475,35 @@ import simd
     /// 每天那一页最底下正中的一丛高草和野花占多大，正中在屏幕底边上。点它是去存放处，羊不去踩。第一次设置时那里是按钮，没有。
     private static let clump = Wild.gate
     private var clump: CGRect? {
-        guard let layout, layout.floor >= layout.size.height else { return nil }
+        guard let layout, layout.daily.floor >= layout.size.height else { return nil }
         return CGRect(x: (layout.size.width - Self.clump.width) / 2, y: layout.size.height - Self.clump.height / 2, width: Self.clump.width, height: Self.clump.height / 2)
     }
 
     /// 脚踩在这几块里，身子就压着字、压在按钮底下了。
     /// `standing`：要在那里站住的，多留一截，抬起头来也碰不着。
-    private func barred(size: Double, later: Bool = false, standing: Bool = false) -> [CGRect] {
-        guard let layout else { return [] }
+    private func barred(size: Double, on home: Wild.Home, later: Bool = false, standing: Bool = false) -> [CGRect] {
+        guard let page = layout?.on(home) else { return [] }
         /// 身子往左右各伸出去 `side`，往上 34，抬起头来 42。
         func under(_ room: CGRect, side: Double) -> CGRect {
             CGRect(x: room.minX - side * size, y: room.minY - 2 * size, width: room.width + 2 * side * size, height: room.height + (standing ? 44 : 36) * size)
         }
-        return [under(layout.words, side: 5)] + (layout.signs + (later ? layout.later : [])).map { under($0, side: 21) } + (clump.map { [under($0, side: 12)] } ?? [])
+        return [under(page.words, side: 5)] + (page.signs + (later ? page.later : [])).map { under($0, side: 21) }
+            + (home == .day(Wild.trial) ? [] : clump.map { [under($0, side: 12)] } ?? [])
     }
 
-    private func clear(_ spot: SIMD2<Double>, size: Double, later: Bool = false) -> Bool {
+    private func clear(_ spot: SIMD2<Double>, size: Double, on home: Wild.Home) -> Bool {
         let point = CGPoint(x: spot.x, y: spot.y)
-        return !barred(size: size, later: later).contains { $0.contains(point) }
+        return !barred(size: size, on: home).contains { $0.contains(point) }
     }
 
     /// 挑一个空一点的地方：随便挑几处，取离别的羊、和它们要去的地方最远的。
-    private func spot(in home: Wild.Home, size: Double, for mine: Int? = nil) -> SIMD2<Double> {
-        let room = room(home, size: size), bars = home == .store ? [] : barred(size: size, standing: true)
+    private func spot(in home: Wild.Home, size: Double, for mine: Int? = nil, tries wanted: Int? = nil) -> SIMD2<Double> {
+        let room = room(home, size: size), bars = home == .store ? [] : barred(size: size, on: home, standing: true)
         // 过一会儿会出来按钮的地方（刚花完时那一排标签）也去，少去一点，到时候要让开的才不多。
-        let later = home == .store ? [] : barred(size: size, later: true, standing: true).dropFirst(bars.count)
+        let later = home == .store ? [] : barred(size: size, on: home, later: true, standing: true).dropFirst(bars.count)
         var best = SIMD2(Double(room.midX), Double(room.midY)), most = -Double.infinity, tries = 0
         // 羊多才多挑几处，分得开；只有几只时挑得太多，就总在几个角上来回，中间没有羊去。
-        let enough = home != .store && (stock?.pages.first { .day($0.day) == home }?.count ?? 0) > 6 ? 12 : 6
+        let enough = wanted ?? (home != .store && (stock?.pages.first { .day($0.day) == home }?.count ?? 0) > 6 ? 12 : 6)
         for _ in 0..<60 where tries < enough {
             let spot = SIMD2(dice.between(room.minX, room.maxX), dice.between(room.minY, room.maxY))
             guard !bars.contains(where: { $0.contains(CGPoint(x: spot.x, y: spot.y)) }) else { continue }
@@ -484,7 +547,7 @@ import simd
     /// 刚打开时那天的几只站在哪：散开，头各朝各的。每次都一样。
     private func spots(_ count: Int, on day: Day, size: Double) -> [(at: SIMD2<Double>, heading: Double)] {
         var dice = Dice(state: UInt64(bitPattern: Int64(day.number)) &* 31 &+ UInt64(max(count, 0)))
-        let room = room(.day(day), size: size), bars = barred(size: size, later: true, standing: true)
+        let home = Wild.Home.day(day), room = room(home, size: size), bars = barred(size: size, on: home, later: true, standing: true)
         var found: [(at: SIMD2<Double>, heading: Double)] = []
         for _ in 0..<max(count, 0) {
             var best = SIMD2(Double(room.midX), Double(room.midY)), most = -Double.infinity
@@ -494,10 +557,10 @@ import simd
                 var near = found.map { simd_length(($0.at - spot) * SIMD2(1, 1.25)) }.min() ?? 300
                 if bars.contains(where: { $0.contains(CGPoint(x: spot.x, y: spot.y)) }) { near *= 0.05 }
                 // 夹在字和按钮中间，朝哪边头都伸到字上去的，也不要。
-                if near > most, [0, .pi].allSatisfy({ pokes(spot, $0, size: size) }) { near *= 0.05 }
+                if near > most, [0, .pi].allSatisfy({ pokes(spot, $0, size: size, on: home) }) { near *= 0.05 }
                 if near > most { (best, most) = (spot, near) }
             }
-            found.append((best, stance(at: best, in: .day(day), size: size, &dice)))
+            found.append((best, stance(at: best, in: home, size: size, &dice)))
         }
         return found
     }
@@ -506,14 +569,14 @@ import simd
     private func stance(at spot: SIMD2<Double>, in home: Wild.Home, size: Double, _ dice: inout Dice) -> Double {
         let right = dice.next() < (spot.x < Double(layout?.size.width ?? 0) / 2 ? 0.8 : 0.2), lean = dice.between(-0.7, 0.7)
         let ways = [right, !right].flatMap { side in [lean, -lean, 0].map { (side ? 0 : .pi) + $0 } }
-        return ways.first { home == .store || !pokes(spot, $0, size: size) } ?? ways[0]
+        return ways.first { home == .store || !pokes(spot, $0, size: size, on: home) } ?? ways[0]
     }
 
     /// 脚都站在外面，头还往前伸出去一截，会不会挨着字、按钮。低着头、抬着头都算。
-    private func pokes(_ spot: SIMD2<Double>, _ heading: Double, size: Double) -> Bool {
-        guard let layout else { return false }
+    private func pokes(_ spot: SIMD2<Double>, _ heading: Double, size: Double, on home: Wild.Home) -> Bool {
+        guard let page = layout?.on(home) else { return false }
         let face = spot + Ewe.screen(SIMD2(cos(heading), sin(heading))) * 26 * size
-        return ([layout.words] + layout.signs + layout.later).contains { room in
+        return ([page.words] + page.signs + page.later).contains { room in
             let near = room.insetBy(dx: -9 * size, dy: -9 * size)
             return [2.0, 22].contains { near.contains(CGPoint(x: face.x, y: face.y - $0 * size)) }
         }
@@ -521,13 +584,13 @@ import simd
 
     /// 去 `goal` 的路上先往哪走：字挡在中间，从左右两边近的那边绕，先到它的角上。
     private func waypoint(_ one: Ewe) -> SIMD2<Double> {
-        guard case .day = one.home, one.act == .roam, let words = barred(size: one.size).first, Wild.crosses(words.insetBy(dx: 1, dy: 1), one.at, one.goal) else { return one.goal }
+        guard case .day = one.home, one.act == .roam, let words = barred(size: one.size, on: one.home).first, Wild.crosses(words.insetBy(dx: 1, dy: 1), one.at, one.goal) else { return one.goal }
         let room = room(one.home, size: one.size), below = one.goal.y > one.at.y
         var best = one.goal, least = Double.infinity
         for left in [true, false] {
             let x = left ? max(Double(words.minX) - 6, Double(room.minX)) : min(Double(words.maxX) + 6, Double(room.maxX))
             // 那一边有按钮挡着，过不去。
-            let blocked = barred(size: one.size).dropFirst().contains { $0.intersects(CGRect(x: x - 1, y: words.minY, width: 2, height: words.height)) }
+            let blocked = barred(size: one.size, on: one.home).dropFirst().contains { $0.intersects(CGRect(x: x - 1, y: words.minY, width: 2, height: words.height)) }
             let near = SIMD2(x, Double(below ? words.minY : words.maxY) + (below ? -4 : 4)), far = SIMD2(x, Double(below ? words.maxY : words.minY) + (below ? 4 : -4))
             let direct = !Wild.crosses(words.insetBy(dx: 1, dy: 1), one.at, far), first = direct ? far : near
             let long = simd_distance(one.at, first) + (direct ? 0 : simd_distance(near, far)) + simd_distance(far, one.goal) + (blocked ? 5000 : 0)
@@ -569,7 +632,11 @@ import simd
         for _ in 0..<beat.steps(of: Self.step, over: elapsed) {
             // 看不见的那一页不用算，正在跑过去的除外。
             let seen = Set(flock.map(\.home)).filter(sees)
-            for index in flock.indices where seen.contains(flock[index].home) || flock[index].act != .roam && flock[index].act != .gone { move(index) }
+            for index in flock.indices where seen.contains(flock[index].home) || flock[index].act != .roam && flock[index].act != .gone {
+                // 排着队跑掉的，轮到它了。
+                if flock[index].act == .bolt, (0..<Self.step).contains(flock[index].age + Self.step) { bolt(index) }
+                move(index)
+            }
         }
     }
 
@@ -584,6 +651,7 @@ import simd
             flock[index].seen += (want - flock[index].seen) * min(elapsed / 0.12, 1)
             if abs(want - flock[index].seen) < 0.01 { flock[index].seen = want }
         }
+        flock.removeAll { $0.act == .gone && $0.tag == nil && $0.seen == 0 }
     }
 
     private func move(_ index: Int) {
@@ -593,9 +661,13 @@ import simd
         guard one.act != .gone else { return }
         one.age += h
         var will = Ewe.Will(way: one.heading)
+        // 份数变了，留下的慢慢变大、变小。
+        if one.home != .store, one.act == .roam || one.act == .back { one.size += (whole(one) - one.size) * min(h / 0.30, 1) }
         switch one.act {
         case .gone: return
-        case .bolt: bolting(&one, &will)
+        case .bolt where one.age >= 0: bolting(&one, &will)
+        // 还没轮到它进来。
+        case .back where one.age < 0: return
         case .back:
             let far = Ewe.ground(one.den - one.at) / one.size, away = simd_length(far)
             will.way = away > 4 ? atan2(far.y, far.x) : one.heading
@@ -630,7 +702,7 @@ import simd
                 one.size = whole
                 begin(&one, dice.next() < 0.5 ? .walk : .look)
             }
-        case .roam, .rush: roam(index, &one, &will)
+        case .roam, .rush, .bolt: roam(index, &one, &will)
         }
         if one.home == .store, one.act == .roam {
             startled(&one, &will)
@@ -684,7 +756,7 @@ import simd
         one.left -= h
         if one.home != .store, one.act == .roam, !calm, one.mood != .nap {
             // 按钮刚出来，正在底下：在做什么都放下，小跑着让到最近的空地方。走路时擦到一点边不算，慢慢就绕开了。
-            let bars = barred(size: one.size), here = CGPoint(x: one.at.x, y: one.at.y)
+            let bars = barred(size: one.size, on: one.home), here = CGPoint(x: one.at.x, y: one.at.y)
             one.rethink -= h
             if one.leaving ? (simd_distance(one.goal, one.at) < 6 || one.rethink <= 0) && bars.contains(where: { $0.contains(here) }) : bars.contains(where: { $0.insetBy(dx: 3, dy: 3).contains(here) }) {
                 if one.mood != .walk { begin(&one, .walk) }
@@ -723,7 +795,10 @@ import simd
             // 边走边东看西看。
             will.turn = 0.30 * sin(beat * 0.9) * sin(beat * 0.37)
             will.nod = 0.08 + 0.10 * sin(beat * 0.53)
-            if calm { begin(&one, .graze) }
+            if calm {
+                begin(&one, .graze)
+                will.pace = 0
+            }
         case .graze:
             // 一口一口地扯草；吃几口，往前挪一步，头换一边。
             will.nod = 1 + 0.055 * sin(2 * .pi * 2.7 * beat) * (0.6 + 0.4 * sin(beat * 2.1))
@@ -743,6 +818,9 @@ import simd
             will.nod = -0.18 + 0.022 * sin(2 * .pi * 1.8 * beat)
             will.turn = 0.75 * one.lean * (0.75 + 0.25 * sin(beat * 1.7))
             if one.left <= 0 { next(&one, index, asleep: asleep) }
+        case .hop where calm:
+            // 蹦一回就往前挪几十点，几回就蹦出屏幕了。
+            begin(&one, .graze)
         case .hop:
             will.pace = 30
             will.hurry = 0.12
@@ -780,7 +858,7 @@ import simd
             // 天没亮：醒着的走走、吃几口，又去睡；换别的一只起来。
             switch one.mood {
             case .walk: begin(&one, dice.next() < 0.7 ? .graze : .look)
-            case .graze where dice.next() < 0.45 && !pokes(one.at, one.heading, size: one.size):
+            case .graze where dice.next() < 0.45 && !pokes(one.at, one.heading, size: one.size, on: one.home):
                 begin(&one, .nap)
                 let asleep = mates.filter { flock[$0].mood == .nap }
                 if !asleep.isEmpty { begin(&flock[asleep[Int(dice.next() * Double(asleep.count))]], .look) }
@@ -841,7 +919,7 @@ import simd
     /// 往 `want`（朝向）那边去，照着它左右各试几个方向，挑往前一两秒里最空的。
     private func course(_ index: Int, _ one: Ewe, toward want: Double, leaving: Bool) -> Double {
         let toward = one.heading + min(max(Ewe.turn(from: one.heading, to: want), -1.5), 1.5), k = one.size
-        let bars = one.home == .store ? [] : barred(size: k)
+        let bars = one.home == .store ? [] : barred(size: k, on: one.home)
         // 今天的几只地方宽，隔得远一点就开始绕；存放处里挤，挨着了才绕。
         let elbow = one.home == .store ? 1.25 : 1.6
         // 只看到要去的那里为止：那里再过去有什么，不碍事。不然空地就在跟前，也会为了躲空地后面的羊、字，在旁边兜圈子。
@@ -930,12 +1008,12 @@ import simd
             return MeadowPaint.Ring(at: SIMD2(Float(at.x), Float(at.y)), age: Float(time - ring.born), force: Float(ring.force))
         }
         // 往前往后没摆出来的日子，和挨着的那天一样黑。
-        let first = lens.along.rounded(.down), known = dusk.keys.sorted()
+        let first = lens.along.rounded(.down), known = dusk.keys.filter { $0 != Wild.trial }.sorted()
         func dark(_ number: Int) -> Float {
             guard let low = known.first, let last = known.last else { return 0 }
             return Float(dusk[low + min(max(number - low.number, 0), last - low)] ?? 0)
         }
-        return MeadowPaint.Shot(size: size, scroll: view.scroll(from: epoch ?? lens.along), words: layout?.words ?? .zero, clear: layout?.clear ?? .zero, signs: layout?.plain ?? [],
+        return MeadowPaint.Shot(size: size, scroll: view.scroll(from: epoch ?? lens.along), words: layout?.daily.words ?? .zero, clear: layout?.clear ?? .zero, signs: layout?.daily.plain ?? [],
                                 dusk: SIMD2(dark(Int(first)), dark(Int(first) + 1)), turned: lens.along - first,
                                 first: (first - lens.along - (lens.flat ? 0 : lens.aside)) * wide, fold: lens.flat ? lens.rise : nil,
                                 time: time, night: night, clump: clump != nil, aside: lens.aside, sheep: sheep.sorted { $0.at.y < $1.at.y }, rings: circles)

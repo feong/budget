@@ -100,6 +100,8 @@ struct CanvasView: View {
     @State private var deep = Track()
     /// 设置里点进去的是哪一页。滑回设置的路上 `screen` 已经是设置了，这一页还得画着，走完才收掉。
     @State private var editPart: SetupView.Editing.Part?
+    /// 设置里「分成几份」那一页正在试的分法。还没点过是 nil，照现在的来。
+    @State private var trying: Plan?
     /// 设置里点进去的是选货币那一页。和 `editPart` 一样，滑回设置走完才收掉。
     @State private var choosingCurrency = false
     /// 设置里点进去的是标签那一页。同上。
@@ -150,13 +152,13 @@ struct CanvasView: View {
         @Bindable var budget = budget
         GeometryReader { proxy in
             let size = proxy.size
-            let side = min(size.width * 0.88, size.height * 0.46)
+            let side = min(size.width * 0.88, size.height * 0.46), boardBottom = size.height * 0.385 + side / 2
             // 今天和存放处上下错开整块屏幕的高度（连上下安全区）。只错开安全区里的高度时，
             // 回到今天后存放处的顶栏（返回和齿轮）还露在屏幕最底下的那条安全区里。
             // 两边错开得一样多，罐子的位置照样是 `rise` 的一次函数，算法不用变。
             let travel = size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
             ZStack {
-                skin.palette.backdrop(scheme).ignoresSafeArea()
+                skin.palette.backdrop(scheme).ignoresSafeArea().zIndex(-2)
                 if let wild, !budget.unreadable {
                     WildScene(place: wild, stock: stock, layout: places(side: side, in: size, top: proxy.safeAreaInsets.top, height: travel), focus: focusDay,
                               tracks: .init(pan: pan, rise: rise, side: self.side, deep: deep, stage: stage), tilt: tilt, picking: screen == .today)
@@ -166,6 +168,8 @@ struct CanvasView: View {
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                         .transition(.opacity)
+                        // 排在哪一层要写明：不写的话，正淡掉的那片会沉到底色后面，看着是一下子没了。
+                        .zIndex(-1)
                 }
                 if budget.unreadable {
                     Text("problem.unreadable")
@@ -252,7 +256,7 @@ struct CanvasView: View {
                     }
                 }
                 if budget.needsSetup {
-                    SetupView(skin: skin, boardBottom: size.height * 0.385 + side / 2, draft: $draft, skinDraft: $draftSkin)
+                    SetupView(skin: skin, boardBottom: boardBottom, draft: $draft, skinDraft: $draftSkin)
                         .transition(.opacity.animation(.easeOut(duration: 0.18)))
                         .zIndex(1)
                 } else if !budget.unreadable {
@@ -338,11 +342,13 @@ struct CanvasView: View {
                     if let part = editPart {
                         let start = budget.ledger.nextPlanStart(today: budget.today)
                         if let plan = budget.ledger.plan(on: start) {
-                            SetupView(skin: skin, boardBottom: 0, draft: .constant(nil), skinDraft: .constant(nil),
+                            SetupView(skin: skin, boardBottom: boardBottom, draft: $trying, skinDraft: .constant(nil),
                                       editing: .init(plan: plan, part: part, count: plan.portions(on: start))) { go(.settings) }
                                 .id(editID)
                                 // 和设置页一样：点得到的范围和手势放在位移里面，手指的距离按整屏量。
                                 .contentShape(Rectangle())
+                                // 和今天一样：点一下空地方，水面荡开一圈，近处的羊抬头看过来。
+                                .gesture(SpatialTapGesture(coordinateSpace: .global).onEnded { wild?.stir(at: $0.location, on: Wild.trial) }, isEnabled: wild != nil && part == .count)
                                 .modifier(Dragging(space: .global) { diveBack($0, width: size.width) } ended: { endDive($0) } broken: {
                                     diveIgnored = false
                                     if deep.held { deep.go(to: 1) }
@@ -395,7 +401,7 @@ struct CanvasView: View {
                     catcher(ceremony).zIndex(3)
                 }
                 #if DEBUG
-                if DebugLaunch.calm, let wild { WildMarks(place: wild, day: focusDay) }
+                if DebugLaunch.calm, let wild { WildMarks(place: wild, day: screen == .editCount ? Wild.trial : focusDay) }
                 #endif
                 // 新的一个月第一次回到今天：上个月的回顾盖在最上面，点一下收掉，这个月不再出现。
                 ZStack {
@@ -549,7 +555,7 @@ struct CanvasView: View {
         return ForEach((max(first, focus - 1 - leaping)...(focus + 2 + homing)).map { today + $0 }, id: \.self) { day in
             let ahead = day - today
             DayBoard(skin: skin, day: day, side: side, lane: Self.beside...max(size.width - Self.beside, Self.beside),
-                     active: ahead == focus && ahead >= 0 && !saving, spendable: spendable(day), draft: draft,
+                     active: ahead == focus && ahead >= 0 && !saving, spendable: spendable(day), draft: draft, settling: settingUp,
                      closed: sealed(day), stow: stow(day, side: side, in: size), wild: wild,
                      holds: ahead == 0 && !guided, longPressed: pickSkin) {
                 afterSpending(on: ahead)
@@ -610,16 +616,20 @@ struct CanvasView: View {
     private var stock: Wild.Stock {
         let ledger = budget.ledger, today = budget.today
         guard !budget.needsSetup else {
-            // 设置的时候只有今天，照正在试的分法；还没选到分几份就一只都没有。
-            let count = draft?.portions(on: today) ?? 0
-            return .init(pages: count > 0 ? [.init(day: today, count: count, gone: [])] : [], stored: 0)
+            // 设置的时候只有今天，照正在试的分法；还没选到分几份就一只都没有，选到了再从外面来。
+            return .init(pages: [.init(day: today, count: draft?.portions(on: today) ?? 0, gone: [])], stored: 0)
         }
         // 新一天那一段：昨天剩下的几只「抛」的时候往下进存放处，昨天以前存下的从左边进来，也往下去。
         let tossed = ceremony?.tossed == true
-        let pages = ((ceremony == nil ? 0 : -1)...(max(focus, 0) + 2 + homing)).map { ahead in
+        var pages = ((ceremony == nil ? 0 : -1)...(max(focus, 0) + 2 + homing)).map { ahead in
             let day = today + ahead
             return Wild.Stock.Page(day: day, count: ledger.portions(on: day), gone: ledger.spentIndexes(on: day), closed: sealed(day),
                                    stowed: ledger.isClosedEarly(day) || ahead < 0 && tossed)
+        }
+        // 设置里「分成几份」那一页开着：正在试的几只也在那里走来走去（12-24 Feong）。
+        let start = ledger.nextPlanStart(today: today)
+        if editPart == .count, let plan = trying ?? ledger.plan(on: start) {
+            pages.append(.init(day: Wild.trial, count: min(max(plan.portions(on: start), Plan.portionRange.lowerBound), Plan.portionRange.upperBound), gone: []))
         }
         return .init(pages: pages, stored: ceremony.map { tossed ? $0.after : max($0.after - $0.arriving, 0) } ?? stored,
                      passing: tossed && !reduceMotion ? ceremony?.strays ?? 0 : 0)
@@ -629,18 +639,25 @@ struct CanvasView: View {
     private func topRow(side: CGFloat, in size: CGSize) -> CGFloat { max(8, (size.height * 0.385 - side / 2) / 2 - 18) }
 
     /// 右上角的「提前存下」连同右边的空，从屏幕右沿起占多宽。英文的字长，比中文宽出三十来点，不让开的话会停在按钮底下，点它就成了点按钮。
-    private static let corner: CGFloat = {
-        let plain = UIFont.systemFont(ofSize: 16, weight: .semibold), font = plain.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: 16) } ?? plain
-        return ceil(String(localized: "close.early").size(withAttributes: [.font: font]).width) + 66
-    }()
+    private static let corner = wide(String(localized: "close.early"), size: 16) + 66
+    /// 「每天分成几份？」占多宽，两边多让一点。
+    private static let asking = wide(String(localized: "setup.count.title"), size: 24) + 40
+
+    /// `size` 大的圆体半粗字写这一行占多宽。
+    private static func wide(_ text: String, size: CGFloat) -> CGFloat {
+        let plain = UIFont.systemFont(ofSize: size, weight: .semibold), font = plain.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: size) } ?? plain
+        return ceil(text.size(withAttributes: [.font: font]).width)
+    }
 
     /// 整块屏幕上哪里是什么，给水里的鱼、草地上的羊看，从屏幕左上角量起。
     private func places(side: CGFloat, in size: CGSize, top: CGFloat, height: CGFloat) -> Wild.Layout {
         let middle = CGPoint(x: size.width / 2, y: top + size.height * 0.385), slot = storeSlot ?? StoreScreen.estimatedSlot(in: size)
         // 数字和底下两三行小字。
         let reading = middle.y + side / 2 + size.height * 0.115, settingUp = budget.needsSetup
-        // 第一次设置时那里是按钮，字是顶上的标题。
-        let words = settingUp ? CGRect(x: middle.x - 125, y: top + 48, width: 250, height: 46) : CGRect(x: middle.x - 125, y: reading - 56, width: 250, height: 134)
+        // 挑分成几份的时候下半截是按钮，它们只在上半截；字是顶上的标题，左上角是返回。第一次设置、从设置里进来改，两处一样。
+        let asking = Wild.Layout.Page(words: CGRect(x: middle.x - Self.asking / 2, y: top + 48, width: Self.asking, height: 46), signs: [CGRect(x: 0, y: top, width: 60, height: 48)],
+                                      roof: top + 4, floor: middle.y + side / 2)
+        let words = settingUp ? asking.words : CGRect(x: middle.x - 125, y: reading - 56, width: 250, height: 134)
         // 按钮：数字右边的回退；顶上右边「提前存下」「能花的那天」，看着以后时左边多一个「‹ 今天」。
         let row = top + topRow(side: side, in: size)
         var signs = [CGRect(x: middle.x + 120, y: reading - 50, width: 48, height: 48), CGRect(x: size.width - Self.corner, y: row, width: Self.corner, height: 36)]
@@ -655,13 +672,11 @@ struct CanvasView: View {
         if budget.lesson != nil || budget.guideDue {
             signs += [CGRect(x: 0, y: 0, width: size.width, height: middle.y - side / 2 - Self.guideLift), CGRect(x: middle.x - 100, y: tags.midY - 26, width: 200, height: 52)]
         }
-        if settingUp { signs = [CGRect(x: 0, y: top, width: 60, height: 48)] }
+        if settingUp { signs = asking.signs }
         return .init(size: CGSize(width: size.width, height: height), leaf: middle, leafRadius: side * 0.47, words: words,
                      signs: signs, later: settingUp ? [] : [tags], plain: plain,
                      clear: CGRect(x: 0, y: top + slot.minY, width: size.width, height: slot.height),
-                     roof: top + 4,
-                     // 第一次设置时下半截是按钮，它们只在上半截。
-                     floor: settingUp ? middle.y + side / 2 : height)
+                     roof: asking.roof, floor: settingUp ? asking.floor : height, trial: asking)
     }
 
     /// 能不能从这里开始左右拖。两边露出的几天和板子上下的空白都算，板子上只有按在还能花的一份上不算。
@@ -981,6 +996,7 @@ struct CanvasView: View {
         goHome?.cancel()
         editID += 1
         editPart = next == .editMoney ? .money : next == .editCount ? .count : nil
+        trying = nil
         choosingCurrency = next == .currency
         editingTags = next == .tags
         screen = next

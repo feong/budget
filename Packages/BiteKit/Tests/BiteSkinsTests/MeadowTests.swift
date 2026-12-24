@@ -208,10 +208,13 @@ import Testing
 
     @Test func fewerPortionsMeanBiggerSheep() {
         #expect((3..<10).allSatisfy { Meadow.size(of: $0, in: Self.size) > Meadow.size(of: $0 + 1, in: Self.size) })
-        let meadow = Self.meadow(count: 3)
+        // 正看着的时候改份数，多的几只从边上跑进来，原来的慢慢变小。
+        let meadow = Self.meadow(count: 3), watch = Watch()
         meadow.fill(Self.stock(count: 8))
         #expect(Self.sheep(meadow).count == 8)
-        #expect(Self.sheep(meadow).allSatisfy { $0.size == Meadow.size(of: 8, in: Self.size) })
+        watch.run(meadow, 4)
+        #expect(Self.sheep(meadow).count == 8)
+        #expect(Self.sheep(meadow).allSatisfy { abs($0.size / Meadow.size(of: 8, in: Self.size) - 1) < 0.01 })
     }
 
     // MARK: 花掉、放回

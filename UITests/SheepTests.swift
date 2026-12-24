@@ -42,6 +42,11 @@ final class SheepTests: XCTestCase {
         add(shot)
     }
 
+    func testTryingCountsBringsSheepAndSendsThemAway() {
+        launch()
+        tryCounts(app)
+    }
+
     func testTappingASheepSpendsItAndTheGrassDoesNothing() {
         launch()
         snapshot("sheep-today")

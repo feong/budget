@@ -141,7 +141,7 @@ static float quietAt(float2 at, constant Field &f) {
     page.x -= floor(page.x / f.size.x) * f.size.x;
     float today = 1 - smoothstep(0.0f, 46.0f, away(page, f.words));
     float2 low = float2(at.x + (f.fold < 0 ? f.aside * f.size.x : 0), page.y - (f.fold < 0 ? f.size.y : 0));
-    float store = max(smoothstep(0.0f, 70.0f, away(low, f.clear)), f.fold < 0 ? smoothstep(-34.0f, 6.0f, low.x - f.size.x) : f.aside);
+    float store = max(smoothstep(0.0f, 70.0f, away(low, f.clear)), f.fold < 0 ? smoothstep(-34.0f, 6.0f, low.x - f.size.x) : saturate(f.aside));
     float down = f.fold < 0 ? smoothstep(-40.0f, 60.0f, low.y) : f.fold;
     return mix(today, store, down);
 }

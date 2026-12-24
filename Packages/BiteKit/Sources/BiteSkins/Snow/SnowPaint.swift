@@ -346,6 +346,8 @@ import simd
             }
             encoder.endEncoding()
             buffer.commit()
+            // 等网真的翻好，见 `Easel.grain`。
+            buffer.waitUntilCompleted()
             (corners, self.faces, count) = (net, index, faces.count)
         }
     }

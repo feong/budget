@@ -372,10 +372,13 @@ import Testing
 
     @Test func fewerPortionsMeanBiggerFish() {
         #expect((3..<10).allSatisfy { Lagoon.length(of: $0, in: Self.size) > Lagoon.length(of: $0 + 1, in: Self.size) })
-        let lagoon = Self.lagoon(count: 3)
+        // 正看着的时候改份数，多的几条从底下浮上来，原来的慢慢变小。
+        let lagoon = Self.lagoon(count: 3), watch = Watch()
         lagoon.fill(Self.stock(count: 8))
+        #expect(Self.here(lagoon).count == 3)
+        watch.run(lagoon, 4)
         #expect(Self.here(lagoon).count == 8)
-        #expect(Self.here(lagoon).allSatisfy { $0.length == Lagoon.length(of: 8, in: Self.size) })
+        #expect(Self.here(lagoon).allSatisfy { abs($0.length / Lagoon.length(of: 8, in: Self.size) - 1) < 0.01 })
     }
 
     /// 着色器编译得过，几遍都画得出来：水底是浅的，鱼在那里就不是水的颜色。

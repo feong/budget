@@ -135,6 +135,11 @@ class WildCase: XCTestCase {
         expect("8 份，¥168")
     }
 
+    func tryingCounts() {
+        launch()
+        tryCounts(app)
+    }
+
     /// 不加 `-calm`：一直在动。隔一会儿看一眼，总和刚才不一样。
     func neverStill() throws {
         launch(calm: false)
@@ -164,6 +169,63 @@ class WildCase: XCTestCase {
     }
 }
 
+/// 设置里的「分成几份」那一页也是活的：正在试的几只待在上半截，不压着标题和按钮；点别的份数，多的来、少的走。没存就回去，今天的还是原来几份；
+/// 存了，今天的跟着变。五种没有容器的皮肤都走这一遍（要 `-calm 1`），从今天的画面开始，停在今天的画面上，剩 4 份。
+/// `under`：锦鲤在水底下，可以从标题、返回底下过（变淡），`-calm 1` 又让它停在刚浮上来的地方，不查压没压着。
+@MainActor
+func tryCounts(_ app: XCUIApplication, under: Bool = false, line: UInt = #line) {
+    let board = app.descendants(matching: .any)["board"], before = board.value as? String
+    func one(_ slot: Int) -> XCUIElement { app.descendants(matching: .any)["animal-\(slot)"] }
+    /// 正好有这么多只，一只不多，一只不少。先看一眼，不对才等：等一次少说一秒，十只都等太慢。
+    func expect(_ count: Int, _ message: String) {
+        for slot in 0..<count where !one(slot).exists { XCTAssertTrue(one(slot).waitForExistence(timeout: 6), "\(message)：第 \(slot) 只没来", line: line) }
+        for slot in count..<10 where one(slot).exists { XCTAssertTrue(one(slot).waitForNonExistence(timeout: 6), "\(message)：第 \(slot) 只没走", line: line) }
+    }
+    func open() {
+        app.descendants(matching: .any)["store"].tap()
+        XCTAssertTrue(app.buttons["settings"].comesUp(), line: line)
+        app.buttons["settings"].tap()
+        XCTAssertTrue(app.buttons["settings-count"].comesUp(), line: line)
+        app.buttons["settings-count"].tap()
+        XCTAssertTrue(app.buttons["count-9"].comesUp(), line: line)
+    }
+    func close() {
+        XCTAssertTrue(app.buttons["settings-close"].comesUp(), line: line)
+        app.buttons["settings-close"].tap()
+        XCTAssertTrue(app.buttons["store-close"].comesUp(), line: line)
+        app.buttons["store-close"].tap()
+        XCTAssertTrue(board.comesUp(), line: line)
+    }
+
+    open()
+    expect(9, "一进来是现在的份数")
+    app.buttons["count-3"].tap()
+    expect(3, "9 份改成 3 份")
+    app.buttons["count-10"].tap()
+    expect(10, "3 份改成 10 份")
+    // 连着点几下，停在最后点的那种。
+    for count in [5, 8, 4, 6] { app.buttons["count-\(count)"].tap() }
+    expect(6, "连着点，停在 6 份")
+    Thread.sleep(forTimeInterval: 2)
+    let title = app.staticTexts["每天分成几份？"].frame, summary = app.staticTexts["summary"].frame, back = app.buttons["setup-back"].frame, width = app.frame.width
+    for slot in 0..<6 {
+        let frame = one(slot).frame, middle = CGPoint(x: frame.midX, y: frame.midY)
+        XCTAssertTrue(middle.x > 0 && middle.x < width && middle.y > 40 && middle.y < summary.minY, "第 \(slot) 只在 \(middle)", line: line)
+        XCTAssertFalse(!under && [title, back].contains { $0.contains(middle) }, "第 \(slot) 只压着标题或者返回", line: line)
+    }
+    app.buttons["setup-back"].tap()
+    close()
+    XCTAssertEqual(board.value as? String, before, "没存，今天的不变", line: line)
+    expect(9, "没存，今天的还是 9 份")
+
+    open()
+    app.buttons["count-4"].tap()
+    app.buttons["next"].tap()
+    close()
+    XCTAssertTrue((board.value as? String)?.hasPrefix("4 份") == true, "\(board.value ?? "")", line: line)
+    expect(4, "存了，今天的跟着变")
+}
+
 /// 热气球：花掉的点着火升出画面。还没轮到的那天底下是云海。
 @MainActor
 final class BalloonTests: WildCase {
@@ -173,6 +235,7 @@ final class BalloonTests: WildCase {
     func testTomorrowsBalloonsWaitForTheirTurn() { tomorrow() }
     func testSavingEarlyLandsTheRestAndUndoBringsThemBack() { savingEarly() }
     func testTheSkyNeverStandsStill() throws { try neverStill() }
+    func testTryingCountsBringsBalloonsAndSendsThemAway() { tryingCounts() }
 }
 
 /// 企鹅：花掉的趴下来滑出画面。还没轮到的那天站着睡，头上落着雪。
@@ -184,6 +247,7 @@ final class PenguinTests: WildCase {
     func testTomorrowsPenguinsWaitForTheirTurn() { tomorrow() }
     func testSavingEarlySendsTheRestAwayAndUndoBringsThemBack() { savingEarly() }
     func testTheSnowNeverStandsStill() throws { try neverStill() }
+    func testTryingCountsBringsPenguinsAndSendsThemAway() { tryingCounts() }
 }
 
 /// 水母：花掉的往上一蹿游出画面。还没轮到的那天没亮。
@@ -195,4 +259,5 @@ final class JellyfishTests: WildCase {
     func testTomorrowsJellyfishWaitForTheirTurn() { tomorrow() }
     func testSavingEarlySinksTheRestAndUndoBringsThemBack() { savingEarly() }
     func testTheSeaNeverStandsStill() throws { try neverStill() }
+    func testTryingCountsBringsJellyfishAndSendsThemAway() { tryingCounts() }
 }

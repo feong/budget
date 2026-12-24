@@ -48,6 +48,7 @@ struct WildScene: View {
 
         func updateUIView(_ view: WildView, context: Context) {
             view.fadesToday = wild.picking
+            view.trying = wild.stock.pages.contains { $0.day == Wild.trial }
             view.night = context.environment.colorScheme == .dark ? 1 : 0
             wild.place.hush(context.environment.accessibilityReduceMotion)
             wild.place.lens.along = along
@@ -72,6 +73,8 @@ final class WildView: UIView {
     private var paint: ((MTLTexture) -> MTLCommandBuffer?)?
     private var link: CADisplayLink?
     var fadesToday = false
+    /// 设置里「分成几份」那一页开着，上面也有动物。
+    var trying = false
     /// 要变成白天（0）还是夜里（1），慢慢变过去。
     var night = 0.0
     private var clock: Double?
@@ -182,7 +185,8 @@ final class WildView: UIView {
     /// 镜头这会儿在哪。左右看着哪天由 SwiftUI 那边给，别的几条线自己读。
     private func lens() -> Wild.Lens {
         var lens = place.lens
-        let calm = place.still && !tracks.rise.riding && !tracks.side.riding
+        // 那一页上的动物也要跟着手指走。
+        let calm = place.still && !tracks.rise.riding && !tracks.side.riding && !(trying && tracks.deep.riding)
         lens.rise = Double(tracks.rise.at)
         lens.aside = Double(tracks.side.at + tracks.deep.at + (fadesToday ? 0 : tracks.stage.at))
         lens.flat = calm

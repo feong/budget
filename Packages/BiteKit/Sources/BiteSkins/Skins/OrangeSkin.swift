@@ -70,6 +70,8 @@ struct OrangeSkin: Skin {
               opening: .lift(Exit(offset: CGSize(width: 170, height: -250), turn: .degrees(16), scale: 1.1)))
     }
 
+    func turn(_ index: Int, of count: Int) -> Angle? { .radians(middle(index, count)) }
+
     func lift(_ index: Int, of count: Int) -> CGSize {
         let angle = middle(index, count)
         return CGSize(width: cos(angle) * 11, height: sin(angle) * 11)

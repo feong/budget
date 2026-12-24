@@ -15,6 +15,8 @@ struct DayBoard: View, Equatable {
     var spendable: Bool
     /// 还没有正式的分法时，先按这个画。
     var draft: Plan?
+    /// 第一次设置还没走完，份数、皮肤都还在试。
+    var settling = false
     /// 盖着（整个的橘子、合上的皮夹……）：还没轮到这一天，或者轮到了、镜头还没过来。变成 false 时打开。
     /// 只管样子：正看着的那天要是还盖着（刚移过来，还没来得及打开），照样能花，一花就打开。
     var closed = false
@@ -51,7 +53,7 @@ struct DayBoard: View, Equatable {
     /// 画布每次重算都会给一套新的回调，样子没变就不用跟着重算。账本变了它自己会知道。
     nonisolated static func == (a: DayBoard, b: DayBoard) -> Bool {
         a.skin.id == b.skin.id && a.day == b.day && a.side == b.side && a.lane == b.lane && a.active == b.active
-            && a.spendable == b.spendable && a.draft == b.draft && a.closed == b.closed && a.stow == b.stow && a.wild === b.wild
+            && a.spendable == b.spendable && a.draft == b.draft && a.settling == b.settling && a.closed == b.closed && a.stow == b.stow && a.wild === b.wild
             && a.holds == b.holds
     }
 
@@ -87,14 +89,29 @@ struct DayBoard: View, Equatable {
 
     private func board(count: Int, gone: Set<Int>) -> some View {
         ZStack {
-            Board(skin: skin, count: count, spent: gone, held: pushedIn ? [] : Set(held), size: side, closed: closed, stow: stow,
-                  bare: wild != nil)
-                // 份数变了就整块换掉，不让每一瓣各自变形。旧的等新的盖上来再退，中间不会变淡。
-                .id(count)
-                .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2)),
-                                        removal: .opacity.animation(.easeOut(duration: 0.12).delay(0.16))))
+            if settling {
+                // 试份数：几份跟着挪、飞进来、飞走；换一种样子试，整块淡过去。没有容器的在整块屏幕里，这里什么都不画。
+                ZStack {
+                    if wild == nil { TrialBoard(skin: skin, count: count, size: side).id(skin.id).transition(Self.swap) }
+                }
+                // 设置好了，换成平时的那块：停着时两块一模一样，直接换，看不出来。
+                .transition(.identity)
+            } else {
+                ZStack {
+                    Board(skin: skin, count: count, spent: gone, held: pushedIn ? [] : Set(held), size: side, closed: closed, stow: stow,
+                          bare: wild != nil)
+                        // 份数变了就整块换掉，不让每一瓣各自变形。
+                        .id(count)
+                        .transition(Self.swap)
+                }
+                .transition(.identity)
+            }
         }
     }
+
+    /// 整块换掉：旧的等新的盖上来再退，中间不会变淡。
+    private static let swap = AnyTransition.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2)),
+                                                       removal: .opacity.animation(.easeOut(duration: 0.12).delay(0.16)))
 
     private func reading(left: Int) -> Text {
         let ledger = budget.ledger

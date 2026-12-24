@@ -16,8 +16,9 @@ protocol Dweller {
     /// 想去哪；花掉以前待在哪，放回来时回到这里。
     var goal: SIMD2<Double> { get set }
     var den: SIMD2<Double> { get set }
-    /// 画多大，点。
+    /// 这会儿画多大；在它住的那一页上该多大，点。
     var size: Double { get set }
+    var whole: Double { get set }
     /// 有多实。花掉了是 0。
     var seen: Double { get set }
     /// 看得见的正中。
@@ -90,16 +91,28 @@ struct Roster<One: Dweller> {
     var roster: Roster<One> { get set }
     /// 存放处里最多画几只。装满了再存下的照样过去，只是不再多。
     static var capacity: Int { get }
+    /// 一天 `count` 只时一只多大，按 402 × 874 的屏幕量：少的画得大。同一天的几只还各有大小。
+    static func size(of count: Int) -> Double
 
     /// 刚打开时那天的几只：在哪、多大、长什么样。同一天每次都一样。
     func brood(_ count: Int, on day: Day) -> [One]
     /// 存放处里再添一只，一共要有 `total` 只。
     func another(among total: Int) -> One
 
+    /// 在 `home` 那一页上能到哪里；待在 `bars` 这几块里的话，就压着字、压在按钮底下了。`first`：刚摆出来时，见 `blocks`。
+    func room(_ size: Double, on home: Wild.Home) -> CGRect
+    func bars(_ size: Double, on home: Wild.Home, first: Bool) -> [CGRect]
+    /// 两只隔开几个「刚好挨着」。
+    static func gap(_ at: SIMD2<Double>, _ size: Double, _ mate: SIMD2<Double>, _ other: Double) -> Double
+
     /// 花掉的这只离开画面。
     func leave(_ index: Int)
     /// 放回来，自己回 `den`。`gone` 是已经走没影了，得从走掉的那边回来；不然是还在画面里就掉头。
     func comeBack(_ index: Int, gone: Bool)
+    /// 份数加了，新来的一只。待在哪（`den`）挑好了，接着就从外面来（`comeBack`）：从哪边来、长什么样，在这里定。
+    func enter(_ index: Int)
+    /// 份数变了，留下的这只：大小变了，别的也有来有走，重新挑个地方去。
+    func stay(_ index: Int)
     /// 动身去它现在住的那一页，`at` 已经换成那一页的坐标。`spot` 是那天刚打开时它该在的样子，去存放处的没有。
     func setOut(_ index: Int, to spot: One?)
     /// 还没轮到，睡下。`now` 是已经睡着的样子，不用演。
@@ -257,10 +270,20 @@ extension Colony {
     private func fill(_ page: Wild.Stock.Page, before: Wild.Stock.Page?, fresh: Bool) {
         let home = Wild.Home.day(page.day), seen = sees(home)
         if roster.dusk[page.day] == nil || !seen { roster.dusk[page.day] = page.closed ? 1 : 0 }
-        // 份数变了，那天整个换掉；已经存下的就当成存放处里的。
+        /// 份数变了，正看着：多出来的一只接一只走掉，不够的一只接一只过来。
+        var moving = false
+        /// 减弱动态效果时：原来的几只淡掉，新的几只淡入。
+        var fresher = false
         if let before, before.count != page.count {
-            roster.ones.removeAll { $0.home == home }
-            for index in ones.indices where ones[index].tag?.day == page.day { roster.ones[index].tag = nil }
+            let watched = !fresh && seen && ![before, page].contains { $0.closed || $0.stowed }
+            (moving, fresher) = (watched && !still, watched && still)
+            if moving {
+                thin(home, from: before.count, to: page.count)
+            } else {
+                // 那天整个换掉；已经存下的就当成存放处里的。
+                if fresher { vanish(home) } else { roster.ones.removeAll { $0.home == home } }
+                for index in ones.indices where ones[index].tag?.day == page.day { roster.ones[index].tag = nil }
+            }
         }
         // 存放处里有几只其实早就花掉了（引导练完，换回真的账）：拿掉，下面重新当成花掉的。
         roster.ones.removeAll { one in one.home == .store && one.tag.map { $0.day == page.day && page.gone.contains($0.slot) } == true }
@@ -285,9 +308,13 @@ extension Colony {
                 if page.stowed && !spent { continue }
                 var one = spot(slot)
                 (one.home, one.tag) = (home, tag)
-                if spent { (one.act, one.seen) = (.gone, 0) }
+                if spent { (one.act, one.seen) = (.gone, 0) } else if fresher { one.seen = 0 }
                 roster.ones.append(one)
                 if page.closed { doze(ones.count - 1, now: true) }
+                if moving, !spent {
+                    come(ones.count - 1, order: order)
+                    order += 1
+                }
                 continue
             }
             if spent {
@@ -306,6 +333,12 @@ extension Colony {
                 order += 1
             } else if ones[index].home == .store {
                 send(index, to: home, after: 0.07 * Double(order), as: spot(slot))
+                order += 1
+            } else if ones[index].act == .leave, ones[index].age < 0 {
+                // 还排着队没走：不走了。
+                (roster.ones[index].act, roster.ones[index].age) = (.roam, 0)
+            } else if moving, ones[index].act == .gone {
+                come(index, order: order)
                 order += 1
             } else if !ones[index].alive {
                 let gone = ones[index].act == .gone
@@ -329,6 +362,64 @@ extension Colony {
         }
     }
 
+    /// 份数从 `old` 变成 `count`：留下的慢慢变大、变小，多出来的排着队一只接一只走掉。
+    private func thin(_ home: Wild.Home, from old: Int, to count: Int) {
+        // 早就走没影了的，还等在外面没进来的，不用演。
+        roster.ones.removeAll { one in
+            guard one.home == home, let slot = one.tag?.slot, slot >= count else { return false }
+            return one.act == .gone || one.act == .back && one.age < 0
+        }
+        var order = 0
+        for index in ones.indices where ones[index].home == home {
+            roster.ones[index].whole *= Self.size(of: count) / Self.size(of: old)
+            guard ones[index].alive, let slot = ones[index].tag?.slot else { continue }
+            guard slot >= count else {
+                if ones[index].act == .roam { stay(index) }
+                continue
+            }
+            (roster.ones[index].act, roster.ones[index].age) = (.leave, -Tempo.step * Double(1 + 3 * order))
+            order += 1
+        }
+    }
+
+    /// 份数变了，留下的慢慢变大、变小。原来挨着边的，一边变大一边往里让，不伸出画面。
+    func grow(_ one: inout One) {
+        guard one.home != .store, one.act == .roam || one.act == .back, one.size != one.whole else { return }
+        let left = (one.whole - one.size) * (1 - Tempo.step / 0.30)
+        one.size = abs(left) < 0.002 * one.whole ? one.whole : one.whole - left
+        guard one.act == .roam else { return }
+        let room = room(one.size, on: one.home), inside = SIMD2(min(max(one.at.x, Double(room.minX)), Double(room.maxX)), min(max(one.at.y, Double(room.minY)), Double(room.maxY)))
+        one.at += (inside - one.at) * (Tempo.step / 0.15)
+    }
+
+    /// 不要了的几只，在原处淡掉（`fadeStill`），淡完就没了。
+    private func vanish(_ home: Wild.Home) {
+        for index in ones.indices where ones[index].home == home {
+            (roster.ones[index].tag, roster.ones[index].act) = (nil, .gone)
+            (roster.ones[index].den, roster.ones[index].whole) = (ones[index].at, ones[index].size)
+        }
+    }
+
+    /// 份数加了，第 `order` 只从外面来：挑一处空地方，离别的、和它们要去的地方都远。
+    private func come(_ index: Int, order: Int) {
+        let one = ones[index], room = room(one.whole, on: one.home), bars = bars(one.whole, on: one.home, first: true)
+        let mates = ones.indices.filter { $0 != index && ones[$0].home == one.home && ones[$0].alive }.map { ones[$0] }
+        var best = SIMD2(Double(room.midX), Double(room.midY)), most = -Double.infinity
+        for _ in 0..<60 {
+            let spot = SIMD2(roster.dice.between(room.minX, room.maxX), roster.dice.between(room.minY, room.maxY))
+            var near = 3.0
+            for mate in mates {
+                near = min(near, Self.gap(spot, one.whole, mate.act == .back ? mate.den : mate.at, mate.whole), 1.2 * Self.gap(spot, one.whole, mate.goal, mate.whole))
+            }
+            if bars.contains(where: { $0.contains(CGPoint(x: spot.x, y: spot.y)) }) { near *= 0.02 }
+            if near > most { (best, most) = (spot, near) }
+        }
+        (roster.ones[index].den, roster.ones[index].goal, roster.ones[index].seen) = (best, best, 1)
+        (roster.ones[index].act, roster.ones[index].age) = (.back, -0.08 * Double(order))
+        enter(index)
+        comeBack(index, gone: true)
+    }
+
     /// 换一页住：屏幕上看着的位置不变，换成那一页的坐标，再自己过去。
     private func send(_ index: Int, to home: Wild.Home, after wait: Double, as spot: One?) {
         let from = origin(ones[index].home), to = origin(home), seen = sees(ones[index].home)
@@ -347,7 +438,10 @@ extension Colony {
     func hush(_ on: Bool) {
         guard on != still else { return }
         roster.still = on
-        if on { settle() }
+        guard !on else { return settle() }
+        // 正淡掉的，不等了。
+        roster.ones.removeAll { $0.act == .gone && $0.tag == nil }
+        for index in ones.indices where ones[index].act == .gone { roster.ones[index].seen = 0 }
     }
 
     /// 都停在该在的样子上：走掉的淡出（`fadeStill`），正往别处去的直接到了。
@@ -435,6 +529,11 @@ extension Colony {
             let seen = Set(ones.map(\.home)).filter(sees)
             for index in ones.indices where ones[index].act != .gone && (seen.contains(ones[index].home) || ones[index].act != .roam) {
                 roster.ones[index].age += Tempo.step
+                if ones[index].act == .leave, (0..<Tempo.step).contains(ones[index].age) {
+                    // 排着队走的，轮到它了。
+                    roster.ones[index].den = ones[index].at
+                    leave(index)
+                }
                 step(index)
             }
         }
@@ -450,13 +549,14 @@ extension Colony {
             let want: Double = ones[index].act == .gone ? 0 : 1, seen = ones[index].seen + (want - ones[index].seen) * min(elapsed / 0.12, 1)
             roster.ones[index].seen = abs(want - seen) < 0.01 ? want : seen
         }
+        roster.ones.removeAll { $0.act == .gone && $0.tag == nil && $0.seen == 0 }
     }
 
     // MARK: 给画的那边
 
     /// 镜头左右的两天各有多黑，从左边那天往右边那天走了几成，左边那天的左边在屏幕上哪里。
     var horizon: (dusk: SIMD2<Float>, turned: Double, first: Double) {
-        let first = lens.along.rounded(.down), known = roster.dusk.keys.sorted()
+        let first = lens.along.rounded(.down), known = roster.dusk.keys.filter { $0 != Wild.trial }.sorted()
         // 往前往后没摆出来的日子，和挨着的那天一样黑。
         func dark(_ number: Int) -> Float {
             guard let low = known.first, let last = known.last else { return 0 }
@@ -465,11 +565,11 @@ extension Colony {
         return (SIMD2(dark(Int(first)), dark(Int(first) + 1)), lens.along - first, (first - lens.along - (lens.flat ? 0 : lens.aside)) * Double(roster.layout?.size.width ?? 0))
     }
 
-    /// 今天那一页上的字和按钮，要绕开的。`first`：刚摆出来时连过一会儿才有按钮的地方也空着。还没轮到的那天它们一直待在原处，
+    /// 那一页上的字和按钮，要绕开的。`first`：刚摆出来时连过一会儿才有按钮的地方也空着。还没轮到的那天它们一直待在原处，
     /// 翻过去时左上角多出一个「今天」，不能正好盖着一只。
-    func blocks(first: Bool = false) -> [CGRect] {
-        guard let layout = roster.layout else { return [] }
-        return [layout.words] + layout.signs + (first ? layout.later + layout.plain : [])
+    func blocks(on home: Wild.Home, first: Bool) -> [CGRect] {
+        guard let page = roster.layout?.on(home) else { return [] }
+        return [page.words] + page.signs + (first ? page.later + page.plain : [])
     }
 
     /// 底下那片地方跟着镜头走了多远，点。

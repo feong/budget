@@ -29,11 +29,11 @@ import simd
         var made: [Int: Balloon] = [:]
         // 大的先挑地方，小的好见缝插针。
         for slot in sizes.indices.sorted(by: { sizes[$0] > sizes[$1] }) {
-            let size = sizes[slot], room = room(size), bars = bars(size, first: true)
+            let size = sizes[slot], room = room(size, on: .day(day)), bars = bars(size, on: .day(day), first: true)
             var best = SIMD2(Double(room.midX), Double(room.midY)), most = -Double.infinity
             for _ in 0..<90 {
                 let spot = SIMD2(dice.between(room.minX, room.maxX), dice.between(room.minY, room.maxY))
-                var near = min(made.values.map { simd_length(Balloon.gap(spot, size, $0.at, $0.size)) }.min() ?? 9, 2.2)
+                var near = min(made.values.map { Self.gap(spot, size, $0.at, $0.size) }.min() ?? 9, 2.2)
                 if bars.contains(where: { $0.contains(CGPoint(x: spot.x, y: spot.y)) }) { near *= 0.02 }
                 if near > most { (best, most) = (spot, near) }
             }
@@ -77,15 +77,25 @@ import simd
     }
 
     func comeBack(_ index: Int, gone: Bool) {
-        let spot = settled(ones[index].den, size: ones[index].whole)
+        let spot = settled(ones[index].den, size: ones[index].whole, on: ones[index].home)
         roster.ones[index].den = spot
-        roster.ones[index].size = ones[index].whole
         guard gone else { return }
         // 从上面落回来。
+        roster.ones[index].size = ones[index].whole
         roster.ones[index].at = SIMD2(spot.x + roster.dice.between(-26, 26), -(Balloon.foot + 0.2) * ones[index].size) - SIMD2(0, origin(ones[index].home).y)
         roster.ones[index].speed = SIMD2(0, 320)
         (roster.ones[index].sway, roster.ones[index].swing, roster.ones[index].fire, roster.ones[index].burn) = (0, 0, 0, 0)
     }
+
+    /// 新来的花样不和天上的重。
+    func enter(_ index: Int) {
+        let used = Set(ones.indices.filter { $0 != index && ones[$0].home == ones[index].home && ones[$0].act != .gone }.map { ones[$0].look })
+        let free = (0..<Livery.count).filter { !used.contains($0) }
+        guard used.contains(ones[index].look), !free.isEmpty else { return }
+        roster.ones[index].look = free[Int(roster.dice.next() * Double(free.count))]
+    }
+
+    func stay(_ index: Int) { roster.ones[index].left = 0 }
 
     func setOut(_ index: Int, to spot: Balloon?) {
         var one = ones[index]
@@ -170,24 +180,26 @@ import simd
     // MARK: 哪里能待
 
     /// 球伞正中能到的地方：左右整只都在画面里；上面让开刘海；下面吊篮不垂到字下面去，屏幕底下那一截留给露出来的几个伞顶。
-    /// 第一次设置时下半截是按钮，只到板子底边。
-    private func room(_ size: Double) -> CGRect {
+    /// 第一次设置、试份数时下半截是按钮，只到板子底边。
+    func room(_ size: Double, on home: Wild.Home) -> CGRect {
         guard let layout = roster.layout else { return .zero }
-        let top = Double(layout.roof) + 1.04 * size + 2, low = Double(layout.floor < layout.size.height ? layout.floor : layout.words.maxY + 12)
+        let page = layout.on(home), top = Double(page.roof) + 1.04 * size + 2, low = Double(page.floor < layout.size.height ? page.floor : page.words.maxY + 12)
         return CGRect(x: size + 5, y: top, width: max(Double(layout.size.width) - 2 * size - 10, 40), height: max(low - Balloon.foot * size - top, 40))
     }
 
-    /// 球伞正中在这几块里的话，伞、吊篮就压着字、压在按钮底下了。`first`：刚摆出来时，见 `blocks`。
-    private func bars(_ size: Double, first: Bool = false) -> [CGRect] {
-        blocks(first: first).map { block in
+    /// 球伞正中在这几块里的话，伞、吊篮就压着字、压在按钮底下了。
+    func bars(_ size: Double, on home: Wild.Home, first: Bool = false) -> [CGRect] {
+        blocks(on: home, first: first).map { block in
             CGRect(x: Double(block.minX) - 0.98 * size, y: Double(block.minY) - Balloon.foot * size - 3,
                    width: Double(block.width) + 1.96 * size, height: Double(block.height) + (Balloon.foot + 0.98) * size + 6)
         }
     }
 
+    static func gap(_ at: SIMD2<Double>, _ size: Double, _ mate: SIMD2<Double>, _ other: Double) -> Double { simd_length(Balloon.gap(at, size, mate, other)) }
+
     /// 离 `spot` 最近的空地方。
-    private func settled(_ spot: SIMD2<Double>, size: Double) -> SIMD2<Double> {
-        let room = room(size), bars = bars(size)
+    private func settled(_ spot: SIMD2<Double>, size: Double, on home: Wild.Home) -> SIMD2<Double> {
+        let room = room(size, on: home), bars = bars(size, on: home)
         func clear(_ at: SIMD2<Double>) -> Bool { !bars.contains { $0.contains(CGPoint(x: at.x, y: at.y)) } }
         let inside = SIMD2(min(max(spot.x, Double(room.minX)), Double(room.maxX)), min(max(spot.y, Double(room.minY)), Double(room.maxY)))
         if clear(inside) { return inside }
@@ -201,7 +213,7 @@ import simd
 
     /// 接着往哪儿飘：随便挑几处，取离别的球最远的。路上要穿过字、按钮的不去。
     private func spot(for index: Int, _ one: Balloon) -> SIMD2<Double> {
-        let room = room(one.size), bars = bars(one.size).filter { !$0.contains(CGPoint(x: one.at.x, y: one.at.y)) }
+        let room = room(one.size, on: one.home), bars = bars(one.size, on: one.home).filter { !$0.contains(CGPoint(x: one.at.x, y: one.at.y)) }
         var best = one.at, most = -Double.infinity, tries = 0
         for _ in 0..<60 where tries < 7 {
             let spot = SIMD2(roster.dice.between(room.minX, room.maxX), roster.dice.between(room.minY, room.maxY))
@@ -209,7 +221,7 @@ import simd
             tries += 1
             var near = min(simd_distance(one.at, spot) / (2.4 * one.size), 2)
             for other in ones.indices where other != index && ones[other].home == one.home && ones[other].alive {
-                near = min(near, simd_length(Balloon.gap(spot, one.size, ones[other].at, ones[other].size)), 1.2 * simd_length(Balloon.gap(spot, one.size, ones[other].goal, ones[other].size)))
+                near = min(near, Self.gap(spot, one.size, ones[other].at, ones[other].size), 1.2 * Self.gap(spot, one.size, ones[other].goal, ones[other].size))
             }
             if near > most { (best, most) = (spot, near) }
         }
@@ -282,12 +294,15 @@ import simd
         let h = Tempo.step
         var one = ones[index]
         defer { roster.ones[index] = one }
-        guard one.age >= 0 else { return }
+        // 排着队等着走的，还和平时一样飘着。
+        guard one.age >= 0 || one.act == .leave else { return }
         one.pause -= h
         one.left -= h
+        grow(&one)
         switch one.act {
         case .gone: return
         case .roam: one.home == .store ? tether(&one) : drift(index, &one)
+        case .leave where one.age < 0: drift(index, &one)
         case .leave:
             // 坠一下，再越升越快。
             if one.age < 0.28 {
@@ -355,10 +370,10 @@ import simd
             let away = one.goal - one.at, far = simd_length(away)
             want += away / max(far, 1) * one.cruise * min(far / 26, 1)
             want += elbow(index, one)
-            let room = room(one.size), bars = bars(one.size), here = CGPoint(x: one.at.x, y: one.at.y)
+            let room = room(one.size, on: one.home), bars = bars(one.size, on: one.home), here = CGPoint(x: one.at.x, y: one.at.y)
             if bars.contains(where: { $0.contains(here) }) {
                 // 按钮刚出来，正挡在它底下：让到最近的空地方。
-                let out = settled(one.at, size: one.size) - one.at, far = simd_length(out)
+                let out = settled(one.at, size: one.size, on: one.home) - one.at, far = simd_length(out)
                 want = out / max(far, 0.5) * min(70, 24 + 2 * far)
                 slack = 0.35
                 if far > 24 { (one.goal, one.left) = (one.at + out * 1.1, 4) }
@@ -459,7 +474,7 @@ import simd
             return basket
         }
         let sides = horizon
-        if let layout = roster.layout, layout.floor >= layout.size.height {
+        if let layout = roster.layout, layout.daily.floor >= layout.size.height {
             // 往上拖一点就淡掉：它们只是个路标，真的都在底下。
             let shown = fade * (lens.flat ? 1 - lens.rise : 1 - eased((lens.rise - 0.03) / 0.19))
             for page in 0..<2 where shown > 0.004 {

@@ -53,6 +53,8 @@ public protocol Skin: Sendable {
     func lift(_ index: Int, of count: Int) -> CGSize
     /// 花掉时往哪里走，放回时照原路退回来。
     func exit(_ index: Int, of count: Int) -> Exit
+    /// 围着中心（`hub`）一份挨一份转一圈的（橘子、花），这一份朝哪边：份数变了，留下的转过去，像合上、打开一把扇子（`TrialBoard`）。别的是 nil，直着挪过去。
+    func turn(_ index: Int, of count: Int) -> Angle?
 }
 
 public extension Skin {
@@ -78,6 +80,7 @@ public extension Skin {
     var feel: Feel { Feel() }
     var shade: Shade { Shade(offset: CGVector(dx: 0.055, dy: 0.1), blur: 8, strength: 0.3) }
     func lift(_ index: Int, of count: Int) -> CGSize { CGSize(width: 0, height: -7) }
+    func turn(_ index: Int, of count: Int) -> Angle? { nil }
 
     /// 单独一份有八个样子，存放处里轮着用，堆在一起才不会个个一样。`variant` 随便给，`dim` 是暗几档。
     /// `part` 是整张照片，还是只要东西本身、只要影子（罐子里分开画）。

@@ -85,6 +85,8 @@ struct FlowerSkin: Skin {
               opening: .bloom(center: center, core: Photo(Cell("flower-core"), of: CGRect(around: center, width: 220, height: 220), left: 10, top: 10, right: 10, bottom: 10)))
     }
 
+    func turn(_ index: Int, of count: Int) -> Angle? { .radians(middle(index, count)) }
+
     func lift(_ index: Int, of count: Int) -> CGSize {
         let angle = middle(index, count)
         return CGSize(width: cos(angle) * 10, height: sin(angle) * 10 - 3)

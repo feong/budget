@@ -58,6 +58,8 @@ package enum Easel {
         blit.generateMipmaps(for: sheet)
         blit.endEncoding()
         buffer.commit()
+        // 等它真的画好（在后台，几毫秒）：画的那一头是另一条队列，不会等这边，机器忙时第一帧会用到半成品。
+        buffer.waitUntilCompleted()
         return sheet
     }
 
@@ -79,12 +81,13 @@ package enum Easel {
         return album
     }
 
-    /// 算好缩小的几级：画得比拍的时候小时才不会一粒一粒地闪。
+    /// 算好缩小的几级：画得比拍的时候小时才不会一粒一粒地闪。算完了才回来，见 `grain`。
     static func shrink(_ albums: [MTLTexture], _ device: MTLDevice) -> Bool {
         guard let queue = device.makeCommandQueue(), let buffer = queue.makeCommandBuffer(), let blit = buffer.makeBlitCommandEncoder() else { return false }
         for album in albums { blit.generateMipmaps(for: album) }
         blit.endEncoding()
         buffer.commit()
+        buffer.waitUntilCompleted()
         return true
     }
 

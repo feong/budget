@@ -6,9 +6,9 @@ import SwiftUI
 /// 从设置里进来改的时候也用它：先填好现在的，只走要改的那几步，最后一步存下。
 struct SetupView: View {
     var skin: any Skin
-    /// 今天的份额板底边在哪里。最后一步的按钮排在它下面，板本身由画布来画。
+    /// 份额板底边在哪里。挑几份、挑样子的按钮排在它下面，板本身由画布来画。
     var boardBottom: CGFloat
-    /// 正在试的分法，走到"分成几份"才有。
+    /// 正在试的分法，走到"分成几份"才有。从设置里进来的，点过一种才有。
     @Binding var draft: Plan?
     /// 正在试的皮肤。今天的画面跟着它换，点"开始"时才记进账本。
     @Binding var skinDraft: SkinChoice?
@@ -247,58 +247,88 @@ struct SetupView: View {
 
     // MARK: 每天分成几份
 
+    /// 自己画一块小的板子。
+    private var small: Bool { editing != nil && skin.wild == nil }
+
     private var countPicker: some View {
         ZStack(alignment: .top) {
-            title("setup.count.title").padding(.top, 56)
+            // 压在最上面：钞票抽出来、放进去时从它底下过。
+            title("setup.count.title").padding(.top, 56).zIndex(1)
             if let plan {
-                VStack(spacing: 14) {
-                    // 第一次设置时，上面画布里的今天就是预览。从设置里改时画布不在，自己画一块小的。
-                    if editing != nil {
-                        Board(skin: skin, count: count, spent: [], size: 180)
-                            .id(count)
-                            .transition(.opacity)
-                            .padding(.bottom, 8)
+                if small {
+                    VStack(spacing: 22) {
+                        TrialBoard(skin: skin, count: count, size: 180)
+                            .id(skin.id)
                             .accessibilityHidden(true)
+                        counts(plan, roomy: true)
                     }
-                    summary(plan)
-                    HStack(spacing: 2) {
-                        ForEach(Array(Plan.portionRange), id: \.self) { value in
-                            Button { withAnimation(Motion.portion) {
-                                count = value
-                                draft = self.plan
-                            } } label: {
-                                Text(value, format: .number)
-                                    .font(.system(size: 19, weight: .semibold, design: .rounded))
-                                    .foregroundStyle(count == value ? skin.palette.backdrop(scheme) : ink)
-                                    .frame(maxWidth: .infinity, minHeight: 46)
-                                    .background { Circle().fill(count == value ? ink : .clear) }
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.steady)
-                            .accessibilityLabel("setup.count.choice \(value)")
-                            .accessibilityAddTraits(count == value ? .isSelected : [])
-                            .accessibilityIdentifier("count-\(value)")
-                        }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 116)
+                } else {
+                    // 第一次设置时，上面画布里的今天就是预览。从设置里改时画布不在，自己画一块小的（`small`）；
+                    // 没有容器的（小羊、锦鲤……）照样是活的，就在这一页的上半截走来走去，由画布来画（`Wild.trial`）。
+                    // 小手机（iPhone SE 开了放大显示）上放不下，就都收紧一点，底下的按钮才不会掉出屏幕。
+                    ViewThatFits(in: .vertical) {
+                        counts(plan, roomy: true).padding(.top, 20)
+                        counts(plan, roomy: false).padding(.top, 10)
                     }
-                    .padding(.horizontal, 16)
-                    if editing != nil {
-                        effective
-                        next("settings.save", enabled: true) { save(plan) }
-                            .padding(.top, 6)
-                    } else {
-                        Text("setup.count.hint")
-                            .font(.footnote.weight(.medium))
-                            .opacity(0.45)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 32)
-                        next("setup.next", enabled: true) { go(to: .skin) }
-                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, boardBottom)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.top, editing == nil ? boardBottom + 20 : 116)
             }
         }
         .sensoryFeedback(.selection, trigger: count)
+        // 每种份数的照片在后台读好，点哪个都不卡；走开了只留用得着的。没有容器的不用照片。
+        .task(id: [skin.id.rawValue, "\(scheme)"]) {
+            guard skin.wild == nil else { return }
+            let skin = skin, scheme = scheme
+            await Task.detached(priority: .userInitiated) { Skins.loadTrial(skin, scheme: scheme) }.value
+        }
+        .onDisappear {
+            guard skin.wild == nil else { return }
+            // 画布上挨着今天的几天正用着的也留下（和 `CanvasView.counts` 一样），不然回去时又要现读。
+            let ledger = budget.ledger, today = budget.today
+            Skins.forgetTrial(skin, keeping: Set([count] + (-1...2).map { ledger.portions(on: today + $0) }))
+        }
+    }
+
+    /// 一份多少钱、一排份数和最底下的按钮。
+    private func counts(_ plan: Plan, roomy: Bool) -> some View {
+        VStack(spacing: roomy ? 14 : 9) {
+            summary(plan)
+            HStack(spacing: 2) {
+                ForEach(Array(Plan.portionRange), id: \.self) { value in
+                    Button { withAnimation(Motion.portion) {
+                        count = value
+                        draft = self.plan
+                    } } label: {
+                        Text(value, format: .number)
+                            .font(.system(size: 19, weight: .semibold, design: .rounded))
+                            .foregroundStyle(count == value ? skin.palette.backdrop(scheme) : ink)
+                            .frame(maxWidth: .infinity, minHeight: 46)
+                            .background { Circle().fill(count == value ? ink : .clear) }
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.steady)
+                    .accessibilityLabel("setup.count.choice \(value)")
+                    .accessibilityAddTraits(count == value ? .isSelected : [])
+                    .accessibilityIdentifier("count-\(value)")
+                }
+            }
+            .padding(.horizontal, 16)
+            if editing != nil {
+                effective
+                next("settings.save", enabled: true) { save(plan) }
+                    .padding(.top, roomy ? 6 : 3)
+            } else {
+                Text("setup.count.hint")
+                    .font(.footnote.weight(.medium))
+                    .opacity(0.45)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 32)
+                next("setup.next", enabled: true) { go(to: .skin) }
+            }
+        }
     }
 
     /// 每天约多少钱，分成几份，一份多少。

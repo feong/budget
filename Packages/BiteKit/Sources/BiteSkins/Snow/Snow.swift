@@ -49,11 +49,11 @@ import simd
         var dice = Dice(state: UInt64(bitPattern: Int64(day.number)) &* 31 &+ UInt64(max(count, 0)))
         var made: [Penguin] = []
         for slot in 0..<max(count, 0) {
-            let size = Self.size(of: count) * zoom * dice.between(0.95, 1.05), room = room(size), bars = bars(size, first: true)
+            let size = Self.size(of: count) * zoom * dice.between(0.95, 1.05), room = room(size, on: .day(day)), bars = bars(size, on: .day(day), first: true)
             var best = SIMD2(Double(room.midX), Double(room.midY)), most = -Double.infinity
             for _ in 0..<90 {
                 let spot = SIMD2(dice.between(room.minX, room.maxX), dice.between(room.minY, room.maxY))
-                var near = min(made.map { Penguin.gap(spot - $0.at, size, $0.size) }.min() ?? 9, 3)
+                var near = min(made.map { Self.gap(spot, size, $0.at, $0.size) }.min() ?? 9, 3)
                 if bars.contains(where: { $0.contains(CGPoint(x: spot.x, y: spot.y)) }) { near *= 0.02 }
                 if near > most { (best, most) = (spot, near) }
             }
@@ -195,7 +195,7 @@ import simd
         var right = cos(one.heading) >= 0
         if right ? x < wide * 0.30 : x > wide * 0.70 { right.toggle() }
         // 挨着字的从旁边直着出去，别从字底下滑过去。
-        let low = one.at.y > Double(roster.layout?.words.minY ?? .infinity) - 40, slope = low ? roster.dice.between(-0.08, 0.06) : roster.dice.between(-0.62, -0.20)
+        let low = one.at.y > Double(roster.layout?.on(one.home).words.minY ?? .infinity) - 40, slope = low ? roster.dice.between(-0.08, 0.06) : roster.dice.between(-0.62, -0.20)
         one.flee = right ? slope : -.pi - slope
         (one.hops, one.cue, one.shake, one.leaving) = (1, nil, 0, false)
         roster.ones[index] = one
@@ -207,10 +207,10 @@ import simd
 
     func comeBack(_ index: Int, gone: Bool) {
         var one = ones[index]
-        one.size = one.whole
-        one.den = settled(one.den, size: one.size, for: index)
-        let wide = Double(roster.layout?.size.width ?? 402), far = 64 * one.size, x = one.at.x + origin(one.home).x
+        one.den = settled(one.den, size: one.whole, for: index)
+        let wide = Double(roster.layout?.size.width ?? 402), far = 64 * one.whole, x = one.at.x + origin(one.home).x
         if gone || x < -far || x > wide + far {
+            one.size = one.whole
             let right = cos(one.flee) >= 0
             one.at = SIMD2((right ? wide + far : -far) - origin(one.home).x, one.den.y - roster.dice.between(-6, 26))
             let way = Penguin.ground(one.den - one.at)
@@ -219,6 +219,17 @@ import simd
         }
         (one.mood, one.course) = (.look, one.heading)
         roster.ones[index] = one
+    }
+
+    /// 新来的从近的那边滑进来。
+    func enter(_ index: Int) {
+        roster.ones[index].flee = ones[index].den.x < Double(roster.layout?.size.width ?? 402) / 2 ? .pi : 0
+    }
+
+    /// 正走着的换个地方去；站着的不用。
+    func stay(_ index: Int) {
+        guard ones[index].mood == .walk, !ones[index].leaving else { return }
+        (roster.ones[index].goal, roster.ones[index].glance) = (spot(for: index, ones[index]), 0)
     }
 
     func setOut(_ index: Int, to spot: Penguin?) {
@@ -344,23 +355,25 @@ import simd
     // MARK: 哪里能站
 
     /// 脚能踩到的地方：左右整只都在画面里；上面让开刘海，头也要露得全；下面只到字的旁边，屏幕底下那一截留给露出来的几个脑袋。
-    /// 第一次设置时下半截是按钮，只到板子底边。
-    private func room(_ size: Double) -> CGRect {
+    /// 第一次设置、试份数时下半截是按钮，只到板子底边。
+    func room(_ size: Double, on home: Wild.Home) -> CGRect {
         guard let layout = roster.layout else { return .zero }
-        let side = 29 * size + 2, top = Double(layout.roof) + Penguin.tall * size + 2, low = Double(layout.floor < layout.size.height ? layout.floor - 6 : layout.words.maxY + 12)
+        let page = layout.on(home), side = 29 * size + 2, top = Double(page.roof) + Penguin.tall * size + 2, low = Double(page.floor < layout.size.height ? page.floor - 6 : page.words.maxY + 12)
         return CGRect(x: side, y: top, width: max(Double(layout.size.width) - 2 * side, 40), height: max(low - top, 40))
     }
 
-    /// 脚踩在这几块里，身子就压着字、压在按钮底下了。`first`：刚摆出来时，见 `blocks`。
-    private func bars(_ size: Double, first: Bool = false) -> [CGRect] {
-        blocks(first: first).map { block in
+    /// 脚踩在这几块里，身子就压着字、压在按钮底下了。
+    func bars(_ size: Double, on home: Wild.Home, first: Bool = false) -> [CGRect] {
+        blocks(on: home, first: first).map { block in
             CGRect(x: Double(block.minX) - Penguin.half * size, y: Double(block.minY) - 4 * size, width: Double(block.width) + 2 * Penguin.half * size, height: Double(block.height) + (Penguin.tall + 6) * size)
         }
     }
 
+    static func gap(_ at: SIMD2<Double>, _ size: Double, _ mate: SIMD2<Double>, _ other: Double) -> Double { Penguin.gap(mate - at, size, other) }
+
     /// 离 `spot` 最近的空地方；别的正站着、正要去的，让给它。
     private func settled(_ spot: SIMD2<Double>, size: Double, for mine: Int) -> SIMD2<Double> {
-        let room = room(size), bars = bars(size).map { $0.insetBy(dx: -4, dy: -4) }, home = ones[mine].home
+        let home = ones[mine].home, room = room(size, on: home), bars = bars(size, on: home).map { $0.insetBy(dx: -4, dy: -4) }
         let others = ones.indices.filter { $0 != mine && ones[$0].home == home && ones[$0].alive }.flatMap { ones[$0].leaving ? [ones[$0].goal] : [ones[$0].at] }
         var best = spot, least = Double.infinity
         func consider(_ at: SIMD2<Double>) {
@@ -377,7 +390,7 @@ import simd
 
     /// 接着往哪儿走：随便挑几处，取离别的最远的。路上要穿过字、按钮的不去。
     private func spot(for index: Int, _ one: Penguin) -> SIMD2<Double> {
-        let room = room(one.size), bars = bars(one.size).filter { !$0.contains(CGPoint(x: one.at.x, y: one.at.y)) }
+        let room = room(one.size, on: one.home), bars = bars(one.size, on: one.home).filter { !$0.contains(CGPoint(x: one.at.x, y: one.at.y)) }
         var best = one.at, most = -Double.infinity, tries = 0
         for _ in 0..<60 where tries < 8 {
             let spot = SIMD2(roster.dice.between(room.minX, room.maxX), roster.dice.between(room.minY, room.maxY))
@@ -385,7 +398,7 @@ import simd
             tries += 1
             var near = min(simd_distance(one.at, spot) / (60 * one.size), 2.4)
             for other in ones.indices where other != index && ones[other].home == one.home && ones[other].alive {
-                near = min(near, Penguin.gap(ones[other].at - spot, one.size, ones[other].size), 1.2 * Penguin.gap(ones[other].goal - spot, one.size, ones[other].size))
+                near = min(near, Self.gap(spot, one.size, ones[other].at, ones[other].size), 1.2 * Self.gap(spot, one.size, ones[other].goal, ones[other].size))
             }
             if near > most { (best, most) = (spot, near) }
         }
@@ -394,7 +407,7 @@ import simd
 
     /// 往 `want`（朝向）那边去，照着它左右各试几个方向，挑往前一两秒里最空的。
     private func course(_ index: Int, _ one: Penguin, toward want: Double) -> Double {
-        let toward = one.heading + min(max(Penguin.turn(from: one.heading, to: want), -1.6), 1.6), room = room(one.size), bars = one.leaving ? [] : bars(one.size), far = simd_length(Penguin.ground(one.goal - one.at)) / one.size
+        let toward = one.heading + min(max(Penguin.turn(from: one.heading, to: want), -1.6), 1.6), room = room(one.size, on: one.home), bars = one.leaving ? [] : bars(one.size, on: one.home), far = simd_length(Penguin.ground(one.goal - one.at)) / one.size
         var best = toward, least = Double.infinity
         for side in -5...5 {
             let way = toward + Double(side) * 0.30, ahead = Penguin.screen(SIMD2(cos(way), sin(way))) * one.size
@@ -431,7 +444,7 @@ import simd
 
     /// 前面有没有一长条空地可以滑一段：朝哪边。
     private func runway(_ index: Int, _ one: Penguin) -> Double? {
-        let room = room(one.size).insetBy(dx: 8, dy: 0), bars = bars(one.size)
+        let room = room(one.size, on: one.home).insetBy(dx: 8, dy: 0), bars = bars(one.size, on: one.home)
         let ways = (0..<8).map { _ in one.heading + roster.dice.between(-1.2, 1.2) }
         return ways.first { way in
             let there = one.at + Penguin.screen(SIMD2(cos(way), sin(way))) * 135 * one.size
@@ -453,8 +466,12 @@ import simd
         // 看别处：隔一会儿换一边。
         one.blink -= h
         if one.blink <= 0 { (one.gaze, one.blink) = (roster.dice.between(-0.95, 0.95), roster.dice.between(0.9, 2.8)) }
+        grow(&one)
         switch one.act {
         case .gone: return
+        // 排着队等着走的，还和平时一样；等着进来的，在外面趴着。
+        case .leave where one.age < 0: roam(index, &one, &will)
+        case .back where one.age < 0: return
         case .leave: slideOff(&one, &will)
         case .back: slideBack(&one, &will)
         case .travel where one.age >= 0: travel(&one, &will)
@@ -493,6 +510,11 @@ import simd
             marks.append(Mark(home: one.home, at: (one.at + last) / 2, half: SIMD2(far / 2, 13 * one.size), heading: atan2(way.y, way.x), deep: deep, tail: one.pressed, groove: true, born: roster.time))
             (one.trail, one.pressed) = (one.at, deep)
         } else {
+            // 站起来了：最后一截浅下去。齐齐地断在那里的话，像贴了一条蓝纸。
+            if let last = one.trail, one.pressed > 0.02 {
+                let far = 40 * one.size
+                marks.append(Mark(home: one.home, at: last + Penguin.screen(one.ahead) * (far / 2), half: SIMD2(far / 2, 13 * one.size), heading: one.heading, deep: 0, tail: one.pressed, groove: true, born: roster.time))
+            }
             one.trail = nil
             let foot = (one.stride / .pi).rounded(.down)
             guard foot != (before / .pi).rounded(.down), one.going > 0.4, !one.aloft, one.home != .store || one.outing > 0 || one.mood == .walk else { return }
@@ -669,7 +691,7 @@ import simd
         guard !roster.calm else { return }
         will.shuffle = apart(index, one)
         // 出了边，慢慢挪回来。
-        let room = room(one.size), inside = SIMD2(min(max(one.at.x, Double(room.minX)), Double(room.maxX)), min(max(one.at.y, Double(room.minY)), Double(room.maxY)))
+        let room = room(one.size, on: one.home), inside = SIMD2(min(max(one.at.x, Double(room.minX)), Double(room.maxX)), min(max(one.at.y, Double(room.minY)), Double(room.maxY)))
         will.shuffle += Penguin.ground(inside - one.at) / one.size * 1.6
     }
 
@@ -681,7 +703,7 @@ import simd
 
     /// 按钮刚出来，正在底下：手里的事都放下，快步让到最近的空地方。走路时擦到一点边不算，慢慢就绕开了。
     private func makeWay(_ index: Int, _ one: inout Penguin) {
-        let bars = bars(one.size), here = CGPoint(x: one.at.x, y: one.at.y), under = bars.contains { $0.insetBy(dx: one.leaving ? 0 : 3, dy: one.leaving ? 0 : 3).contains(here) }
+        let bars = bars(one.size, on: one.home), here = CGPoint(x: one.at.x, y: one.at.y), under = bars.contains { $0.insetBy(dx: one.leaving ? 0 : 3, dy: one.leaving ? 0 : 3).contains(here) }
         one.rethink -= Tempo.step
         if under, !one.leaving || simd_distance(one.goal, one.at) < 6 || one.rethink <= 0 {
             if one.mood != .walk { begin(&one, .walk) }
@@ -742,7 +764,7 @@ import simd
             if case .day(let day) = one.home { dusk = roster.dusk[day] ?? 0 }
             return one.drawn(at: at, seen: seen, dusk: dusk, time: time)
         }
-        if let layout = roster.layout, layout.floor >= layout.size.height {
+        if let layout = roster.layout, layout.daily.floor >= layout.size.height {
             // 往上拖一点就都蹲下去不见了：它们只是个路标，真的都在底下。
             let shown = fade * (lens.flat ? 1 - lens.rise : 1), duck = lens.flat ? 0 : 66 * eased(lens.rise / 0.12)
             for page in 0..<2 where shown > 0.004 && duck < 65 {
@@ -767,7 +789,7 @@ import simd
             SnowPaint.Puff(at: SIMD2<Float>(burst.at + view.origin(burst.home)), speed: SIMD2<Float>(burst.speed), age: Float(time - burst.born), size: Float(burst.size), seen: Float(shown(burst.home)), odd: Float(burst.odd))
         }
         let clear = roster.layout?.clear ?? .zero
-        return SnowPaint.Shot(size: size, scroll: scroll, words: roster.layout?.words ?? .zero, clear: Double(clear.minY)...Double(clear.maxY), dusk: sides.dusk, turned: sides.turned, first: sides.first,
+        return SnowPaint.Shot(size: size, scroll: scroll, words: roster.layout?.daily.words ?? .zero, clear: Double(clear.minY)...Double(clear.maxY), dusk: sides.dusk, turned: sides.turned, first: sides.first,
                               time: time, night: night, birds: birds, tracks: tracks, puffs: puffs)
     }
 

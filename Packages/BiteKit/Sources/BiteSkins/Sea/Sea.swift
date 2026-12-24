@@ -29,11 +29,11 @@ import simd
         var made: [Int: Jelly] = [:]
         // 大的先挑地方，小的好见缝插针。
         for slot in sizes.indices.sorted(by: { sizes[$0] > sizes[$1] }) {
-            let size = sizes[slot], room = room(size), bars = bars(size, first: true)
+            let size = sizes[slot], room = room(size, on: .day(day)), bars = bars(size, on: .day(day), first: true)
             var best = SIMD2(Double(room.midX), Double(room.midY)), most = -Double.infinity
             for _ in 0..<90 {
                 let spot = SIMD2(dice.between(room.minX, room.maxX), dice.between(room.minY, room.maxY))
-                var near = min(made.values.map { simd_length(Jelly.gap(spot, size, $0.at, $0.size)) }.min() ?? 9, 2.2)
+                var near = min(made.values.map { Self.gap(spot, size, $0.at, $0.size) }.min() ?? 9, 2.2)
                 if bars.contains(where: { $0.contains(CGPoint(x: spot.x, y: spot.y)) }) { near *= 0.02 }
                 if near > most { (best, most) = (spot, near) }
             }
@@ -161,15 +161,29 @@ import simd
     func comeBack(_ index: Int, gone: Bool) {
         var one = ones[index]
         defer { roster.ones[index] = one }
-        one.den = settled(one.den, size: one.whole)
-        one.size = one.whole
+        one.den = settled(one.den, size: one.whole, on: one.home)
         guard gone else { return }
         // 从上面头朝下游回来，到了再翻过来。
+        one.size = one.whole
         one.at = SIMD2(one.den.x + roster.dice.between(-40, 40), -1.2 * one.size - origin(one.home).y)
         one.pose(turn: Jelly.heading(one.den - one.at))
         one.speed = SIMD2(0, 420)
         one.contract()
     }
+
+    /// 新来的用得最少的那种颜色；都用过了，用离得最远的那只的。
+    func enter(_ index: Int) {
+        let one = ones[index], mates = ones.indices.filter { $0 != index && ones[$0].home == one.home && ones[$0].act != .gone }.map { ones[$0] }
+        let used = (0..<Jelly.looks).map { look -> (count: Int, near: Double) in
+            let same = mates.filter { $0.look == look }
+            return (same.count, same.map { simd_distance($0.act == .back ? $0.den : $0.at, one.den) }.min() ?? .infinity)
+        }
+        let least = used.map(\.count).min() ?? 0
+        guard used[one.look].count > least else { return }
+        roster.ones[index].look = used.indices.filter { used[$0].count == least }.max { used[$0].near < used[$1].near } ?? one.look
+    }
+
+    func stay(_ index: Int) { roster.ones[index].left = 0 }
 
     func setOut(_ index: Int, to spot: Jelly?) {
         var one = ones[index]
@@ -259,25 +273,27 @@ import simd
 
     // MARK: 哪里能待
 
-    /// 伞口正中能到的地方：左右整只都在画面里；上面让开刘海；下面触手不垂到露出来的几个伞顶上。第一次设置时下半截是按钮，只到板子底边。
-    private func room(_ size: Double) -> CGRect {
+    /// 伞口正中能到的地方：左右整只都在画面里；上面让开刘海；下面触手不垂到露出来的几个伞顶上。第一次设置、试份数时下半截是按钮，只到板子底边。
+    func room(_ size: Double, on home: Wild.Home) -> CGRect {
         guard let layout = roster.layout else { return .zero }
-        let side = 1.10 * size + 5, top = Double(layout.roof) + 1.06 * size + 2, setup = layout.floor < layout.size.height
-        let low = setup ? Double(layout.floor) - 2.2 * size : Double(layout.words.maxY) + 40 - Jelly.foot * size
+        let page = layout.on(home), side = 1.10 * size + 5, top = Double(page.roof) + 1.06 * size + 2, setup = page.floor < layout.size.height
+        let low = setup ? Double(page.floor) - 2.2 * size : Double(page.words.maxY) + 40 - Jelly.foot * size
         return CGRect(x: side, y: top, width: max(Double(layout.size.width) - 2 * side, 40), height: max(low - top, 40))
     }
 
-    /// 伞口正中在这几块里的话，伞、触手就压着字、压在按钮底下了。`first`：刚摆出来时，见 `blocks`。
-    private func bars(_ size: Double, first: Bool = false) -> [CGRect] {
-        blocks(first: first).map { block in
+    /// 伞口正中在这几块里的话，伞、触手就压着字、压在按钮底下了。
+    func bars(_ size: Double, on home: Wild.Home, first: Bool = false) -> [CGRect] {
+        blocks(on: home, first: first).map { block in
             CGRect(x: Double(block.minX) - 0.96 * size, y: Double(block.minY) - Jelly.foot * size,
                    width: Double(block.width) + 1.92 * size, height: Double(block.height) + (Jelly.foot + 1.0) * size)
         }
     }
 
+    static func gap(_ at: SIMD2<Double>, _ size: Double, _ mate: SIMD2<Double>, _ other: Double) -> Double { simd_length(Jelly.gap(at, size, mate, other)) }
+
     /// 离 `spot` 最近的空地方。
-    private func settled(_ spot: SIMD2<Double>, size: Double) -> SIMD2<Double> {
-        let room = room(size), bars = bars(size)
+    private func settled(_ spot: SIMD2<Double>, size: Double, on home: Wild.Home) -> SIMD2<Double> {
+        let room = room(size, on: home), bars = bars(size, on: home)
         func clear(_ at: SIMD2<Double>) -> Bool { !bars.contains { $0.contains(CGPoint(x: at.x, y: at.y)) } }
         let inside = SIMD2(min(max(spot.x, Double(room.minX)), Double(room.maxX)), min(max(spot.y, Double(room.minY)), Double(room.maxY)))
         if clear(inside) { return inside }
@@ -291,7 +307,7 @@ import simd
 
     /// 接着往哪儿游：随便挑几处，取离别的最远的。路上要穿过字、按钮的不去。
     private func spot(for index: Int, _ one: Jelly) -> SIMD2<Double> {
-        let room = room(one.size), bars = bars(one.size).filter { !$0.contains(CGPoint(x: one.at.x, y: one.at.y)) }
+        let room = room(one.size, on: one.home), bars = bars(one.size, on: one.home).filter { !$0.contains(CGPoint(x: one.at.x, y: one.at.y)) }
         var best = one.at, most = -Double.infinity, tries = 0
         for _ in 0..<60 where tries < 7 {
             let spot = SIMD2(roster.dice.between(room.minX, room.maxX), roster.dice.between(room.minY, room.maxY))
@@ -299,7 +315,7 @@ import simd
             tries += 1
             var near = min(simd_distance(one.at, spot) / (2.4 * one.size), 2)
             for other in ones.indices where other != index && ones[other].home == one.home && ones[other].alive {
-                near = min(near, simd_length(Jelly.gap(spot, one.size, ones[other].at, ones[other].size)), 1.2 * simd_length(Jelly.gap(spot, one.size, ones[other].goal, ones[other].size)))
+                near = min(near, Self.gap(spot, one.size, ones[other].at, ones[other].size), 1.2 * Self.gap(spot, one.size, ones[other].goal, ones[other].size))
             }
             if near > most { (best, most) = (spot, near) }
         }
@@ -321,9 +337,12 @@ import simd
     func step(_ index: Int) {
         var one = ones[index], will = Jelly.Will()
         defer { roster.ones[index] = one }
-        guard one.age >= 0 else { return }
+        // 排着队等着走的，还和平时一样游着。
+        guard one.age >= 0 || one.act == .leave else { return }
+        grow(&one)
         switch one.act {
         case .gone: return
+        case .leave where one.age < 0: roam(index, &one, &will)
         case .leave: dart(&one, &will)
         case .back: arrive(&one, &will, at: one.den, fast: 640, done: 8)
         case .travel:
@@ -390,10 +409,10 @@ import simd
             }
             let away = one.goal - one.at, far = simd_length(away)
             will.way = away / max(far, 1) * one.cruise * min(far / 26, 1) + elbow(index, one)
-            let room = room(one.size), bars = bars(one.size), here = CGPoint(x: one.at.x, y: one.at.y)
+            let room = room(one.size, on: one.home), bars = bars(one.size, on: one.home), here = CGPoint(x: one.at.x, y: one.at.y)
             if bars.contains(where: { $0.contains(here) }) {
                 // 按钮刚出来，正挡在它底下：让到最近的空地方。
-                let out = settled(one.at, size: one.size) - one.at, far = simd_length(out)
+                let out = settled(one.at, size: one.size, on: one.home) - one.at, far = simd_length(out)
                 will.way = out / max(far, 0.5) * min(70, 24 + 2 * far)
                 (will.slack, will.tempo) = (0.35, 1.2)
                 if far > 24 { (one.goal, one.left) = (one.at + out * 1.1, 4) }
@@ -445,7 +464,7 @@ import simd
             (bell.pulse, bell.taut, bell.lit, bell.flash, bell.seen, bell.odd) = (Float(one.pulse), Float(one.taut), Float(one.lit), Float(one.flash), Float(seen), Float(one.odd))
             return bell
         }
-        if let layout = roster.layout, layout.floor >= layout.size.height {
+        if let layout = roster.layout, layout.daily.floor >= layout.size.height {
             // 往上拖一点就沉下去、淡掉：它们只是个路标，真的都在底下。
             let shown = fade * (lens.flat ? 1 - lens.rise : 1 - eased((lens.rise - 0.03) / 0.16))
             for page in 0..<2 where shown > 0.004 {
