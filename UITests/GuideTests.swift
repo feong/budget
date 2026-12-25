@@ -150,6 +150,8 @@ final class GuideTests: XCTestCase {
     func testLooksWithoutGapsTeachTheUndoButton() { teachesTheUndoButton(["cash", "koi", "sheep"]) }
     /// 热气球、企鹅、水母也一样。
     func testBalloonsPenguinsAndJellyfishTeachTheUndoButton() { teachesTheUndoButton(["balloon", "penguin", "jellyfish"]) }
+    /// 螃蟹、水豚、刺猬也一样。
+    func testCrabsCapybarasAndHedgehogsTeachTheUndoButton() { teachesTheUndoButton(["crab", "capybara", "hedgehog"]) }
 
     private func teachesTheUndoButton(_ skins: [String]) {
         for skin in skins {

@@ -68,7 +68,7 @@ struct TodayPanel: View {
             }
             .frame(maxWidth: .infinity)
             .overlay(alignment: .topTrailing) {
-                if glance.canUndo { Undo(glance: glance, ink: ink).padding(4) }
+                if glance.canUndo { Undo(glance: glance, palette: skin.palette).padding(4) }
             }
         }
     }
@@ -97,7 +97,7 @@ private struct Medium: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.5)
                             .contentTransition(.numericText(value: NSDecimalNumber(decimal: glance.ledger.leftAmount(on: today)).doubleValue))
-                        if glance.canUndo { Undo(glance: glance, ink: ink) }
+                        if glance.canUndo { Undo(glance: glance, palette: skin.palette) }
                     }
                     glance.count(today)
                         .font(.system(size: height * 0.082, weight: .medium, design: .rounded))
@@ -164,15 +164,20 @@ private struct Spend: View {
 /// 回退：退最近的一步，和 App 里数字旁边的按钮一样。
 private struct Undo: View {
     var glance: Glance
-    var ink: Color
+    var palette: Palette
+
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.widgetRenderingMode) private var mode
 
     var body: some View {
+        let ink = palette.ink(scheme)
         Button(intent: PutBack()) {
             Image(systemName: "arrow.uturn.backward")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(ink.opacity(0.7))
                 .frame(width: 30, height: 30)
-                .background { Circle().fill(ink.opacity(0.07)) }
+                // 色调、透明的桌面只看多实，不看颜色：垫亮的一层会把箭头盖没。
+                .background { Circle().fill(mode == .fullColor ? palette.plate(scheme) : ink.opacity(0.07)) }
                 // 按得到的地方比看得见的圆大一圈。
                 .frame(width: 40, height: 40)
                 .contentShape(Rectangle())

@@ -339,7 +339,7 @@ private struct MonthLine: View {
         .background {
             let top: CGFloat = joined.above ? 0 : 18, bottom: CGFloat = joined.below ? 0 : 18
             UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom, bottomTrailingRadius: bottom, topTrailingRadius: top, style: .continuous)
-                .fill(ink.opacity(open ? 0 : 0.06))
+                .fill(skin.palette.plate(scheme, open ? 0 : 0.06))
         }
         .overlay(alignment: .top) { Rectangle().fill(ink.opacity(joined.above ? 0.07 : 0)).frame(height: 1).padding(.leading, 18) }
         .contentShape(Rectangle())
@@ -408,7 +408,7 @@ private struct DayCard: View {
                         .id(spending.id)
                 }
             }
-            .background { RoundedRectangle(cornerRadius: 18, style: .continuous).fill(ink.opacity(0.06)) }
+            .background { RoundedRectangle(cornerRadius: 18, style: .continuous).fill(skin.palette.plate(scheme, 0.06)) }
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         .padding(.top, 16)
@@ -561,7 +561,7 @@ private struct SpendingRow: View {
             Image(systemName: symbol)
                 .font(.system(size: 14, weight: .bold))
                 .frame(width: 34, height: 34)
-                .background { Circle().fill(skin.palette.ink(scheme).opacity(0.07)) }
+                .background { Circle().fill(skin.palette.plate(scheme)) }
                 .frame(width: 42, height: 42)
                 .contentShape(Rectangle())
         }

@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import Metal
+import Synchronization
 
 /// 几片活的地方画起来共用的几样：屏幕要的格式、现编译着色器、把照片读成一页一页的、画成一张图。
 package enum Easel {
@@ -8,9 +9,9 @@ package enum Easel {
     package static let format = MTLPixelFormat.bgra8Unorm
     package static var space: CGColorSpace? { CGColorSpace(name: CGColorSpace.displayP3) }
 
-    /// 编译 Resources 里的 `<name>.msl`，前面接上 `after` 那一份。头一次一两秒，系统会记住编译好的，下次打开就快了。
-    static func library(_ name: String, after: String? = nil, _ device: MTLDevice) throws -> MTLLibrary {
-        let source = try [after, name].compactMap { $0 }.map { part in
+    /// 编译 Resources 里的 `<name>.msl`，前面接上 `after` 那几份。头一次一两秒，系统会记住编译好的，下次打开就快了。
+    static func library(_ name: String, after: [String] = [], _ device: MTLDevice) throws -> MTLLibrary {
+        let source = try (after + [name]).map { part in
             guard let file = Darkroom.file(part, "msl") else { throw CocoaError(.fileNoSuchFile) }
             return try String(contentsOf: file, encoding: .utf8)
         }.joined(separator: "\n")
@@ -116,6 +117,8 @@ package enum Easel {
     private let shelves: [[MTLBuffer]]
     private var turn = 0
     private let slots = DispatchSemaphore(value: 3)
+    /// 有一帧的东西多得显卡一遍装不下。这时不占内存的图（`Ground.Sheets`）没法分几遍接着画，整帧作废；出过一次，以后就换成占内存的。
+    nonisolated static let overflowed = Atomic(false)
 
     /// `rooms` 是每样数据最多多少字节。
     init?(_ device: MTLDevice, rooms: [Int]) {
@@ -130,7 +133,10 @@ package enum Easel {
         guard let buffer = queue.makeCommandBuffer() else { return nil }
         slots.wait()
         let slots = slots
-        buffer.addCompletedHandler { _ in slots.signal() }
+        buffer.addCompletedHandler { done in
+            if (done.error as? MTLCommandBufferError)?.code == .memoryless { Self.overflowed.store(true, ordering: .relaxed) }
+            slots.signal()
+        }
         turn = (turn + 1) % shelves.count
         body(buffer, shelves[turn])
         buffer.commit()

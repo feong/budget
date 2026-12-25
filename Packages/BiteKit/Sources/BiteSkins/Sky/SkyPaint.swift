@@ -216,7 +216,7 @@ import simd
 
         init?(_ device: MTLDevice) {
             do {
-                let library = try Easel.library("sky", after: "wild", device)
+                let library = try Easel.library("sky", after: ["wild"], device)
                 pipes = try Pipes(library)
                 guard let grain = try Easel.grain(library, device), let cloth = Self.sewn(device) else { return nil }
                 (self.device, self.grain, self.cloth) = (device, grain, cloth)

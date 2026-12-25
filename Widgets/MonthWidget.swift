@@ -39,6 +39,7 @@ struct MonthView: View {
 private struct MonthDots: View {
     var glance: Glance
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.widgetRenderingMode) private var mode
 
     private var calendar: Calendar { .current }
 
@@ -47,6 +48,8 @@ private struct MonthDots: View {
         // 和左边的板子同一种皮肤（花到哪一天的那块），背景才连成一片。
         let skin = Skins.skin(glance.plate(glance.front).skin)
         let ink = skin.palette.ink(scheme), mark = skin.palette.accent
+        // 色调、透明的桌面只看多实，不看颜色：垫亮的一层会把圆点盖没。
+        let spot = mode == .fullColor ? skin.palette.spot(scheme) : mark.opacity(0.2)
         let parts = today.parts, first = Day(parts.year, parts.month, 1)
         let length = Day.daysInMonth(year: parts.year, month: parts.month)
         let lead = ((first.weekday - calendar.firstWeekday) % 7 + 7) % 7
@@ -68,7 +71,7 @@ private struct MonthDots: View {
                                 let index = week * 7 + column
                                 Group {
                                     if index < cells.count, let day = cells[index] {
-                                        dot(day, next: next, ink: ink, mark: mark, side: side)
+                                        dot(day, next: next, ink: ink, mark: mark, spot: spot, side: side)
                                     } else {
                                         Color.clear
                                     }
@@ -85,7 +88,7 @@ private struct MonthDots: View {
         .containerBackground(for: .widget) { Backdrop(skin: skin, detail: 0.6) }
     }
 
-    private func dot(_ day: Day, next: Day?, ink: Color, mark: Color, side: CGFloat) -> some View {
+    private func dot(_ day: Day, next: Day?, ink: Color, mark: Color, spot: Color, side: CGFloat) -> some View {
         let ledger = glance.ledger, today = glance.today
         let ring = ledger.ring(on: day, today: today)
         let ahead = ledger.usedAhead(on: day, today: today) != nil
@@ -93,7 +96,7 @@ private struct MonthDots: View {
         let size = side * 0.62
         return ZStack {
             if day == today {
-                RoundedRectangle(cornerRadius: side * 0.28, style: .continuous).fill(mark.opacity(0.2)).frame(width: side * 0.92, height: side * 0.92)
+                RoundedRectangle(cornerRadius: side * 0.28, style: .continuous).fill(spot).frame(width: side * 0.92, height: side * 0.92)
             }
             if let ring {
                 Circle().fill(color.opacity(0.16)).frame(width: size, height: size)

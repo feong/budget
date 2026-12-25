@@ -49,16 +49,9 @@ import simd
         var dice = Dice(state: UInt64(bitPattern: Int64(day.number)) &* 31 &+ UInt64(max(count, 0)))
         var made: [Penguin] = []
         for slot in 0..<max(count, 0) {
-            let size = Self.size(of: count) * zoom * dice.between(0.95, 1.05), room = room(size, on: .day(day)), bars = bars(size, on: .day(day), first: true)
-            var best = SIMD2(Double(room.midX), Double(room.midY)), most = -Double.infinity
-            for _ in 0..<90 {
-                let spot = SIMD2(dice.between(room.minX, room.maxX), dice.between(room.minY, room.maxY))
-                var near = min(made.map { Self.gap(spot, size, $0.at, $0.size) }.min() ?? 9, 3)
-                if bars.contains(where: { $0.contains(CGPoint(x: spot.x, y: spot.y)) }) { near *= 0.02 }
-                if near > most { (best, most) = (spot, near) }
-            }
+            let size = Self.size(of: count) * zoom * dice.between(0.95, 1.05), best = clearing(size, among: made, on: .day(day), &dice)
             // 多半朝着看的人，露出白肚子；大致往里面走，不会一动就冲着边去。
-            let inward = best.x < Double(room.midX) ? 0.45 : -0.45, heading = slot % 4 == 3 ? dice.between(0.5, 2.6) : -.pi / 2 + inward + dice.between(-1.0, 1.0)
+            let inward = best.x < Double(room(size, on: .day(day)).midX) ? 0.45 : -0.45, heading = slot % 4 == 3 ? dice.between(0.5, 2.6) : -.pi / 2 + inward + dice.between(-1.0, 1.0)
             var one = Penguin(home: .day(day), at: best, size: size, heading: heading, dice: &dice)
             begin(&one, [.walk, .look, .walk, .preen, .walk, .look, .walk, .walk, .stretch, .look][slot % 10], &dice)
             one.left *= dice.between(0.3, 1)
@@ -354,94 +347,6 @@ import simd
 
     // MARK: 哪里能站
 
-    /// 脚能踩到的地方：左右整只都在画面里；上面让开刘海，头也要露得全；下面只到字的旁边，屏幕底下那一截留给露出来的几个脑袋。
-    /// 第一次设置、试份数时下半截是按钮，只到板子底边。
-    func room(_ size: Double, on home: Wild.Home) -> CGRect {
-        guard let layout = roster.layout else { return .zero }
-        let page = layout.on(home), side = 29 * size + 2, top = Double(page.roof) + Penguin.tall * size + 2, low = Double(page.floor < layout.size.height ? page.floor - 6 : page.words.maxY + 12)
-        return CGRect(x: side, y: top, width: max(Double(layout.size.width) - 2 * side, 40), height: max(low - top, 40))
-    }
-
-    /// 脚踩在这几块里，身子就压着字、压在按钮底下了。
-    func bars(_ size: Double, on home: Wild.Home, first: Bool = false) -> [CGRect] {
-        blocks(on: home, first: first).map { block in
-            CGRect(x: Double(block.minX) - Penguin.half * size, y: Double(block.minY) - 4 * size, width: Double(block.width) + 2 * Penguin.half * size, height: Double(block.height) + (Penguin.tall + 6) * size)
-        }
-    }
-
-    static func gap(_ at: SIMD2<Double>, _ size: Double, _ mate: SIMD2<Double>, _ other: Double) -> Double { Penguin.gap(mate - at, size, other) }
-
-    /// 离 `spot` 最近的空地方；别的正站着、正要去的，让给它。
-    private func settled(_ spot: SIMD2<Double>, size: Double, for mine: Int) -> SIMD2<Double> {
-        let home = ones[mine].home, room = room(size, on: home), bars = bars(size, on: home).map { $0.insetBy(dx: -4, dy: -4) }
-        let others = ones.indices.filter { $0 != mine && ones[$0].home == home && ones[$0].alive }.flatMap { ones[$0].leaving ? [ones[$0].goal] : [ones[$0].at] }
-        var best = spot, least = Double.infinity
-        func consider(_ at: SIMD2<Double>) {
-            let far = simd_distance(at, spot)
-            guard far < least, !bars.contains(where: { $0.contains(CGPoint(x: at.x, y: at.y)) }) else { return }
-            let taken = others.contains { Penguin.gap($0 - at, size, size) < 0.8 } ? 90.0 : 0
-            if far + taken < least { (best, least) = (at, far + taken) }
-        }
-        consider(SIMD2(min(max(spot.x, Double(room.minX)), Double(room.maxX)), min(max(spot.y, Double(room.minY)), Double(room.maxY))))
-        if least < 1 { return best }
-        for x in stride(from: Double(room.minX), through: Double(room.maxX), by: 8) { for y in stride(from: Double(room.minY), through: Double(room.maxY), by: 8) { consider(SIMD2(x, y)) } }
-        return best
-    }
-
-    /// 接着往哪儿走：随便挑几处，取离别的最远的。路上要穿过字、按钮的不去。
-    private func spot(for index: Int, _ one: Penguin) -> SIMD2<Double> {
-        let room = room(one.size, on: one.home), bars = bars(one.size, on: one.home).filter { !$0.contains(CGPoint(x: one.at.x, y: one.at.y)) }
-        var best = one.at, most = -Double.infinity, tries = 0
-        for _ in 0..<60 where tries < 8 {
-            let spot = SIMD2(roster.dice.between(room.minX, room.maxX), roster.dice.between(room.minY, room.maxY))
-            guard !bars.contains(where: { Wild.crosses($0, one.at, spot) }) else { continue }
-            tries += 1
-            var near = min(simd_distance(one.at, spot) / (60 * one.size), 2.4)
-            for other in ones.indices where other != index && ones[other].home == one.home && ones[other].alive {
-                near = min(near, Self.gap(spot, one.size, ones[other].at, ones[other].size), 1.2 * Self.gap(spot, one.size, ones[other].goal, ones[other].size))
-            }
-            if near > most { (best, most) = (spot, near) }
-        }
-        return best
-    }
-
-    /// 往 `want`（朝向）那边去，照着它左右各试几个方向，挑往前一两秒里最空的。
-    private func course(_ index: Int, _ one: Penguin, toward want: Double) -> Double {
-        let toward = one.heading + min(max(Penguin.turn(from: one.heading, to: want), -1.6), 1.6), room = room(one.size, on: one.home), bars = one.leaving ? [] : bars(one.size, on: one.home), far = simd_length(Penguin.ground(one.goal - one.at)) / one.size
-        var best = toward, least = Double.infinity
-        for side in -5...5 {
-            let way = toward + Double(side) * 0.30, ahead = Penguin.screen(SIMD2(cos(way), sin(way))) * one.size
-            var cost = abs(Double(side)) * 0.12
-            for later in [0.9, 2.4] {
-                let there = one.at + ahead * min(8 + max(one.speed, 12) * later, far)
-                for other in ones.indices where other != index && ones[other].home == one.home && ones[other].alive {
-                    let mate = ones[other], gap = Penguin.gap(there - mate.at - Penguin.screen(mate.ahead) * (mate.speed * mate.size * later), one.size, mate.size)
-                    if gap < 1.25 { cost += (1.25 - gap) * 2.2 }
-                }
-                cost += (max(Double(room.minX) - there.x, there.x - Double(room.maxX), 0) + max(Double(room.minY) - there.y, there.y - Double(room.maxY), 0) * 1.6) / (9 * one.size)
-                if bars.contains(where: { $0.contains(CGPoint(x: there.x, y: there.y)) }) { cost += 1.8 }
-            }
-            if cost < least { (best, least) = (way, cost) }
-        }
-        return best
-    }
-
-    /// 正前面堵不堵，0 到 1：堵着就慢下来，让前面的先过去。
-    private func crowd(_ index: Int, _ one: Penguin) -> Double {
-        let here = one.at + Penguin.screen(one.ahead) * (16 + one.speed * 0.5) * one.size
-        return min(max(ones.indices.filter { $0 != index && ones[$0].home == one.home && ones[$0].alive }.map { (0.9 - Penguin.gap(ones[$0].at - here, one.size, ones[$0].size)) * 2 }.max() ?? 0, 0), 1)
-    }
-
-    /// 挨得太近的互相让开，往旁边挪几小步；每秒几单位，地上的。
-    private func apart(_ index: Int, _ one: Penguin) -> SIMD2<Double> {
-        var push = SIMD2<Double>.zero
-        for other in ones.indices where other != index && ones[other].home == one.home && ones[other].act == .roam {
-            let away = one.at - ones[other].at, gap = Penguin.gap(away, one.size, ones[other].size)
-            if gap < 0.92, gap > 0.001 { push += simd_normalize(Penguin.ground(away)) * (0.92 - gap) * 34 }
-        }
-        return push
-    }
-
     /// 前面有没有一长条空地可以滑一段：朝哪边。
     private func runway(_ index: Int, _ one: Penguin) -> Double? {
         let room = room(one.size, on: one.home).insetBy(dx: 8, dy: 0), bars = bars(one.size, on: one.home)
@@ -649,7 +554,7 @@ import simd
         one.left -= h
         if one.mood == .sleep { return slumber(&one, &will) }
         if roster.calm, one.mood == .walk || one.mood == .glide { begin(&one, .look) }
-        if !roster.calm, one.mood != .glide { makeWay(index, &one) }
+        if !roster.calm, one.mood != .glide { makeWay(index, &one) { if $0.mood != .walk { begin(&$0, .walk) } } }
         switch one.mood {
         case .walk:
             if one.leaving {
@@ -698,29 +603,13 @@ import simd
         }
         if one.left <= 0, one.mood != .walk { next(index, &one) }
         guard !roster.calm else { return }
-        will.shuffle = apart(index, one)
-        // 出了边，慢慢挪回来。
-        let room = room(one.size, on: one.home), inside = SIMD2(min(max(one.at.x, Double(room.minX)), Double(room.maxX)), min(max(one.at.y, Double(room.minY)), Double(room.maxY)))
-        will.shuffle += Penguin.ground(inside - one.at) / one.size * 1.6
+        will.shuffle = apart(index, one) + inward(one)
     }
 
     /// 站住了就转过来一点，露出侧脸、白肚子，别老拿背对着人。
     private static func aside(_ one: Penguin) -> Double {
         guard sin(one.heading) > -0.15 else { return one.heading }
         return cos(one.heading) >= 0 ? -0.25 : .pi + 0.25
-    }
-
-    /// 按钮刚出来，正在底下：手里的事都放下，快步让到最近的空地方。走路时擦到一点边不算，慢慢就绕开了。
-    private func makeWay(_ index: Int, _ one: inout Penguin) {
-        let bars = bars(one.size, on: one.home), here = CGPoint(x: one.at.x, y: one.at.y), under = bars.contains { $0.insetBy(dx: one.leaving ? 0 : 3, dy: one.leaving ? 0 : 3).contains(here) }
-        one.rethink -= Tempo.step
-        if under, !one.leaving || simd_distance(one.goal, one.at) < 6 || one.rethink <= 0 {
-            if one.mood != .walk { begin(&one, .walk) }
-            one.goal = settled(one.at, size: one.size, for: index)
-            (one.leaving, one.glance, one.rethink) = (true, 0, 1)
-        } else if !under {
-            one.leaving = false
-        }
     }
 
     /// 低着头站着睡，身子慢慢地晃；雪一点一点落在头上。轮到了，抖一抖。
@@ -815,7 +704,7 @@ import simd
 
     /// 这一刻镜头里看到的。
     var shot: SnowPaint.Shot {
-        let size = roster.layout?.size ?? .zero, wide = Double(size.width), high = Double(size.height), view = view, time = roster.time, sides = horizon
+        let size = roster.layout?.size ?? .zero, wide = Double(size.width), high = Double(size.height), view = view, time = roster.time
         let birds = (ones + roster.parting).flatMap { one in
             sights(one).compactMap { sight -> SnowPaint.Bird? in
                 let at = sight.at, far = 70 * sight.size
@@ -829,24 +718,22 @@ import simd
         }
         // 今天底下的两行脚印、两道滑痕。
         let steps = thresholds.flatMap { place in
-            Self.trail.compactMap { mark -> SnowPaint.Track? in
+            Self.trail.compactMap { mark -> Ground.Track? in
                 let at = place.at + mark.at * place.size
                 guard at.y > -30, at.y < high + 30, at.x > -30, at.x < wide + 30 else { return nil }
-                return SnowPaint.Track(at: SIMD2<Float>(at), half: SIMD2<Float>(mark.half * place.size), heading: Float(mark.heading), deep: Float(mark.deep * place.seen), tail: Float((mark.tail ?? mark.deep) * place.seen), groove: mark.groove)
+                return Ground.Track(at: SIMD2<Float>(at), half: SIMD2<Float>(mark.half * place.size), heading: Float(mark.heading), deep: Float(mark.deep * place.seen), tail: Float((mark.tail ?? mark.deep) * place.seen), groove: mark.groove)
             }
         }
-        let tracks = steps + (still ? [] : marks).compactMap { mark -> SnowPaint.Track? in
+        let tracks = steps + (still ? [] : marks).compactMap { mark -> Ground.Track? in
             let at = mark.at + view.origin(mark.home), left = 1 - (time - mark.born) / Self.lasting, far = mark.half.x + 30
             guard left > 0.01, at.x > -far, at.x < wide + far, at.y > -far, at.y < high + far else { return nil }
             let seen = min(left * 1.6, 1)
-            return SnowPaint.Track(at: SIMD2<Float>(at), half: SIMD2<Float>(mark.half), heading: Float(mark.heading), deep: Float(mark.deep * seen), tail: Float((mark.tail ?? mark.deep) * seen), groove: mark.groove)
+            return Ground.Track(at: SIMD2<Float>(at), half: SIMD2<Float>(mark.half), heading: Float(mark.heading), deep: Float(mark.deep * seen), tail: Float((mark.tail ?? mark.deep) * seen), groove: mark.groove)
         }
         let puffs = still ? [] : bursts.map { burst in
             SnowPaint.Puff(at: SIMD2<Float>(burst.at + view.origin(burst.home)), speed: SIMD2<Float>(burst.speed), age: Float(time - burst.born), size: Float(burst.size), seen: Float(shown(burst.home)), odd: Float(burst.odd))
         }
-        let clear = roster.layout?.clear ?? .zero
-        return SnowPaint.Shot(size: size, scroll: scroll, words: roster.layout?.daily.words ?? .zero, clear: Double(clear.minY)...Double(clear.maxY), dusk: sides.dusk, turned: sides.turned, first: sides.first,
-                              time: time, night: night, birds: birds, tracks: tracks, puffs: puffs)
+        return SnowPaint.Shot(stage: stage, birds: birds, tracks: tracks, puffs: puffs)
     }
 
     func painter(on device: MTLDevice) async -> ((MTLTexture) -> MTLCommandBuffer?)? {

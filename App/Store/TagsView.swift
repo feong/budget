@@ -112,7 +112,7 @@ struct TagsView: View {
             // 拿起来的那个要盖得住底下的。
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .fill(held ? skin.palette.backdrop(scheme) : .clear)
-                .overlay { RoundedRectangle(cornerRadius: 18, style: .continuous).fill(ink.opacity(held ? 0.12 : 0.06)) }
+                .overlay { RoundedRectangle(cornerRadius: 18, style: .continuous).fill(skin.palette.plate(scheme, held ? 0.12 : 0.06)) }
                 .shadow(color: .black.opacity(held ? 0.15 : 0), radius: 10, y: 4)
         }
     }

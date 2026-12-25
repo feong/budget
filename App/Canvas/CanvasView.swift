@@ -1314,7 +1314,7 @@ struct CanvasView: View {
                 .padding(.leading, 12)
                 .padding(.trailing, 14)
                 .frame(height: 36)
-                .background { Capsule().fill(ink.opacity(0.07)) }
+                .background { Capsule().fill(skin.palette.plate(scheme)) }
                 .contentShape(Capsule())
                 .onTapGesture(perform: closeEarly)
                 .accessibilityElement(children: .ignore)
@@ -1354,7 +1354,7 @@ struct CanvasView: View {
                 .padding(.leading, ahead ? 14 : 10)
                 .padding(.trailing, ahead ? 10 : 14)
                 .frame(height: 36)
-                .background { Capsule().fill(ink.opacity(0.07)) }
+                .background { Capsule().fill(skin.palette.plate(scheme)) }
                 .contentShape(Capsule())
                 .onTapGesture(perform: toOpenDay)
                 .accessibilityElement(children: .ignore)
@@ -1660,7 +1660,7 @@ struct CanvasView: View {
                 .padding(.leading, 10)
                 .padding(.trailing, 14)
                 .frame(height: 36)
-                .background { Capsule().fill(ink.opacity(0.07)) }
+                .background { Capsule().fill(skin.palette.plate(scheme)) }
                 .contentShape(Capsule())
                 .onTapGesture(perform: backToToday)
                 .accessibilityElement(children: .ignore)
@@ -1702,7 +1702,7 @@ struct CanvasView: View {
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(ink.opacity(0.7))
                     .frame(width: 48, height: 48)
-                    .background { Circle().fill(ink.opacity(0.07)) }
+                    .background { Circle().fill(skin.palette.plate(scheme)) }
                     .contentShape(Circle())
                     .onTapGesture(perform: undo)
                     .accessibilityElement(children: .ignore)
@@ -1867,7 +1867,7 @@ struct CanvasView: View {
 
     // MARK: 存放处露出的一截
 
-    /// 去存放处的入口：水面上漂着的几片小荷叶。别的地方跟着那片地方一起画（一丛高草，或者露着头的几只存下的热气球、企鹅、水母），
+    /// 去存放处的入口：水面上漂着的几片小荷叶。别的地方跟着那片地方一起画（一丛高草，或者露着头的几只存下的热气球、企鹅、水母、螃蟹、水豚、刺猬），
     /// 这里只有点得到的一块（`Wild.gate`）。
     /// 点一下进存放处。用点按手势而不用 Button，理由同罐子。
     private var way: some View {

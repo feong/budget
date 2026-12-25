@@ -1,0 +1,532 @@
+// 螃蟹的那片沙滩（`Beach`）：沙子、海水、贝壳、脚印、影子、螃蟹、泡泡。前面接着 `wild.msl`、`ground.msl`。螃蟹的壳宽 57 个单位，连腿 120，眼睛离地 50。
+
+struct Crab {
+    /// 身子正中踩在屏幕上哪里，一个单位几点，脸朝哪边（0 朝右，往深处转为正）。
+    float2 at;
+    float size, heading;
+    /// 往哪边走（它自己的坐标，长 1），步子走到哪（弧度，一圈两步），迈多大（0 到 1）。
+    float2 way;
+    float stride, going;
+    /// 左右两只钳子举多高（0 是抱在胸前，1 是举过头顶），往嘴里送几成。
+    float left, right, leftFeed, rightFeed;
+    /// 钳子张开多少（弧度）；哪只大：1 是左边，-1 是右边。
+    float leftOpen, rightOpen, big;
+    /// 离地多高。
+    float hop;
+    /// 两只眼睛各竖起来几成，往哪边看（弧度）；埋进沙里几成。
+    float leftEye, rightEye, look, bury;
+    /// 前仰、往左边翘起来（弧度），身子抬高多少，腿往里收几成。
+    float lean, roll, up, tuck;
+    /// 有多实，哪一只，它待的那天有多黑。
+    float seen, odd, dusk, pad;
+};
+
+/// 埋到 1 的时候身子往下沉这么多，只剩眼睛在外面。
+constant float SINK = 34;
+
+// MARK: 模子
+
+enum Part { SHELL = 0, STALK = 1, EYE = 3, ARM = 5, WRIST = 7, PALM = 9, THUMB = 11, THIGH = 13, SHIN = 21, PARTS = 29 };
+
+/// 壳：`turn` 是绕着竖轴转到哪（0 是正前面），`rise` 是从肚皮正中（0）到背正中（π）。
+static float3 shellAt(float turn, float rise) {
+    const float n = 2.35f;
+    float c = cos(turn), s = sin(turn), off = abs(turn - 2 * PI * round(turn / (2 * PI)));
+    float wide = pow(pow(abs(c) / 20.5f, n) + pow(abs(s) / 28.5f, n), -1 / n), rim = pow(max(sin(rise), 0.0f), 6);
+    // 越往后越窄；前侧边上一排小齿；两只眼睛中间往外拱一点。
+    wide *= 1 - 0.10f * smoothstep(0.2f, -1.0f, c);
+    wide += rim * (1.6f * smoothstep(0.55f, 0.75f, off) * smoothstep(1.75f, 1.45f, off) * pow(0.5f + 0.5f * cos(off * 17), 2) + 1.2f * smoothstep(0.35f, 0.0f, off));
+    bool top = rise > PI / 2;
+    float out = pow(max(sin(rise), 0.0f), top ? 0.80f : 0.92f);
+    float3 p = float3(c * wide * out, s * wide * out, 15.5f - cos(rise) * (top ? 13.5f : 7.5f));
+    // 往后塌一点，背才不像半个球。
+    if (top) p.z -= 1.6f * smoothstep(4.0f, -17.0f, p.x) * (1 - rim);
+    return p;
+}
+
+kernel void mold(device Corner *net [[buffer(0)]], constant Patch &patch [[buffer(1)]], uint2 id [[thread_position_in_grid]]) {
+    int part = patch.part;
+    float turn = 2 * PI * id.x / patch.across, t = float(id.y) / patch.down;
+    Corner out;
+    if (part == SHELL) {
+        const float e = 0.01f;
+        float rise = PI * t, near = clamp(rise, 0.05f, PI - 0.05f);
+        float3 a = shellAt(turn + e, near) - shellAt(turn - e, near), b = shellAt(turn, near + e) - shellAt(turn, near - e), n = cross(a, b);
+        out = { float4(shellAt(turn, rise), part), float4(normalize(n), 1) };
+    } else {
+        // 别的都是一截管子，摆姿势时才知道在哪：只记从头到尾到了几成、绕到哪。两头密一点。
+        out = { float4(t - 0.62f * sin(2 * PI * t) / (2 * PI), cos(turn), sin(turn), part), float4(0) };
+    }
+    net[patch.first + int(id.y) * patch.across + int(id.x)] = out;
+}
+
+// MARK: 摆姿势
+
+/// 一截管子从头到尾多粗：离头几成的地方，半高、半厚。
+constant float3 STALKS[] = { float3(0), float3(0.06f, 2.7f, 2.7f), float3(0.5f, 1.9f, 1.9f), float3(0.94f, 2.3f, 2.3f), float3(1, 0, 0) };
+constant float3 ARMS[] = { float3(0), float3(0.10f, 3.4f, 3.2f), float3(0.60f, 4.2f, 3.7f), float3(0.92f, 3.7f, 3.3f), float3(1, 0, 0) };
+constant float3 WRISTS[] = { float3(0), float3(0.10f, 3.9f, 3.6f), float3(0.50f, 5.0f, 4.4f), float3(0.90f, 4.1f, 3.7f), float3(1, 0, 0) };
+constant float3 PALMS[] = { float3(0), float3(0.06f, 4.4f, 3.9f), float3(0.28f, 8.6f, 6.2f), float3(0.46f, 7.7f, 5.6f), float3(0.61f, 4.2f, 3.5f), float3(0.82f, 2.7f, 2.2f), float3(0.96f, 1.1f, 1.0f), float3(1, 0, 0) };
+constant float3 THUMBS[] = { float3(0), float3(0.10f, 3.5f, 3.0f), float3(0.40f, 3.1f, 2.6f), float3(0.80f, 1.8f, 1.5f), float3(0.97f, 0.7f, 0.6f), float3(1, 0, 0) };
+constant float3 THIGHS[] = { float3(0), float3(0.08f, 3.1f, 2.3f), float3(0.35f, 4.3f, 2.6f), float3(0.85f, 3.2f, 2.2f), float3(1, 0, 0) };
+constant float3 SHINS[] = { float3(0), float3(0.06f, 2.8f, 2.1f), float3(0.30f, 3.0f, 2.1f), float3(0.62f, 1.8f, 1.5f), float3(0.92f, 0.75f, 0.7f), float3(1, 0, 0) };
+template <int N> static float2 thick(float u, constant float3 (&knots)[N]) {
+    int k = 1;
+    while (k < N - 1 && u > knots[k].x) k++;
+    float3 a = knots[k - 1], b = knots[k];
+    float t = saturate((u - a.x) / (b.x - a.x));
+    // 两头圆圆地收口。
+    t = k == 1 ? sqrt(t * (2 - t)) : k == N - 1 ? 1 - sqrt(1 - t * t) : t * t * (3 - 2 * t);
+    return mix(a.yz, b.yz, t);
+}
+/// 哪一种管子在 `u` 那里：半高、半厚、正中线往上偏多少。
+static float3 girth(int kind, float u) {
+    switch (kind) {
+    case STALK: return float3(thick(u, STALKS), 0);
+    case ARM: return float3(thick(u, ARMS), 1.5f * sin(PI * u));
+    case WRIST: return float3(thick(u, WRISTS), 0);
+    // 掌上鼓下收，前半截是不动的那根指头，指尖往上勾。
+    case PALM: return float3(thick(u, PALMS), 3.4f * smoothstep(0.72f, 1.0f, u) - 3.6f * smoothstep(0.34f, 0.64f, u));
+    case THUMB: return float3(thick(u, THUMBS), 3.0f * sin(PI * u) - 0.8f * u);
+    case THIGH: return float3(thick(u, THIGHS), 1.2f * sin(PI * u));
+    default: return float3(thick(u, SHINS), 2.0f * sin(PI * u));
+    }
+}
+/// 一截管子：从 `from` 往 `way`（多长就多长），`up` 是哪边算上。
+struct Limb { float3 from, way, up; float scale; };
+static void tube(Limb l, int kind, float3 rest, thread float3 &p, thread float3 &n) {
+    const float e = 0.012f;
+    float u = rest.x, v = clamp(u, e, 1 - e);
+    float3 side = normalize(cross(l.way, l.up)), up = normalize(cross(side, l.way));
+    float3 now = girth(kind, u) * l.scale, a = girth(kind, v - e) * l.scale, b = girth(kind, v + e) * l.scale;
+    p = l.from + l.way * u + up * (now.z + rest.y * now.x) + side * rest.z * now.y;
+    float3 along = l.way * 2 * e + up * (b.z - a.z + rest.y * (b.x - a.x)) + side * rest.z * (b.y - a.y);
+    n = normalize(cross(side * rest.y * max(now.y, 0.05f) - up * rest.z * max(now.x, 0.05f), along));
+}
+
+/// 身子歪、仰、抬、蹦、埋。`place` 不给就只转方向。
+static float3 torso(float3 v, Crab b, bool place) {
+    if (place) v.z -= 15;
+    v.xz = spun(v.xz, b.lean);
+    v.yz = spun(v.yz, b.roll);
+    if (place) v.z += 15 + b.up + b.hop - SINK * b.bury;
+    return v;
+}
+/// 两截骨头从 `a` 够到 `b`，中间那一节往 `pole` 那边拱，在哪。
+static float3 joint(float3 a, float3 b, float one, float two, float3 pole) {
+    float3 l = b - a, along = normalize(l);
+    float far = clamp(length(l), abs(one - two) + 0.5f, one + two - 0.3f), x = (far * far + one * one - two * two) / (2 * far);
+    return a + along * x + normalize(pole - along * dot(pole, along)) * sqrt(max(one * one - x * x, 0.0f));
+}
+
+/// 一只钳子：手腕在哪，指着哪边，哪边是张口那边（活动的指头在那边），多大。`side` 是 1 左 -1 右。
+struct Claw { float3 wrist, along, up; float scale; };
+static Claw clawOf(Crab b, float side) {
+    float raise = side > 0 ? b.left : b.right, feed = side > 0 ? b.leftFeed : b.rightFeed, k = smoothstep(0.0f, 1.0f, raise), more = clamp(raise - 1, -0.3f, 0.6f) * step(1.0f, raise);
+    float3 m = float3(1, side, 1);
+    float3 wrist = mix(float3(29, 30, 12), float3(15, 42, 33), k) + float3(4, 7, -1) * 4 * k * (1 - k) * 0.6f + float3(-2, 12, 4) * more;
+    float3 along = mix(float3(0.50f, -0.82f, -0.04f), float3(0.10f, -0.16f, 0.98f), k) + float3(0.3f, 0.25f, 0.35f) * 4 * k * (1 - k) + float3(0, 0.5f, 0) * more;
+    float3 up = mix(float3(0.10f, 0.08f, 1), float3(0.05f, -1, -0.1f), k);
+    // 夹着一小撮沙往嘴里送。
+    wrist = mix(wrist, float3(29.5f, 19, 14.5f), feed);
+    along = mix(along, float3(-0.42f, -0.84f, 0.10f), feed);
+    return { torso(wrist * m, b, true), torso(normalize(along * m), b, false), torso(normalize(up * m), b, false), b.big * side > 0 ? 1.26f : 0.96f };
+}
+
+/// 第 `leg` 条腿（0 最前，3 最后）踩在哪，它自己的坐标，还没迈步。
+static float2 footing(int leg, float side) {
+    float fan = 0.56f - 0.41f * leg;
+    return float2(9 - 7.2f * leg + 35 * sin(fan), side * (22 + 36 * cos(fan)));
+}
+/// 八条腿分两组，一组落地一组抬起来。一步迈这么远的一半。
+constant float PACE = 8.5f;
+static float3 footOf(Crab b, int leg, float side) {
+    float phase = fract(b.stride / (2 * PI) + ((leg + (side > 0 ? 1 : 0)) % 2 ? 0.5f : 0.0f) + 0.03f * leg), lift = phase < 0.5f ? 0 : sin((phase - 0.5f) * 2 * PI);
+    float2 g = footing(leg, side) + b.way * PACE * (phase < 0.5f ? 1 - 4 * phase : 4 * phase - 3) * b.going;
+    return float3(g * mix(1.0f, 0.60f, b.tuck), 7.5f * lift * b.going + 0.6f + b.hop * mix(1.0f, 0.8f, b.tuck) - SINK * b.bury);
+}
+
+/// 网上的一个点摆到它该在的地方：转过去以前的坐标，z 是离沙面多高。
+static void pose(Corner c, Crab b, thread float3 &p, thread float3 &n) {
+    int part = int(c.at.w);
+    float3 rest = c.at.xyz;
+    if (part == SHELL) {
+        p = torso(rest, b, true);
+        n = torso(c.facing.xyz, b, false);
+    } else if (part < ARM) {
+        // 眼睛：杆子从壳的前沿竖起来，收的时候往两边倒下去。
+        float side = (part - 1) % 2 ? -1 : 1, up = side > 0 ? b.leftEye : b.rightEye;
+        float3 root = float3(15, 8.2f * side, 19.5f), way = normalize(mix(float3(0.10f, 0.97f * side, 0.10f), float3(-0.06f, 0.10f * side, 1), up) + float3(0.10f * (cos(b.look) - 1), 0.17f * sin(b.look), 0) * up);
+        float3 tip = root + way * 24.5f;
+        if (part < EYE) return tube({ torso(root, b, true), torso(way * 23, b, false), torso(float3(1, 0, 0), b, false), 1 }, STALK, rest, p, n);
+        float a = rest.x * PI, r = sin(a);
+        float3 across = normalize(cross(way, float3(1, 0, 0))), front = cross(across, way), o = -cos(a) * way * 5.9f + r * 5.3f * (rest.y * front + rest.z * across), m = -cos(a) * way * 5.3f + r * 5.9f * (rest.y * front + rest.z * across);
+        p = torso(tip + o, b, true);
+        n = normalize(torso(m, b, false));
+    } else if (part < THIGH) {
+        float side = (part - ARM) % 2 ? -1 : 1;
+        Claw w = clawOf(b, side);
+        float3 shoulder = torso(float3(13, 21 * side, 12.5f), b, true), elbow = joint(shoulder, w.wrist, 18, 17, torso(float3(0.15f, side, 0.45f), b, false));
+        if (part < WRIST) tube({ shoulder, elbow - shoulder, float3(0, 0, 1), 1 }, ARM, rest, p, n);
+        else if (part < PALM) tube({ elbow, w.wrist + w.along * 2 - elbow, float3(0, 0, 1), 1 }, WRIST, rest, p, n);
+        else if (part < THUMB) tube({ w.wrist, w.along * 28 * w.scale, w.up, w.scale }, PALM, rest, p, n);
+        else {
+            float open = side > 0 ? b.leftOpen : b.rightOpen, cs = cos(open), sn = sin(open);
+            float3 out = normalize(w.up - w.along * dot(w.up, w.along));
+            tube({ w.wrist + (w.along * 13.2f + out * 4.4f) * w.scale, (w.along * cs + out * sn) * 15 * w.scale, out * cs - w.along * sn, w.scale }, THUMB, rest, p, n);
+        }
+    } else {
+        int leg = (part - THIGH) % 8 / 2;
+        float side = part % 2 ? 1 : -1;
+        float3 hip = torso(float3(9 - 7.2f * leg, 23.5f * side, 12.5f), b, true), foot = footOf(b, leg, side), knee = joint(hip, foot, 23, 31, float3(0, 0.30f * side, 1));
+        if (part < SHIN) tube({ hip, knee - hip, float3(0, 0, 1), 1 }, THIGH, rest, p, n);
+        else tube({ knee, foot - knee, float3(0, side, 0.8f), 1 }, SHIN, rest, p, n);
+    }
+}
+
+/// 一粒一粒的圆点子：`p` 一格一粒，有的格子没有。
+static float dots(float2 p) {
+    float2 cell = floor(p), dice = hash22(cell), o = p - cell - 0.30f - 0.40f * dice;
+    float wide = 0.10f + 0.17f * hash12(cell + 9);
+    return smoothstep(wide, wide * 0.6f, length(o)) * step(0.35f, hash12(cell + 57));
+}
+
+// MARK: 螃蟹
+
+struct Chitin {
+    float4 position [[position]];
+    /// 壳上是站着时在哪；别的是从头到尾到了几成、绕到哪。
+    float3 rest;
+    /// 这会儿朝哪、在哪（没转过去以前的坐标，z 是离沙面多高）。
+    float3 facing, now;
+    float3 sun [[flat]], claw [[flat]], other [[flat]], hub [[flat]];
+    int part [[flat]];
+    float seen [[flat]], dusk [[flat]], odd [[flat]];
+};
+static float4 stand(float3 p, Crab b, constant Field &f) {
+    float3 w = float3(spun(p.xy, b.heading), p.z) * b.size;
+    float4 at = placed(b.at + float2(w.x, -(w.y * TILT.x + w.z * TILT.y)), f);
+    // 离看的人多近：身子底下那一点的远近，加上自己身上的前后。
+    at.z = 0.5f + (-b.at.y / TILT.x * TILT.y + w.y * TILT.y - w.z * TILT.x) / 8000;
+    return at;
+}
+vertex Chitin crab(uint id [[vertex_id]], uint k [[instance_id]], constant Field &f [[buffer(0)]], const device Crab *crabs [[buffer(1)]], const device Corner *net [[buffer(2)]]) {
+    Crab b = crabs[k];
+    Corner c = net[id];
+    Chitin out;
+    float3 p, n;
+    pose(c, b, p, n);
+    out.position = stand(p, b, f);
+    out.rest = c.at.xyz;
+    out.facing = float3(spun(n.xy, b.heading), n.z);
+    out.now = p;
+    out.sun = float3(spun(SUN.xy, -b.heading), SUN.z);
+    Claw one = clawOf(b, 1), two = clawOf(b, -1);
+    out.claw = one.wrist + one.along * 9 * one.scale;
+    out.other = two.wrist + two.along * 9 * two.scale;
+    out.hub = torso(float3(0, 0, 16), b, true);
+    out.part = int(c.at.w);
+    out.seen = b.seen;
+    out.dusk = b.dusk;
+    out.odd = b.odd;
+    return out;
+}
+
+/// 太阳、天光、沙子映上来的光。还没轮到的那天、夜里都暗。
+struct Lamp { float3 key, sky, sand; };
+static Lamp lampAt(float dusk, float night) {
+    float3 dim = mix(float3(1), mix(float3(0.66f, 0.66f, 0.78f), float3(0.66f, 0.69f, 0.78f), night), dusk);
+    return { mix(float3(1.0f, 0.94f, 0.83f) * 1.30f, float3(0.62f, 0.73f, 1.0f) * 0.74f, night) * dim * mix(1.0f, 0.80f, dusk),
+             mix(float3(0.64f, 0.79f, 1.0f) * 0.44f, float3(0.17f, 0.22f, 0.45f) * 0.44f, night) * mix(float3(1), dim, 0.6f),
+             mix(float3(1.0f, 0.87f, 0.68f) * 0.42f, float3(0.24f, 0.27f, 0.45f) * 0.30f, night) * dim };
+}
+
+/// 壳是什么颜色。
+static float3 paint(Chitin in, texture2d<float> grain, thread float &gloss, thread float &open) {
+    float3 red = mix(hex(0xD93C1E), hex(0xEC6A2C), in.odd), orange = mix(hex(0xF2803F), hex(0xFBA04C), in.odd), deep = mix(hex(0xA32A16), hex(0xC04A1C), in.odd);
+    const float3 cream = hex(0xFFEBCD), tip = hex(0x5B2417);
+    float3 r = in.rest;
+    int part = in.part;
+    gloss = 0.55f;
+    open = 1;
+    if (part == SHELL) {
+        float y = abs(r.y), rim = length(float2(r.x / 20, r.y / 28));
+        float3 c = mix(mix(red, deep, 0.45f * smoothstep(0.75f, 0.0f, rim)), orange, 0.75f * smoothstep(0.62f, 1.0f, rim));
+        // 背上的沟：中间一个「H」。
+        float groove = max(smoothstep(1.5f, 0.2f, abs(y - 8.2f - 0.045f * r.x * r.x)) * smoothstep(-14.0f, -7.0f, r.x) * smoothstep(12.0f, 5.0f, r.x), smoothstep(1.3f, 0.2f, abs(r.x + 1.5f - 0.02f * y * y)) * smoothstep(12.0f, 8.0f, y));
+        c = mix(c, deep, 0.55f * groove);
+        // 细细碎碎的浅点子。
+        c = mix(c, cream, 0.62f * max(dots(r.xy / 5.2f + in.odd * 40), dots(r.xy / 3.4f + in.odd * 90) * 0.8f) * smoothstep(0.15f, 0.75f, rim));
+        // 肚皮是奶油色的；嘴在正前面，两块小板。
+        c = mix(c, cream, smoothstep(16.5f, 12.5f, r.z));
+        if (r.x > 12 && r.z < 16) c *= 1 - 0.45f * max(smoothstep(0.9f, 0.2f, y), smoothstep(1.0f, 0.3f, abs(y - 6.5f)));
+        open = mix(0.40f, 1.0f, smoothstep(8.0f, 17.0f, r.z));
+        return c;
+    }
+    if (part < EYE) { gloss = 0.3f; return mix(orange, cream, 0.35f + 0.4f * r.x); }
+    if (part < ARM) { gloss = 2; return hex(0x120C0C); }
+    if (part < PALM) return mix(red, orange, 0.35f + 0.35f * r.y);
+    if (part < THIGH) {
+        // 钳子：上面红，掌心浅，指尖是奶油色的。
+        float far = part < THUMB ? smoothstep(0.55f, 0.86f, r.x) : smoothstep(0.25f, 0.85f, r.x);
+        float3 c = mix(red, orange, 0.5f + 0.5f * r.z * (part % 2 ? 1 : -1));
+        c = mix(c, cream, 0.55f * dots(float2(r.x * 6.5f, atan2(r.z, r.y) * 1.6f) + in.odd * 50));
+        return mix(c, cream, 0.92f * far);
+    }
+    // 腿：一节一节深浅相间，尖是深的。
+    if (part < SHIN) { open = mix(0.45f, 1.0f, smoothstep(0.0f, 0.55f, r.x)); return mix(mix(orange, red, smoothstep(0.15f, 0.55f, r.x)), cream, 0.65f * smoothstep(0.86f, 0.98f, r.x)); }
+    return mix(mix(mix(cream, orange, smoothstep(0.02f, 0.14f, r.x)), red, smoothstep(0.25f, 0.5f, r.x) * 0.7f), tip, smoothstep(0.72f, 0.92f, r.x));
+}
+
+static float3 lit(Chitin in, constant Field &f, texture2d<float> grain) {
+    float3 n = normalize(in.facing), v = -VIEW;
+    float gloss, open;
+    float3 a = paint(in, grain, gloss, open), o = in.now + 0.5f * in.sun;
+    float dark = in.part == SHELL ? max(blocked(o, in.sun, in.claw, float3(8.5f), 3), blocked(o, in.sun, in.other, float3(8.5f), 3)) : blocked(o, in.sun, in.hub, float3(19, 27, 11), in.part < ARM ? 14 : 4);
+    Lamp lamp = lampAt(in.dusk, f.night);
+    // 离沙近的地方，沙子把天光挡掉一些。
+    open *= mix(0.62f, 1.0f, smoothstep(0.0f, 16.0f, in.now.z));
+    float light = saturate((dot(n, SUN) + 0.10f) / 1.10f) * (1 - dark), edge = 1 - saturate(dot(n, v));
+    float3 c = a * (lamp.key * light + open * (lamp.sky * (0.55f + 0.45f * n.z) + lamp.sand * (0.5f - 0.5f * n.z)));
+    float3 h = normalize(SUN + v);
+    if (gloss > 1) {
+        // 眼珠子又黑又亮：太阳映成一个小白点，天映成上面一弯。
+        c += lamp.key * 1.9f * smoothstep(0.955f, 0.975f, dot(n, normalize(h + float3(0.10f, 0, 0.06f)))) + lamp.sky * (0.55f * pow(edge, 3) + 0.22f * smoothstep(0.35f, 1.0f, n.z)) + lamp.sand * 0.16f * smoothstep(0.1f, -0.7f, n.z);
+    } else {
+        // 硬壳上一层亮釉。
+        c += gloss * lamp.key * (1 - dark) * (0.80f * pow(saturate(dot(n, h)), 80.0f) + 0.10f * pow(saturate(dot(n, h)), 10.0f));
+        c += lamp.sky * open * 0.55f * pow(edge, 4);
+    }
+    return shown(c);
+}
+/// 好好站着的：整只都在沙上面，实的，前面的挡住后面的就不用画。
+fragment float4 chitin(Chitin in [[stage_in]], constant Field &f [[buffer(0)]], texture2d<float> grain [[texture(0)]]) { return float4(lit(in, f, grain), 1); }
+/// 埋着的、正淡出淡入的。沙面以下的看不见；挨着沙的地方毛毛的，不是一刀切齐。
+fragment float4 buried(Chitin in [[stage_in]], constant Field &f [[buffer(0)]], texture2d<float> grain [[texture(0)]]) {
+    float sand = saturate((in.now.z - 0.8f * grain.sample(tiled, in.now.xy / 30).r + 0.7f) * 1.6f);
+    if (sand <= 0.01f) discard_fragment();
+    return float4(lit(in, f, grain), 1) * (in.seen * sand);
+}
+
+/// 影子：整只照着太阳压扁在沙上，形状一点不差。
+struct Cast { float4 position [[position]]; float high; float seen [[flat]]; };
+vertex Cast cast_(uint id [[vertex_id]], uint k [[instance_id]], constant Field &f [[buffer(0)]], const device Crab *crabs [[buffer(1)]], const device Corner *net [[buffer(2)]]) {
+    Crab b = crabs[k];
+    float3 p, n;
+    pose(net[id], b, p, n);
+    float2 g = (spun(p.xy, b.heading) - SUN.xy / SUN.z * max(p.z, 0.0f)) * b.size;
+    return { placed(b.at + float2(g.x, -g.y * TILT.x), f), p.z, b.seen };
+}
+fragment float4 shade(Cast in [[stage_in]]) {
+    if (in.high < 0) discard_fragment();
+    // 离地越高，边越虚，也越淡。
+    return float4(in.seen * mix(1.0f, 0.72f, smoothstep(4.0f, 60.0f, in.high)), 0, 0, 0);
+}
+
+// MARK: 沙上的印子
+
+/// 一步踩下的四个小坑，一圈拱起来的沙，或者一个洞：正中在屏幕上哪里，一个单位几点，脸朝哪边，多深；`kind` 是 1、-1 两组脚，0 是沙堆，2 是洞；往哪边走。
+struct Print { float2 at; float size, heading; float2 way; float deep, kind; };
+struct Step { float4 position [[position]]; float2 p, way [[flat]]; float2 sun [[flat]]; float deep, kind [[flat]]; };
+vertex Step prints(uint corner [[vertex_id]], uint k [[instance_id]], constant Field &f [[buffer(0)]], const device Print *all [[buffer(1)]]) {
+    Print t = all[k];
+    float2 p = (float2(corner & 1, corner >> 1) * 2 - 1) * (t.kind == 0 ? 34 : t.kind == 2 ? 46 : 72), g = spun(p, t.heading) * t.size, at = t.at + float2(g.x, -g.y * TILT.x);
+    return { placed(at, f), p, t.way, spun(normalize(SUN.xy), -t.heading), t.deep * (1 - 0.7f * quiet(at + f.scroll, f)), t.kind };
+}
+fragment float4 stepped(Step in [[stage_in]]) {
+    if (in.kind == 0) {
+        // 眼睛四周拱起来一圈：朝着光的一面亮，背着的暗，正中陷下去。
+        float r = length(in.p), turn = atan2(in.p.y, in.p.x), wobble = 2.2f * sin(turn * 3 + 1) + 1.4f * sin(turn * 7), x = (r + wobble - 18) / 8, slope = -2 * x * exp(-x * x) * 1.16f, side = dot(in.p / max(r, 1e-3f), in.sun) * -slope;
+        return float4(0, in.deep * saturate(saturate(-side) * 1.1f + 0.45f * smoothstep(13.0f, 5.0f, r)), in.deep * saturate(side) * 1.6f, 0);
+    }
+    if (in.kind == 2) {
+        // 洞口：里面黑黑的，挖出来的沙一粒一粒滚在四周。
+        float r = length(in.p / float2(16, 14.5f) + 0.05f * sin(atan2(in.p.y, in.p.x) * float2(3, 5))), side = dot(in.p / max(length(in.p), 1e-3f), in.sun), hole = smoothstep(1.02f, 0.80f, r);
+        float x = (r - 1.32f) / 0.30f, slope = -x * exp(-x * x) * 2.3f, dark = max(hole, saturate(side * slope) * 0.7f), light = saturate(-side * slope), cast = hole * smoothstep(-1.4f, 0.5f, side * r);
+        for (int i = 0; i < 22; i++) {
+            float2 dice = hash22(float2(i * 3.7f, i * 1.9f)), at = (19 + 24 * sqrt(dice.x)) * float2(cos(i * 2.4f), sin(i * 2.4f)), o = in.p - at;
+            float wide = 1.9f + 1.6f * dice.y, q = length(o) / wide, lit = dot(o / wide, in.sun);
+            dark = max(dark, smoothstep(1.05f, 0.8f, q) * saturate(0.35f - 0.9f * lit));
+            light = max(light, smoothstep(1.05f, 0.8f, q) * saturate(0.25f + lit));
+            cast = max(cast, 0.7f * smoothstep(1.2f, 0.5f, length(in.p - at + in.sun * wide * 0.9f) / wide) * smoothstep(0.85f, 1.05f, q));
+        }
+        return float4(cast, dark, light, 0) * in.deep;
+    }
+    float dark = 0, light = 0;
+    for (int i = 0; i < 4; i++) {
+        float side = (i % 2 == 0) == (in.kind > 0) ? 1 : -1;
+        float2 o = in.p - footing(i, side) - in.way * PACE;
+        float r = length(o * float2(1, 0.8f)) / 3.6f, lit = dot(o / max(length(o), 1e-3f), in.sun);
+        dark = max(dark, smoothstep(1.05f, 0.35f, r) * (0.68f + 0.32f * lit));
+        light = max(light, smoothstep(1.9f, 1.2f, r) * smoothstep(0.8f, 1.2f, r) * saturate(-lit));
+    }
+    return float4(0, dark * in.deep, light * in.deep, 0);
+}
+
+// MARK: 沙子和海
+
+/// 今天那一页最上面是海，一浪一浪地涌上来又退下去。水边在哪（离那一页的顶多远），湿到哪。
+static float2 shore(float x, float time) {
+    float bend = 15 * (noise2(float2(x / 170, 3)) - 0.5f) + 7 * (noise2(float2(x / 47, 9)) - 0.5f);
+    float wave = sin(2 * PI * time / 9 + x / 240) + 0.35f * sin(2 * PI * time / 5.7f - x / 150);
+    return float2(50 + bend + 9 * wave, 63 + bend);
+}
+
+constant float MESH = 4;
+struct Grit { float4 position [[position]]; float2 page; float lit, dusk, calm; };
+/// 沙面慢慢地起伏，隔 4 点算一次。
+static float dune(float2 g) { return fbm2(g / 230 + 3.1f, 2) * 25; }
+vertex Grit dunes(uint id [[vertex_id]], uint row [[instance_id]], constant Field &f [[buffer(0)]]) {
+    float2 page = (floor(f.scroll / MESH) + float2(id >> 1, row + (id & 1))) * MESH, at = page - f.scroll, g = float2(page.x, -page.y / TILT.x);
+    const float e = 3;
+    float h = dune(g), calm = quiet(page, f);
+    float3 n = normalize(float3(h - dune(g + float2(e, 0)), h - dune(g + float2(0, e)), e * mix(1.0f, 1.6f, calm)));
+    return { placed(at, f), page, dot(n, SUN) / SUN.z, duskAt(at, f), calm };
+}
+/// 沙子是什么颜色：`lit` 1 是平地。
+static float3 sandAt(float lit, float dusk, float night) {
+    float3 day = mix(hex(0xD6BC94), hex(0xFAEFDA), smoothstep(0.72f, 1.16f, lit)), dark = mix(hex(0x272A3B), hex(0x4D5268), smoothstep(0.62f, 1.22f, lit));
+    return mix(day * mix(float3(1), float3(0.70f, 0.70f, 0.82f), dusk), dark * mix(1.0f, 0.64f, dusk), night);
+}
+static float3 trodden(float3 c, float4 marks, float night) {
+    c *= mix(float3(1), mix(float3(0.66f, 0.56f, 0.45f), float3(0.46f, 0.47f, 0.57f), night), saturate(marks.g));
+    c *= 1 + mix(0.13f, 0.30f, night) * saturate(marks.b);
+    return c * mix(float3(1), mix(float3(0.54f, 0.50f, 0.53f), float3(0.42f, 0.44f, 0.55f), night), marks.r);
+}
+/// 影子边上软一点：四周各取一下。
+static float4 soft(texture2d<float> marks, float2 uv) {
+    float2 one = 0.9f / float2(marks.get_width(), marks.get_height());
+    return 0.25f * (marks.sample(flat_, uv + one * float2(1, 0.5f)) + marks.sample(flat_, uv + one * float2(-0.5f, 1)) + marks.sample(flat_, uv - one * float2(1, 0.5f)) + marks.sample(flat_, uv - one * float2(-0.5f, 1)));
+}
+fragment float4 sand(Grit in [[stage_in]], constant Field &f [[buffer(0)]], texture2d<float> marks [[texture(0)]], texture2d<float> grain [[texture(1)]]) {
+    float2 page = in.page;
+    // 风吹出来的一道道细纹，有的地方有，有的地方没有；字底下平平的。竖着变得慢，弯弯曲曲也不会绕成一圈一圈的。
+    float2 r = spun(page * float2(1, 1 / TILT.x), 0.20f);
+    float warp = grain.sample(tiled, r * float2(1, 0.42f) / 640).r, some = smoothstep(0.42f, 0.62f, grain.sample(tiled, page / 900 + 0.37f).b);
+    float wave = fract(r.y / 15 + warp * 5.5f), ripple = wave < 0.30f ? wave / 0.30f : (1 - wave) / 0.70f;
+    float lit = in.lit + (ripple - 0.5f) * 0.20f * some * (1 - 0.85f * in.calm);
+    // 一粒一粒的沙，零零星星几粒深的。
+    float2 fine = grain.sample(tiled, page * 3 / 256).rg;
+    lit += (fine.g - 0.5f) * 0.075f + (fine.r - 0.5f) * 0.10f;
+    float3 c = sandAt(lit, in.dusk, f.night);
+    c *= 1 - 0.20f * step(0.985f, fine.g) * (1 - in.calm);
+    float2 uv = in.position.xy / (float2(marks.get_width(), marks.get_height()) * (f.bare > 0 ? 1 : 2));
+    float2 edge = shore(page.x, f.time) - f.lift;
+    float far = edge.x - page.y, froth = grain.sample(tiled, float2(page.x / 150 + f.time * 0.012f, page.y / 110)).b;
+    // 浪刚退下去的地方是湿的，深一点，映着天。
+    float wet = smoothstep(6.0f, -12.0f, page.y - max(edge.y, edge.x + 6));
+    c *= mix(float3(1), mix(float3(0.80f, 0.77f, 0.75f), float3(0.74f, 0.78f, 0.88f), f.night), wet);
+    c = trodden(c, soft(marks, uv), f.night);
+    if (far > -7) {
+        float dim = mix(1.0f, mix(0.74f, 0.66f, f.night), in.dusk);
+        float3 shallow = mix(hex(0xCFEDE4), hex(0x3A5570), f.night) * dim, deep = mix(hex(0x86D2D6), hex(0x1F3C58), f.night) * dim, foam = mix(hex(0xFFFFFF), hex(0x9DB0CC), f.night) * dim;
+        // 水底下的光纹。
+        float net = abs(grain.sample(tiled, page / 95 + float2(f.time * 0.013f, 0)).r - grain.sample(tiled, page / 120 - float2(f.time * 0.011f, f.time * 0.006f)).b);
+        float3 water = mix(shallow, deep, smoothstep(0.0f, 52.0f, far)) * (1 + 0.16f * smoothstep(0.10f, 0.0f, net));
+        c = mix(c, water, smoothstep(0.0f, 5.0f, far) * mix(0.62f, 0.95f, smoothstep(0.0f, 30.0f, far)));
+        // 最前头一道细细的白沫，后面拖着一片碎的，像花边一样有一个个小洞。
+        float hole = abs(grain.sample(tiled, page / 46 + float2(f.time * 0.008f, 0)).b - grain.sample(tiled, page / 64 + float2(0.3f, f.time * 0.010f)).r);
+        float line = smoothstep(-2.0f - 2 * froth, 0.5f, far) * smoothstep(5.5f + 5 * froth, 1.5f, far), trail = smoothstep(2.0f, 8.0f, far) * smoothstep(34 * froth + 10, 9.0f, far);
+        c = mix(c, foam, saturate(line + 0.80f * trail * smoothstep(0.13f, 0.02f, hole)));
+    }
+    return float4(plain(c) + dither(in.position.xy), 1);
+}
+
+/// 照片用：底下透明，影子照平地上的沙子算出来有多深，换成盖上去的一层深褐：白天、夜里的沙上都是影子。右边慢慢淡掉，照片裁得再窄也没有一道边。
+fragment float4 stain(Whole in [[stage_in]], constant Field &f [[buffer(0)]], texture2d<float> marks [[texture(0)]]) {
+    float3 c = sandAt(1, 0, f.night), flat = plain(c), dark = plain(trodden(c, marks.sample(flat_, in.uv), f.night));
+    const float3 ink = float3(0.28f, 0.20f, 0.18f);
+    float a = saturate((flat.g - dark.g) / (flat.g - ink.g)) * smoothstep(1.0f, 0.80f, in.uv.x);
+    return float4(ink * a, a);
+}
+
+// MARK: 贝壳、石子、海星
+
+/// 一格地里最多一样，一格多大，点。
+constant float LOT = 118;
+struct Find { float4 position [[position]]; float2 p; float2 sun [[flat]]; float kind [[flat]], odd [[flat]], size [[flat]], dusk [[flat]]; };
+vertex Find finds(uint corner [[vertex_id]], uint id [[instance_id]], constant Field &f [[buffer(0)]]) {
+    int across = int(f.size.x / LOT) + 3;
+    float2 cell = floor(f.scroll / LOT) + float2(int(id) % across, int(id) / across), page = (cell + 0.12f + 0.76f * hash22(cell + 7)) * LOT, at = page - f.scroll;
+    float odd = hash12(cell + 41), kind = floor(hash12(cell + 87) * 5);
+    Find out = { float4(2, 2, 0, 1), 0, 0, 0, 0, 0, 0 };
+    // 字底下、水里不放。
+    if (hash12(cell + 13) > 0.62f || quiet(page, f) > 0.02f || page.y + f.lift < 92) return out;
+    float size = mix(5.0f, 8.6f, odd) * (kind == 1 ? 0.72f : kind == 2 ? 1.35f : 1), turn = odd * 91;
+    float2 p = (float2(corner & 1, corner >> 1) * 2 - 1) * 1.75f, g = p * size;
+    out.position = placed(at + float2(g.x, -g.y * TILT.x), f);
+    out.p = spun(p, -turn);
+    out.sun = spun(normalize(SUN.xy), -turn);
+    out.kind = kind;
+    out.odd = odd;
+    out.size = size;
+    out.dusk = duskAt(at, f);
+    return out;
+}
+/// 一样东西的高低：平地上是 0 以下，`tone` 是它自己的深浅花纹。
+static float relief(float2 p, float kind, float odd, thread float &tone) {
+    tone = 0;
+    if (kind == 1) { float r = length(p * float2(1, 1.25f + 0.4f * odd)) * (1 + 0.06f * sin(3 * atan2(p.y, p.x) + odd * 20)); tone = r; return 1 - r * r; }
+    if (kind == 2) {
+        // 海星：五只圆头的手。
+        float a = atan2(p.y, p.x), arm = abs(fract(a / (2 * PI / 5) + 0.5f) - 0.5f) * 2 * PI / 5, r = length(p);
+        float2 q = r * float2(cos(arm), sin(arm));
+        float d = length(float2(max(q.x - 0.74f, 0.0f), q.y)) - mix(0.34f, 0.16f, saturate(q.x / 0.74f));
+        tone = 0.5f + 0.5f * cos(q.x * 26) * smoothstep(0.10f, 0.0f, q.y);
+        return saturate(-d / 0.24f) * (1.7f - saturate(-d / 0.24f)) - step(0.0f, d);
+    }
+    if (kind == 3) {
+        // 螺：一头尖，绕着一圈一圈的棱。
+        float u = (p.x + 0.95f) / 1.9f, wide = 0.48f * sqrt(saturate(1 - u)) * (0.4f + 0.6f * smoothstep(0.0f, 0.16f, u)), y = p.y / max(wide, 1e-3f), rib = fract(u * 5.2f + 0.10f * y);
+        tone = smoothstep(0.0f, 0.2f, rib) * smoothstep(1.0f, 0.75f, rib);
+        return u < 0 || u > 1 || abs(y) > 1 ? -1 : sqrt(1 - y * y) * (0.7f + 0.3f * tone);
+    }
+    // 扇贝：从根上撒开的一把棱。
+    float2 q = p + float2(0, 0.80f);
+    float a = atan2(q.x, q.y), r = length(q), rib = cos(a * 13), edge = 1.58f * (1 + 0.03f * rib) * cos(a * 0.62f);
+    tone = 0.5f + 0.5f * rib;
+    float body = abs(a) > 1.12f ? -1 : (1 - pow(r / edge, 3)) * smoothstep(1.12f, 0.95f, abs(a));
+    return max(body > 0 ? 0.25f + 0.75f * body + 0.10f * rib : -1, abs(p.x) < 0.34f && abs(p.y + 0.76f) < 0.13f ? 0.6f : -1);
+}
+fragment float4 treasure(Find in [[stage_in]], constant Field &f [[buffer(0)]]) {
+    float tone, spare;
+    float high = relief(in.p, in.kind, in.odd, tone), wide = fwidth(in.p.x) + fwidth(in.p.y);
+    // 影子就是它自己往背光那边挪一点。
+    float under = smoothstep(0.0f, 0.35f, relief(in.p + in.sun * 0.20f, in.kind, in.odd, spare)) * 0.42f;
+    const float e = 0.05f;
+    float2 g = float2(relief(in.p + float2(e, 0), in.kind, in.odd, spare) - high, relief(in.p + float2(0, e), in.kind, in.odd, spare) - high) / e;
+    float lit = 1 - 0.30f * clamp(dot(g, in.sun), -1.4f, 1.2f), solid = smoothstep(-wide, wide, high);
+    float3 c;
+    if (in.kind == 1) c = mix(hex(0xA9A297), hex(0xE9E2D6), in.odd) * (1 - 0.10f * tone);
+    else if (in.kind == 2) c = mix(hex(0xE58A5A), hex(0xF3B78B), 0.6f * tone + 0.3f * in.odd);
+    else if (in.kind == 3) c = mix(hex(0xB98A66), hex(0xFBEEDB), tone);
+    else c = mix(mix(hex(0xF0A48E), hex(0xF6C9A4), in.odd), hex(0xFFF5E8), smoothstep(-0.8f, 0.7f, in.p.y) * 0.75f + 0.25f * tone);
+    float3 dim = mix(mix(float3(1), float3(0.70f, 0.70f, 0.82f), in.dusk), float3(0.20f, 0.23f, 0.34f) * mix(1.0f, 0.62f, in.dusk), f.night);
+    float a = max(solid, under * (1 - solid));
+    return float4(plain(c * lit * dim) * solid, a);
+}
+
+// MARK: 溅起来的沙，泡泡
+
+struct Puff { float2 at; float2 speed; float age, size, seen, odd; };
+struct Spray { float4 position [[position]]; float2 p; float size [[flat]], seen [[flat]], soft [[flat]], dusk [[flat]], tone [[flat]]; };
+vertex Spray spray(uint corner [[vertex_id]], uint id [[instance_id]], constant Field &f [[buffer(0)]], const device Puff *puffs [[buffer(1)]]) {
+    Puff p = puffs[id / 10];
+    float k = id % 10, each = hash11(k + p.odd * 7), t = p.age, slow = (1 - exp(-t * 3.4f)) / 3.4f;
+    float2 dice = hash22(float2(k * 3.7f + p.odd * 91, k * 1.3f + p.odd * 17)) * 2 - 1;
+    float2 at = p.at + (p.speed + dice * float2(54, 40) * p.size) * slow + float2(0, 96 * t * t * p.size);
+    // 几团淡淡的尘，别的是蹦起来的沙粒。
+    bool mist = k < 3;
+    Spray out;
+    out.size = (mist ? (5 + 5 * each) * (1 + 2.4f * t) : 0.8f + 1.0f * each) * p.size;
+    out.soft = out.size * (mist ? 1.0f : 0.6f);
+    out.seen = p.seen * smoothstep(0.75f, 0.10f, t) * (mist ? 0.34f : 0.95f);
+    out.p = (float2(corner & 1, corner >> 1) * 2 - 1) * (out.size + 1);
+    out.position = placed(at + out.p, f);
+    out.dusk = duskAt(at, f);
+    out.tone = mist ? 1.05f : mix(0.70f, 1.0f, each);
+    return out;
+}
+fragment float4 grit(Spray in [[stage_in]], constant Field &f [[buffer(0)]]) {
+    return float4(plain(sandAt(in.tone, in.dusk, f.night)), 1) * smoothstep(in.size + 0.3f, in.size - in.soft - 0.3f, length(in.p)) * in.seen;
+}

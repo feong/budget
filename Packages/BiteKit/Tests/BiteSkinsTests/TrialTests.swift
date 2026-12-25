@@ -6,7 +6,7 @@ import simd
 import Testing
 @testable import BiteSkins
 
-/// 试份数的那一页（设置里的「分成几份」）：五片活的地方都一样，几只在上半截走来走去；份数一改，多的从外面来，少的自己走。
+/// 试份数的那一页（设置里的「分成几份」）：八片活的地方都一样，几只在上半截走来走去；份数一改，多的从外面来，少的自己走。
 /// 第一次设置、和正看着的那天改了份数，用的是同一套。
 @MainActor struct TrialTests {
     nonisolated static let kinds = Wild.Kind.allCases
@@ -84,8 +84,8 @@ import Testing
 
     /// `count` 份时每一只该有多大：照这一页一上来就是这么多份的样子，按第几份排好。
     static func sizes(_ kind: Wild.Kind, _ count: Int) -> [Double] { Scene(kind, count: count).alive().sorted { $0.slot! < $1.slot! }.map(\.size) }
-    /// 企鹅有高有矮，高矮是跟着每一只的；别的几种第几份多大是定好的。
-    static func spread(_ kind: Wild.Kind) -> Double { kind == .snow ? 0.17 : 0.02 }
+    /// 企鹅、螃蟹、水豚、刺猬有大有小，大小是跟着每一只的；别的几种第几份多大是定好的。
+    static func spread(_ kind: Wild.Kind) -> Double { kind == .snow ? 0.17 : [.beach, .onsen, .grove].contains(kind) ? 0.14 : 0.02 }
 
     // MARK: 在哪、看不看得见
 

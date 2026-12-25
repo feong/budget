@@ -125,7 +125,7 @@ struct CurrencyPicker: View {
         .font(.body.weight(.medium))
         .padding(.horizontal, 14)
         .frame(height: 44)
-        .background { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(ink.opacity(0.06)) }
+        .background { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(skin.palette.plate(scheme, 0.06)) }
         .contentShape(Rectangle())
         .onTapGesture { searching = true }
     }
@@ -157,7 +157,7 @@ struct CurrencyPicker: View {
             }
             .padding(.horizontal, 18)
             .frame(minHeight: 58)
-            .background { RoundedRectangle(cornerRadius: 18, style: .continuous).fill(ink.opacity(code == selected ? 0.12 : 0.06)) }
+            .background { RoundedRectangle(cornerRadius: 18, style: .continuous).fill(skin.palette.plate(scheme, code == selected ? 0.12 : 0.06)) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.steady)

@@ -1,0 +1,514 @@
+// 水豚泡的那片温泉（`Onsen`）：乳白的水、涟漪、倒影、石头岸、热气、水豚、橘子。前面接着 `wild.msl`、`ground.msl`。
+// 水面是 z = 0。水豚连身子长 106 个单位，头顶离水面 28；它自己的原点在脖子底下的水面上。
+
+struct Capy {
+    /// 脖子底下的水面在屏幕上哪里，一个单位几点，脸朝哪边（0 朝右，往深处转为正）。
+    float2 at;
+    float size, heading;
+    /// 头往左扭、往上抬，身子左边翘起来、船头翘起来（弧度）。
+    float look, nod, roll, pitch;
+    /// 浮起来多少（负的是沉下去），左右两只眼皮合上几成，下巴往哪边嚼。
+    float up, leftLid, rightLid, jaw;
+    /// 两只耳朵往后甩多少，头上有没有毛巾、有没有橘子压着。
+    float leftEar, rightEar, towel, fruit;
+    /// 有多实，哪一只，它待的那天有多黑。
+    float seen, odd, dusk, pad;
+};
+
+// MARK: 模子
+
+enum Part { HULL = 0, EAR = 1, EYE = 3, TOWEL = 5 };
+
+/// 从屁股到鼻尖一整根圆管：离原点多远，正中多高，半宽，半高。脑袋四四方方，和身子差不多粗。
+constant int KNOTS = 11;
+constant float4 SPINE[KNOTS] = {
+    float4(-52, -2, 15, 13), float4(-42, -2.4f, 21.5f, 18.4f), float4(-29, -3, 24.6f, 21.6f), float4(-14, -4.2f, 23.4f, 21), float4(-3, -1.4f, 19.2f, 18), float4(6, 5.6f, 16.2f, 15.6f),
+    float4(14, 12.4f, 15.6f, 14.8f), float4(24, 14, 15.2f, 14.6f), float4(36, 13.4f, 14.0f, 13.4f), float4(46, 12.8f, 13.4f, 12.6f), float4(54, 12.4f, 13.0f, 12.2f),
+};
+static float4 slopeAt(int k) { int a = max(k - 1, 0), b = min(k + 1, KNOTS - 1); return (SPINE[b] - SPINE[a]) / (SPINE[b].x - SPINE[a].x); }
+static float4 spine(float x) {
+    int k = 0;
+    while (k < KNOTS - 2 && x > SPINE[k + 1].x) k++;
+    float4 a = SPINE[k], b = SPINE[k + 1];
+    float wide = b.x - a.x, t = saturate((x - a.x) / wide), tt = t * t, ttt = tt * t;
+    return a * (2 * ttt - 3 * tt + 1) + slopeAt(k) * wide * (ttt - 2 * tt + t) + b * (3 * tt - 2 * ttt) + slopeAt(k + 1) * wide * (ttt - tt);
+}
+/// 左眼在哪；左耳朵的根在哪，正贴着头皮。
+constant float3 EYES = float3(27, 12.2f, 21.6f), EARS = float3(10, 10.6f, 21);
+static float squared(float v, float n) { return sign(v) * pow(max(abs(v), 1e-5f), 2 / n); }
+static float3 hullAt(float u, float turn) {
+    // 两头密一点：鼻子那头要平平地收住。
+    float x = mix(-52.0f, 54.0f, u - 0.80f * sin(2 * PI * u) / (2 * PI));
+    float4 k = spine(x);
+    float front = saturate((x - 43) / 11), back = saturate((-36 - x) / 16), e = pow(max(1 - pow(front, 2.7f), 0.0f), 1 / 2.7f) * sqrt(max(1 - back * back, 0.0f));
+    float n = mix(2.1f, 2.9f, smoothstep(8.0f, 34.0f, x)), c = squared(cos(turn), n), s = squared(sin(turn), n);
+    float y = k.z * s, z = k.w * c;
+    // 腮帮子鼓一点，鼻梁平平的，鼻头微微翘起来。
+    y *= 1 + 0.09f * smoothstep(0.25f, -0.55f, c) * smoothstep(16.0f, 38.0f, x);
+    z += 1.3f * smoothstep(40.0f, 49.0f, x) * saturate(c);
+    return float3(x, y * e, k.y + z * e);
+}
+
+kernel void mold(device Corner *net [[buffer(0)]], constant Patch &patch [[buffer(1)]], uint2 id [[thread_position_in_grid]]) {
+    int part = patch.part;
+    float turn = 2 * PI * id.x / patch.across, t = float(id.y) / patch.down;
+    float3 p, n;
+    float extra = 1;
+    if (part == HULL) {
+        const float e = 0.004f;
+        float near = clamp(t, 0.012f, 0.988f);
+        p = hullAt(t, turn);
+        n = normalize(cross(hullAt(near, turn + 0.02f) - hullAt(near, turn - 0.02f), hullAt(near + e, turn) - hullAt(near - e, turn)));
+    } else {
+        float rise = PI * t, side = part % 2 ? 1 : -1;
+        float3 o = float3(sin(rise) * cos(turn), sin(rise) * sin(turn), -cos(rise));
+        if (part < EYE) {
+            // 耳朵：一片圆圆的小勺，往两边斜着竖起来；`extra` 是朝前的那一面。
+            float3 up = normalize(float3(-0.22f, 0.50f * side, 0.86f)), face = normalize(float3(0.92f, 0.30f * side, 0.06f)), across = cross(up, face);
+            p = EARS * float3(1, side, 1) + up * (4.2f + 5.2f * o.z) + across * 4.5f * o.y + face * (1.9f * o.x - 1.3f * (1 - o.y * o.y) * (1 - o.z * o.z) * step(0.0f, o.x));
+            n = normalize(up * o.z / 5.2f + across * o.y / 4.5f + face * o.x / 1.9f);
+            extra = o.x;
+        } else if (part < TOWEL) {
+            p = EYES * float3(1, side, 1) + o * float3(4.5f, 3.6f, 4.3f);
+            n = normalize(o / float3(4.5f, 3.6f, 4.3f));
+        } else {
+            // 叠好的毛巾，方方的，边上圆。
+            float3 q = float3(squared(sin(rise), 5) * squared(cos(turn), 5), squared(sin(rise), 5) * squared(sin(turn), 5), -squared(cos(rise), 3)), r = float3(10.5f, 9.5f, 2.3f);
+            p = float3(13.5f, 0, 28.9f) + q * r;
+            n = normalize(sign(q) * pow(max(abs(q), 1e-4f), 2.6f) / r);
+        }
+    }
+    net[patch.first + int(id.y) * patch.across + int(id.x)] = { float4(p, part), float4(n, extra) };
+}
+
+// MARK: 摆姿势
+
+/// 头绕着脖子扭、抬；`w` 是跟着动几成。`place` 不给就只转方向。
+static float3 necked(float3 v, Capy b, float w, bool place) {
+    const float3 pivot = float3(2, 0, 7);
+    if (place) v -= pivot;
+    v.xz = spun(v.xz, b.nod * w);
+    v.xy = spun(v.xy, b.look * w);
+    return place ? v + pivot : v;
+}
+static float3 afloat(float3 v, Capy b, bool place) {
+    v.yz = spun(v.yz, b.roll);
+    v.xz = spun(v.xz, b.pitch);
+    if (place) v.z += b.up;
+    return v;
+}
+static void pose(Corner c, Capy b, thread float3 &p, thread float3 &n) {
+    int part = int(c.at.w);
+    p = c.at.xyz;
+    n = c.facing.xyz;
+    float w = 1;
+    if (part == HULL) {
+        w = smoothstep(-8.0f, 13.0f, p.x);
+        // 下巴左右磨着嚼。
+        float low = smoothstep(9.0f, 5.0f, p.z) * smoothstep(24.0f, 36.0f, p.x);
+        p += float3(0, 2.0f * b.jaw, -1.5f * abs(b.jaw)) * low;
+    } else if (part < EYE) {
+        float side = part % 2 ? 1 : -1, flick = side > 0 ? b.leftEar : b.rightEar;
+        const float3 root = EARS * float3(1, side, 1);
+        p -= root;
+        p.xz = spun(p.xz, flick); n.xz = spun(n.xz, flick);
+        p.yz = spun(p.yz, -0.5f * flick * side); n.yz = spun(n.yz, -0.5f * flick * side);
+        p += root;
+    } else if (part == TOWEL && b.towel < 0.5f) {
+        p = float3(13, 0, 20);
+    }
+    p = afloat(necked(p, b, w, true), b, true);
+    n = afloat(necked(n, b, w, false), b, false);
+}
+
+// MARK: 光和水的颜色
+
+/// 日头、天光、水面映上来的光。还没轮到的那天天没亮；夜里是灯笼的暖光。
+struct Lamp { float3 key, sky, pool; };
+static Lamp lampAt(float dusk, float night) {
+    float3 dim = mix(float3(1), mix(float3(0.66f, 0.69f, 0.78f), float3(0.64f, 0.66f, 0.74f), night), dusk);
+    return { mix(float3(1.0f, 0.95f, 0.86f) * 1.12f, float3(1.0f, 0.80f, 0.60f) * 0.50f, night) * dim * mix(1.0f, 0.82f, dusk),
+             mix(float3(0.76f, 0.88f, 0.96f) * 0.52f, float3(0.24f, 0.33f, 0.46f) * 0.52f, night) * mix(float3(1), dim, 0.6f),
+             mix(float3(0.80f, 0.96f, 0.90f) * 0.44f, float3(0.16f, 0.34f, 0.36f) * 0.44f, night) * dim };
+}
+/// 水是什么颜色：`tone` 从深到浅。
+static float3 milk(float tone, float dusk, float night) {
+    const float day[] = { 0.0f, 0.5f, 1.0f };
+    const float3 light[] = { hex(0x9FD0C4), hex(0xC6E6DC), hex(0xF1FBF7) }, dark[] = { hex(0x12282E), hex(0x23444A), hex(0x5C8788) };
+    return mix(ramp(tone, day, light) * mix(float3(1), float3(0.72f, 0.76f, 0.84f), dusk), ramp(tone, day, dark) * mix(1.0f, 0.66f, dusk), night);
+}
+/// 再深就看不见了。水豚泡在水里的那一截都压到这里：不用一点一点地丢，挡在后面的也少。
+constant float DEEP = -14;
+/// 离水面 `z` 高（负的是水里）的东西透出来几成。水是乳白的。
+static float clearAt(float z) { return saturate((exp(min(z, 0.0f) / 5) - 0.061f) / 0.939f); }
+
+// MARK: 水豚
+
+struct Fur {
+    float4 position [[position]];
+    /// 站直时在哪；这会儿朝哪；离水面多高。
+    float3 rest, own, facing;
+    float high, extra;
+    int part [[flat]];
+    float seen [[flat]], dusk [[flat]], odd [[flat]], fruit [[flat]], towel [[flat]];
+    float2 lids [[flat]];
+};
+/// 离看的人多近：水面上那一点的远近，加上自己身上的前后。`w` 是离那一点多远，地上的坐标，点。
+static float4 stand(float2 at, float3 w, constant Field &f) {
+    float4 out = placed(at + float2(w.x, -(w.y * TILT.x + w.z * TILT.y)), f);
+    out.z = 0.5f + (-at.y / TILT.x * TILT.y + w.y * TILT.y - w.z * TILT.x) / 8000;
+    return out;
+}
+vertex Fur capy(uint id [[vertex_id]], uint k [[instance_id]], constant Field &f [[buffer(0)]], const device Capy *all [[buffer(1)]], const device Corner *net [[buffer(2)]]) {
+    Capy b = all[k];
+    Corner c = net[id];
+    float3 p, n;
+    pose(c, b, p, n);
+    p.z = max(p.z, DEEP);
+    Fur out;
+    out.position = stand(b.at, float3(spun(p.xy, b.heading), p.z) * b.size, f);
+    out.rest = c.at.xyz;
+    out.own = c.facing.xyz;
+    out.facing = float3(spun(n.xy, b.heading), n.z);
+    out.high = p.z;
+    out.extra = c.facing.w;
+    out.part = int(c.at.w);
+    out.seen = b.seen;
+    out.dusk = b.dusk;
+    out.odd = b.odd;
+    out.fruit = b.fruit;
+    out.towel = b.towel;
+    out.lids = float2(b.leftLid, b.rightLid);
+    return out;
+}
+
+/// 一身的颜色。`gloss` 是湿漉漉、亮晶晶的几成。
+static float3 paint(Fur in, texture2d<float> grain, thread float &gloss) {
+    float3 coat = mix(hex(0x96592F), hex(0xB67A41), in.odd), pale = mix(hex(0xC58D50), hex(0xDDAF75), in.odd), dark = mix(hex(0x5A3826), hex(0x6E4730), in.odd);
+    float3 r = in.rest;
+    gloss = 0.08f;
+    if (in.part == TOWEL) {
+        // 白毛巾，边上两道蓝条，侧面看得出叠了两层。
+        float3 c = mix(hex(0xFBFAF5), hex(0x6FA3CF), smoothstep(0.5f, 0.2f, abs(abs(r.y) - 6.6f)) * step(28.6f, r.z));
+        return c * (1 - 0.28f * smoothstep(0.55f, 0.1f, abs(r.z - 28.9f)) * step(8.0f, max(abs(r.x - 13.5f), abs(r.y)))) * (0.94f + 0.12f * grain.sample(tiled, r.xy / 9).g);
+    }
+    if (in.part >= EYE) {
+        // 眼皮盖下来一半，下沿一道深线；全闭上时底下的也合上来，只剩这道弯弯的线。
+        float lid = in.part % 2 ? in.lids.x : in.lids.y, bow = 0.10f * in.own.x * in.own.x;
+        float over = in.own.z - bow - max(1 - 2.05f * lid, -0.10f), under = mix(-1.4f, -0.10f, smoothstep(0.5f, 0.95f, lid)) + bow - in.own.z;
+        float3 skin = mix(coat, dark, 0.35f);
+        if (max(over, under) > 0) { gloss = 0.1f; return mix(hex(0x1C100B), skin, over > 0 ? smoothstep(0.10f, 0.26f, over) : smoothstep(0.04f, 0.20f, under)); }
+        gloss = 2;
+        return hex(0x140C08);
+    }
+    float hair = grain.sample(tiled, float2(r.x / 85 + in.odd * 3.1f, atan2(r.y, r.z - 6) * 0.95f + in.odd * 7.3f)).r, fine = grain.sample(tiled, float2(r.x / 30 + in.odd, atan2(r.y, r.z - 6) * 2.3f)).b;
+    if (in.part >= EAR) return mix(mix(coat, dark, 0.35f), dark * 0.62f, smoothstep(0.1f, 0.7f, in.extra)) * (0.85f + 0.3f * fine);
+    float3 c = mix(pale, coat, smoothstep(1.0f, 21.0f, r.z));
+    // 从眼睛往前，鼻梁和嘴越来越深；腮帮子是浅的。
+    c = mix(c, dark, 0.62f * smoothstep(30.0f, 48.0f, r.x) * smoothstep(6.0f, 15.0f, r.z));
+    c = mix(c, pale, 0.35f * smoothstep(20.0f, 30.0f, r.x) * smoothstep(42.0f, 32.0f, r.x) * smoothstep(17.0f, 9.0f, r.z));
+    c *= 0.72f + 0.36f * hair + 0.20f * fine;
+    if (r.x > 30) {
+        float y = abs(r.y), front = smoothstep(47.5f, 51.0f, r.x);
+        // 鼻头一块深的，两个斜斜的鼻孔，一道人中，一条不高兴也不生气的嘴。
+        float pad = smoothstep(9.5f, 7.0f, y) * smoothstep(13.5f, 16.5f, r.z) * front;
+        c = mix(c, hex(0x40291E), 0.80f * pad);
+        float2 o = spun(float2(y - 5.6f, r.z - 19.6f), 0.55f) / float2(2.5f, 1.35f);
+        c = mix(c, hex(0x0F0806), smoothstep(1.15f, 0.70f, length(o)) * smoothstep(46.0f, 49.0f, r.x));
+        gloss = mix(gloss, 0.30f, pad);
+        c = mix(c, hex(0x24140D), 0.85f * smoothstep(0.75f, 0.25f, y) * smoothstep(7.8f, 9.0f, r.z) * smoothstep(17.0f, 15.0f, r.z) * front);
+        float lip = 7.9f + 0.045f * y * y * smoothstep(52.0f, 46.0f, r.x) * 0.4f + 1.2f * smoothstep(46.0f, 34.0f, r.x);
+        c = mix(c, hex(0x24140D), 0.88f * smoothstep(0.85f, 0.35f, abs(r.z - lip)) * smoothstep(32.0f, 37.0f, r.x));
+    }
+    // 眼睛四周深一圈；头上压着橘子、毛巾的地方暗一点。
+    float eye = length((r - EYES * float3(1, sign(r.y), 1)) / float3(1.15f, 1, 1));
+    c *= 1 - 0.42f * smoothstep(7.4f, 4.2f, eye);
+    if (r.z > 20) c *= 1 - 0.55f * max(in.fruit * smoothstep(9.5f, 3.0f, length(r.xy - float2(14, 0))), in.towel * smoothstep(3.0f, -1.0f, max(abs(r.x - 13.5f) - 10.5f, abs(r.y) - 9.5f)) * 0.8f);
+    return c;
+}
+/// 从水面往下慢慢看不见；刚露出水面的一圈是湿的。
+static float3 soaked(float3 c, float z, float dusk, float night) {
+    c *= mix(0.66f, 1.0f, smoothstep(0.0f, 3.2f, z));
+    return mix(c, milk(0.5f, dusk, night), z > 0 ? 0 : 1 - exp(z / 6.0f));
+}
+/// 水边不是一刀切齐的，轻轻地晃。
+static float lapped(Fur in, float time, texture2d<float> grain) { return in.high + 1.1f * (grain.sample(tiled, in.rest.xy / 24 + time * 0.02f).r - 0.5f); }
+/// 只比远近。
+fragment float4 furless(Fur in [[stage_in]]) { return 0; }
+fragment float4 fur(Fur in [[stage_in]], constant Field &f [[buffer(0)]], texture2d<float> grain [[texture(0)]]) {
+    float z = lapped(in, f.time, grain);
+    float gloss;
+    float3 n = normalize(in.facing), v = -VIEW, a = paint(in, grain, gloss), h = normalize(SUN + v);
+    Lamp lamp = lampAt(in.dusk, f.night);
+    float light = saturate((dot(n, SUN) + 0.22f) / 1.22f), edge = 1 - saturate(dot(n, v));
+    float3 c = a * (lamp.key * light + lamp.sky * (0.55f + 0.45f * n.z) + lamp.pool * (0.5f - 0.5f * n.z));
+    if (gloss > 1) c += lamp.key * 1.9f * smoothstep(0.93f, 0.96f, dot(n, normalize(h + float3(0.15f, 0, 0.1f)))) + lamp.sky * 0.30f * smoothstep(0.2f, 1.0f, n.z);
+    else c += lamp.key * gloss * pow(saturate(dot(n, h)), 26.0f) + a * lamp.sky * 0.9f * pow(edge, 3);
+    return float4(shown(soaked(c, z, in.dusk, f.night)), 1) * (in.seen * clearAt(z));
+}
+
+// MARK: 橘子、柚子
+
+/// 底下水面上那一点在屏幕上哪里，正中离水面多高，半径，都是点；往哪边歪（地上的方向，弧度），转到哪；0 是橘子，1 是柚子。
+struct Ball { float2 at; float high, size; float2 lean; float turn, kind, seen, dusk, odd, pad; };
+enum { ROUND = 0, LEAF = 1 };
+kernel void rind(device Corner *net [[buffer(0)]], constant Patch &patch [[buffer(1)]], uint2 id [[thread_position_in_grid]]) {
+    float turn = 2 * PI * id.x / patch.across, rise = PI * id.y / patch.down;
+    float3 o = float3(sin(rise) * cos(turn), sin(rise) * sin(turn), -cos(rise)), p = o, n = o;
+    if (patch.part == ROUND) {
+        // 扁一点，头顶一个小窝。
+        float dip = exp(-pow((PI - rise) / 0.30f, 2));
+        p.z = o.z * 0.88f - 0.10f * dip;
+        n = normalize(float3(o.xy * (1 - 0.9f * dip), o.z / 0.88f));
+    } else {
+        // 一片叶子：从蒂上斜着伸出去，中间一道折。
+        const float3 along = normalize(float3(0.88f, 0.30f, 0.36f)), side = normalize(cross(float3(0, 0, 1), along)), up = cross(along, side);
+        float far = 0.5f - 0.5f * cos(rise), wide = 0.34f * sin(PI * pow(far, 0.8f));
+        p = float3(0, 0, 0.78f) + along * 1.05f * far + side * wide * cos(turn) + up * (0.05f * sin(turn) * sin(rise) + 0.22f * abs(cos(turn)) * wide + 0.18f * far * (1 - far));
+        n = normalize(up * sign(sin(turn) + 1e-3f) - side * 0.35f * cos(turn));
+    }
+    net[patch.first + int(id.y) * patch.across + int(id.x)] = { float4(p, patch.part), float4(n, 1) };
+}
+static float3 leaned(float3 v, Ball b) {
+    v.xy = spun(v.xy, b.turn);
+    v.xz = spun(v.xz, -b.lean.x);
+    v.yz = spun(v.yz, -b.lean.y);
+    return v;
+}
+struct Peel { float4 position [[position]]; float3 rest, facing; float high; int part [[flat]]; float kind [[flat]], seen [[flat]], dusk [[flat]], odd [[flat]]; };
+static float3 ballAt(Corner c, Ball b) { return int(c.at.w) == LEAF && b.kind > 0.5f ? float3(0) : leaned(c.at.xyz, b) * b.size + float3(0, 0, b.high); }
+vertex Peel ball(uint id [[vertex_id]], uint k [[instance_id]], constant Field &f [[buffer(0)]], const device Ball *all [[buffer(1)]], const device Corner *net [[buffer(2)]]) {
+    Ball b = all[k];
+    Corner c = net[id];
+    float3 p = ballAt(c, b);
+    return { stand(b.at, p, f), c.at.xyz, leaned(c.facing.xyz, b), p.z, int(c.at.w), b.kind, b.seen, b.dusk, b.odd };
+}
+fragment float4 peeled(Peel in [[stage_in]]) {
+    if (clearAt(in.high * 1.3f) < 0.03f) discard_fragment();
+    return 0;
+}
+fragment float4 zest(Peel in [[stage_in]], constant Field &f [[buffer(0)]], texture2d<float> grain [[texture(0)]]) {
+    float clear = clearAt(in.high * 1.3f);
+    float3 n = normalize(in.facing), v = -VIEW, h = normalize(SUN + v), r = in.rest;
+    Lamp lamp = lampAt(in.dusk, f.night);
+    float light = saturate((dot(n, SUN) + 0.18f) / 1.18f), edge = 1 - saturate(dot(n, v));
+    float3 c;
+    if (in.part == LEAF) {
+        c = mix(hex(0x3F7F33), hex(0x7DB24B), saturate(0.5f + 0.5f * n.z)) * (lamp.key * light + lamp.sky + lamp.pool * 0.5f);
+    } else {
+        // 皮上一个个小坑；蒂是绿的。
+        float pore = grain.sample(tiled, float2(atan2(r.y, r.x) * 0.16f, r.z * 0.20f) + in.odd).g;
+        float3 skin = in.kind > 0.5f ? mix(hex(0xF2C11F), hex(0xFCDD55), in.odd) : mix(hex(0xF57A12), hex(0xFFA22B), in.odd);
+        skin *= 0.90f + 0.14f * pore;
+        skin = mix(skin, hex(0x5C7A2E), smoothstep(0.17f, 0.10f, length(r.xy)) * step(0.0f, r.z));
+        c = skin * (lamp.key * light + lamp.sky * (0.55f + 0.45f * n.z) + lamp.pool * (0.6f - 0.4f * n.z)) + lamp.key * (0.30f * pow(saturate(dot(n, h)), 40.0f) + 0.10f * pow(saturate(dot(n, h)), 8.0f)) + skin * lamp.sky * 0.5f * pow(edge, 3);
+    }
+    return float4(shown(soaked(c, in.high, in.dusk, f.night)), 1) * (in.seen * clear);
+}
+
+// MARK: 影子和倒影（先画在小一半的一张上：红是影子，绿是皮毛的倒影，蓝是橘子的倒影，透明那一份是白沫）
+
+struct Cast { float4 position [[position]]; float high; float4 tint [[flat]]; };
+static float4 thrown(float2 at, float3 w, constant Field &f) { float2 g = w.xy - SUN.xy / SUN.z * max(w.z, 0.0f); return placed(at + float2(g.x, -g.y * TILT.x), f); }
+/// 水里倒过来的一只：往下照着高度量。
+static float4 turned(float2 at, float3 w, constant Field &f) { return placed(at + float2(w.x, -(w.y * TILT.x - max(w.z, 0.0f) * TILT.y)), f); }
+vertex Cast capyShade(uint id [[vertex_id]], uint k [[instance_id]], constant Field &f [[buffer(0)]], const device Capy *all [[buffer(1)]], const device Corner *net [[buffer(2)]]) {
+    Capy b = all[k];
+    float3 p, n;
+    pose(net[id], b, p, n);
+    return { thrown(b.at, float3(spun(p.xy, b.heading), p.z) * b.size, f), p.z, float4(b.seen, 0, 0, 0) };
+}
+vertex Cast capyMirror(uint id [[vertex_id]], uint k [[instance_id]], constant Field &f [[buffer(0)]], const device Capy *all [[buffer(1)]], const device Corner *net [[buffer(2)]]) {
+    Capy b = all[k];
+    float3 p, n;
+    pose(net[id], b, p, n);
+    return { turned(b.at, float3(spun(p.xy, b.heading), p.z) * b.size, f), p.z, float4(0, b.seen, 0, 0) };
+}
+vertex Cast ballShade(uint id [[vertex_id]], uint k [[instance_id]], constant Field &f [[buffer(0)]], const device Ball *all [[buffer(1)]], const device Corner *net [[buffer(2)]]) {
+    Ball b = all[k];
+    float3 p = ballAt(net[id], b);
+    return { thrown(b.at, p, f), p.z, float4(b.seen, 0, 0, 0) };
+}
+vertex Cast ballMirror(uint id [[vertex_id]], uint k [[instance_id]], constant Field &f [[buffer(0)]], const device Ball *all [[buffer(1)]], const device Corner *net [[buffer(2)]]) {
+    Ball b = all[k];
+    float3 p = ballAt(net[id], b);
+    // 顶在头上的，从水里看被脑袋挡着。
+    return { turned(b.at, p, f), p.z, float4(0, 0, b.seen * smoothstep(3.0f, 1.2f, b.high / b.size), 0) };
+}
+fragment float4 shade(Cast in [[stage_in]]) {
+    if (in.high < 0) discard_fragment();
+    return in.tint * mix(1.0f, 0.45f, smoothstep(4.0f, 50.0f, in.high));
+}
+
+/// 水面上的一片白沫：在哪，多大，有多浓。
+struct Foam { float2 at; float size, seen; };
+struct Suds { float4 position [[position]]; float2 p; float seen [[flat]]; };
+vertex Suds foam(uint corner [[vertex_id]], uint k [[instance_id]], constant Field &f [[buffer(0)]], const device Foam *all [[buffer(1)]]) {
+    Foam b = all[k];
+    float2 p = float2(corner & 1, corner >> 1) * 2 - 1;
+    return { placed(b.at + p * float2(1, TILT.x) * b.size, f), p, b.seen };
+}
+fragment float4 suds(Suds in [[stage_in]]) { return float4(0, 0, 0, in.seen * smoothstep(1.0f, 0.0f, length(in.p))); }
+
+// MARK: 涟漪（水面往哪边斜，先加在一张上）
+
+/// 正中在屏幕上哪里，中间那个东西半长、半宽（点，一圈往外荡的是 0），朝哪边；波走到多远、一圈多宽、多高；`kind` 是 0 一圈往外荡的，1 围着身子一圈圈的；走到哪一拍。
+struct Ring { float2 at, half_; float heading, front, wide, amp, kind, beat, pad1, pad2; };
+struct Wave { float4 position [[position]]; float2 p; float2 half_ [[flat]]; float heading [[flat]], front [[flat]], wide [[flat]], amp [[flat]], kind [[flat]], beat [[flat]]; };
+vertex Wave ring(uint corner [[vertex_id]], uint k [[instance_id]], constant Field &f [[buffer(0)]], const device Ring *all [[buffer(1)]]) {
+    Ring r = all[k];
+    float2 p = (float2(corner & 1, corner >> 1) * 2 - 1) * (r.half_ + r.front + r.wide * (r.kind > 0.5f ? 3.6f : 2.2f)), g = spun(p, r.heading);
+    return { placed(r.at + float2(g.x, -g.y * TILT.x), f), p, r.half_, r.heading, r.front, r.wide, r.amp, r.kind, r.beat };
+}
+fragment float4 swell(Wave in [[stage_in]]) {
+    float far = length(in.p);
+    float2 way = in.p / max(far, 1e-3f);
+    if (in.half_.x > 0.5f) {
+        float r = length(in.p / in.half_);
+        far *= 1 - 1 / max(r, 1e-3f);
+        way = normalize(in.p / (in.half_ * in.half_));
+    }
+    float lean;
+    if (in.kind > 0.5f) lean = far < 0 ? 0 : cos(far * 0.46f - in.beat) * exp(-far / in.wide) * smoothstep(0.0f, 2.5f, far);
+    else { float x = (far - in.front) / in.wide; lean = sin(3.1f * x) * exp(-x * x * 1.4f); }
+    return float4(spun(way, in.heading) * lean * in.amp, 0, 0);
+}
+
+// MARK: 水面
+
+/// 水面平平的，隔 12 点算一次天色、哪里要静一点。
+constant float MESH = 12;
+struct Pool { float4 position [[position]]; float2 page; float dusk, calm; };
+vertex Pool pool(uint id [[vertex_id]], uint row [[instance_id]], constant Field &f [[buffer(0)]]) {
+    float2 page = (floor(f.scroll / MESH) + float2(id >> 1, row + (id & 1))) * MESH, at = page - f.scroll;
+    return { placed(at, f), page, duskAt(at, f), quiet(page, f) };
+}
+
+/// 今天那一页最上面是石头岸。一块一块圆滚滚的，一半在水里，前面的挡着后面的；给回它朝哪边、哪一块、在这块的哪里。
+struct Stone { float3 n; float id; float2 q; bool hit; };
+static Stone bank(float2 page) {
+    Stone best = { float3(0, 0, 1), 0, 0, false };
+    for (int row = 0; row < 3; row++) {
+        float wide = 74 - 8 * row, x = page.x / wide + 0.37f * row, cell = floor(x - 0.5f);
+        for (int k = 0; k < 2; k++) {
+            float2 dice = hash22(float2(cell + k, row * 7 + 3)), mid = float2((cell + k + 0.5f + 0.34f * (dice.x - 0.5f) - 0.37f * row) * wide, 4 + 20 * row + 8 * (dice.y - 0.5f)), r = float2(wide * (0.60f + 0.16f * dice.y), 24 + 8 * dice.x);
+            float2 q = (page - mid) / r;
+            float a = atan2(q.y, q.x), d = length(q) * (1 + 0.055f * sin(2 * a + dice.x * 9) + 0.035f * sin(5 * a + dice.y * 20));
+            if (d > 1) continue;
+            float3 n = normalize(q.x * float3(1, 0, 0) - q.y * float3(0, TILT.x, TILT.y) - sqrt(1 - d * d) * VIEW);
+            if (n.z > 0.02f) best = { n, hash12(float2(cell + k, row)), q, true };
+        }
+    }
+    return best;
+}
+
+static float4 soft(texture2d<float> marks, float2 uv) {
+    float2 one = 1.6f / float2(marks.get_width(), marks.get_height());
+    return 0.25f * (marks.sample(flat_, uv + one * float2(1, 0.5f)) + marks.sample(flat_, uv + one * float2(-0.5f, 1)) + marks.sample(flat_, uv - one * float2(1, 0.5f)) + marks.sample(flat_, uv - one * float2(-0.5f, 1)));
+}
+/// 白沫是一个个挤着的泡泡，看得见的是泡泡之间的边：浓的时候只剩中间一个小孔，越淡边越细，最后断断续续。
+static float froth(float2 g, float thick, texture2d<float> grain) {
+    float4 loose = grain.sample(tiled, g / 60);
+    float2 q = g / 7.5f + (loose.rb - 0.5f) * 1.6f, cell = floor(q), here = q - cell;
+    float first = 9, second = 9;
+    for (int k = 0; k < 9; k++) {
+        float2 o = float2(k % 3 - 1, k / 3 - 1), d = o + 0.1f + 0.8f * hash22(cell + o) - here;
+        float far = dot(d, d);
+        second = min(second, max(first, far));
+        first = min(first, far);
+    }
+    float seam = sqrt(second) - sqrt(first), wide = 0.05f + 0.34f * thick;
+    return (0.30f + 0.55f * thick) * smoothstep(wide + 0.10f, wide - 0.05f, seam) * smoothstep(0.04f, 0.34f, thick + 0.4f * (loose.g - 0.5f));
+}
+/// 影子、倒影落在水上。水是乳白的，都淡淡的。
+static float3 tinted(float3 c, float4 marks, float night) {
+    c *= mix(float3(1), mix(float3(0.66f, 0.76f, 0.76f), float3(0.62f, 0.68f, 0.72f), night), marks.r);
+    c = mix(c, c * mix(float3(0.60f, 0.42f, 0.30f), float3(0.72f, 0.58f, 0.48f), night), 0.62f * marks.g);
+    return mix(c, mix(hex(0xF79A3A), hex(0x7A4A26), night), 0.40f * marks.b);
+}
+fragment float4 water(Pool in [[stage_in]], constant Field &f [[buffer(0)]], texture2d<float> marks [[texture(0)]], texture2d<float> grain [[texture(1)]], texture2d<float> swells [[texture(2)]]) {
+    float2 page = in.page, g = float2(page.x, page.y / TILT.x), uv = in.position.xy / (float2(marks.get_width(), marks.get_height()) * 2), push;
+    float t = f.time;
+    // 水面自己轻轻地晃，加上谁动起来的涟漪。
+    float4 a = grain.sample(tiled, g / 330 + t * float2(0.0050f, 0.0085f)), b = grain.sample(tiled, g / 150 - t * float2(0.0110f, 0.0040f) + 0.4f);
+    float2 rings = swells.sample(flat_, uv).rg, slope = ((a.rb - 0.5f) * 0.70f + (b.br - 0.5f) * 0.45f) * mix(1.0f, 0.35f, in.calm) + rings;
+    push = slope * float2(1, -1) * 7 / f.size;
+    float cloud = grain.sample(tiled, g / 900 + t * 0.0012f + 0.7f).r;
+    float tone = 0.50f + 0.36f * dot(slope, normalize(SUN.xy)) + 0.50f * (cloud - 0.5f) * mix(1.0f, 0.5f, in.calm);
+    // 两层细浪碰在一起的地方，一道道弯弯的亮纹；横着长，竖着短。
+    float2 w = g / float2(300, 170);
+    float net = abs(grain.sample(tiled, w + t * float2(0.0050f, 0.0100f), level(2.6f)).r - grain.sample(tiled, w * 1.31f + t * float2(-0.0070f, 0.0060f) + 0.31f, level(2.6f)).b);
+    tone += mix(0.24f, 0.13f, f.night) * smoothstep(0.085f, 0.0f, net) * mix(1.0f, 0.25f, in.calm);
+    float3 c = milk(saturate(tone), in.dusk, f.night);
+    // 夜里岸边挂着灯笼，水上一层暖光。
+    c += f.night * mix(1.0f, 0.45f, in.dusk) * float3(0.150f, 0.078f, 0.030f) * exp(-max(page.y - 30, 0.0f) / 190) * (0.72f + 0.28f * cos(2 * PI * (page.x / 201 - 0.22f)));
+    // 涟漪斜过来对着天的一面亮一道。
+    c = mix(c, mix(float3(1), float3(0.50f, 0.57f, 0.53f), f.night), mix(0.85f, 0.65f, f.night) * mix(1.0f, 0.5f, in.dusk) * (1 - exp(-1.9f * max(dot(rings, normalize(SUN.xy)) - mix(0.16f, 0.20f, f.night), 0.0f))));
+    float4 m = soft(marks, uv + push);
+    c = tinted(c, m, f.night);
+    if (m.a > 0.01f) c = mix(c, mix(milk(1, in.dusk, 0) * 1.05f, mix(float3(0.34f, 0.49f, 0.50f), float3(0.23f, 0.32f, 0.35f), in.dusk), f.night), froth(g, m.a, grain) * mix(1.0f, 0.55f, in.calm));
+    float2 brink = page + float2(0, f.lift);
+    if (brink.y < 84) {
+        Stone s = bank(brink);
+        if (s.hit) {
+            Lamp lamp = lampAt(in.dusk, f.night);
+            float rough = grain.sample(tiled, s.q * 0.23f + s.id * 7).r, speck = grain.sample(tiled, page / 60).g;
+            float3 stone = mix(hex(0x9E998F), hex(0xC4BEB1), s.id) * (0.62f + 0.62f * rough) * (0.90f + 0.20f * speck);
+            stone = mix(stone, hex(0x8DA469), 0.75f * smoothstep(0.50f, 0.66f, grain.sample(tiled, page / 210 + 0.3f).b) * smoothstep(0.2f, 0.8f, s.n.z));
+            // 贴着水的一截是湿的，深一点；石头缝里暗。
+            stone *= mix(0.46f, 1.0f, smoothstep(0.04f, 0.24f, s.n.z + 0.10f * (rough - 0.5f))) * mix(1.0f, 0.55f, smoothstep(0.80f, 1.0f, length(s.q)));
+            c = stone * (lamp.key * saturate(dot(s.n, SUN)) + lamp.sky * (0.60f + 0.40f * s.n.z) + lamp.pool * 0.30f);
+        } else {
+            // 石头跟前的水暗一点，挨着石头一道细细的白边。
+            float shy = 0;
+            float jitter = hash12(in.position.xy);
+            for (int k = 0; k < 6; k++) shy += bank(brink - float2(-0.6f, 1) * 3.4f * (k + jitter)).hit ? 1 / 6.0f : 0;
+            c *= 1 - 0.26f * shy;
+            if (bank(brink - float2(0, 3)).hit) c = mix(c, milk(1, in.dusk, f.night), 0.55f * smoothstep(0.38f, 0.60f, grain.sample(tiled, page / 40 + t * 0.01f).r));
+        }
+    }
+    return float4(plain(c) + dither(in.position.xy), 1);
+}
+
+/// 照片用：底下透明，影子、倒影换成盖上去的一层深色，涟漪亮的地方是一层白。
+fragment float4 stain(Whole in [[stage_in]], constant Field &f [[buffer(0)]], texture2d<float> marks [[texture(0)]], texture2d<float> grain [[texture(1)]], texture2d<float> swells [[texture(2)]]) {
+    float2 slope = swells.sample(flat_, in.uv).rg;
+    float3 c = milk(0.5f, 0, f.night), flat = plain(c), dark = plain(tinted(c, marks.sample(flat_, in.uv + slope * float2(1, -1) * 7 / f.size), f.night));
+    const float3 ink = float3(0.12f, 0.20f, 0.19f);
+    float a = saturate((flat.g - dark.g) / (flat.g - ink.g)), lift = dot(slope, normalize(SUN.xy)) * 0.9f;
+    a = saturate(a + max(-lift, 0.0f) * 0.30f);
+    float white = saturate(max(lift, 0.0f) * 0.75f), edge = smoothstep(1.0f, 0.86f, in.uv.x) * smoothstep(0.0f, 0.10f, in.uv.x) * smoothstep(1.0f, 0.90f, in.uv.y);
+    return over(float4(float3(white), white), float4(ink * a, a)) * edge;
+}
+
+// MARK: 热气
+
+/// 一团一团地往上飘，盖在最上面。天没亮的那天、夜里更浓；写字的地方匀匀的一层。
+fragment float4 mist(Pool in [[stage_in]], constant Field &f [[buffer(0)]], texture2d<float> grain [[texture(1)]]) {
+    float2 p = in.page;
+    float t = f.time, a = grain.sample(tiled, p / float2(620, 460) + t * float2(0.0030f, 0.0120f)).r, b = grain.sample(tiled, p / float2(330, 270) + t * float2(-0.0050f, 0.0210f) + 0.3f).b;
+    float veil = smoothstep(0.40f, 0.72f, 0.58f * a + 0.42f * b);
+    veil = mix(veil, 0.42f, 0.8f * in.calm);
+    float seen = veil * mix(0.27f, 0.24f, f.night) + in.dusk * (0.16f + 0.30f * veil);
+    float3 c = mix(mix(float3(1), float3(0.86f, 0.90f, 0.95f), in.dusk), mix(float3(0.42f, 0.52f, 0.55f), float3(0.27f, 0.36f, 0.41f), in.dusk), f.night);
+    return float4(c, 1) * saturate(seen);
+}
+
+// MARK: 水花
+
+/// 溅起来的一蓬水：从哪起，往哪溅，溅了几秒，多大。一蓬十来滴。
+struct Puff { float2 at; float2 speed; float age, size, seen, odd; };
+vertex Mote spray(uint corner [[vertex_id]], uint id [[instance_id]], constant Field &f [[buffer(0)]], const device Puff *puffs [[buffer(1)]]) {
+    Puff p = puffs[id / 10];
+    float k = id % 10, each = hash11(k + p.odd * 7), t = p.age;
+    float2 dice = hash22(float2(k * 3.7f + p.odd * 91, k * 1.3f + p.odd * 17)) * 2 - 1;
+    float2 at = p.at + (p.speed + dice * float2(70, 46) * p.size) * t + float2(0, 230 * t * t * p.size);
+    Mote out;
+    out.size = (1.0f + 1.5f * each * each) * p.size;
+    out.soft = out.size * 0.5f;
+    out.seen = p.seen * smoothstep(0.62f, 0.35f, t) * 0.92f * mix(1.0f, 0.62f, max(f.night, duskAt(at, f)));
+    out.p = (float2(corner & 1, corner >> 1) * 2 - 1) * (out.size + 1);
+    out.position = placed(at + out.p, f);
+    return out;
+}
+fragment float4 drop(Mote in [[stage_in]]) { return float4(float3(0.97f, 1, 1), 1) * smoothstep(in.size + 0.3f, in.size - in.soft - 0.3f, length(in.p)) * in.seen; }

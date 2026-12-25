@@ -383,10 +383,12 @@ struct SetupView: View {
     private func choices(_ plan: Plan, roomy: Bool) -> some View {
         let chosen = skinDraft ?? budget.ledger.skin
         return VStack(spacing: roomy ? 14 : 9) {
-            // 屏幕只有 320 点宽的（iPhone SE 开了放大显示），一排七个放不下，画小一点。
+            // 一排八个，屏幕多宽就画多大：Pro Max 44，多数手机 40，iPhone SE 36，SE 开了放大显示 32。
             ViewThatFits(in: .horizontal) {
                 chips(chosen, size: 44, apart: roomy ? 10 : 6)
+                chips(chosen, size: 40, apart: roomy ? 10 : 6)
                 chips(chosen, size: 36, apart: roomy ? 10 : 6)
+                chips(chosen, size: 32, apart: roomy ? 10 : 6)
             }
             Text(chosen.name)
                 .font(.subheadline.weight(.medium))
@@ -408,19 +410,19 @@ struct SetupView: View {
         .padding(.top, roomy ? 24 : 14)
     }
 
-    /// 一排放不下全部，分两排：上面七个，下面六个，排在正中，和上面的错开。
+    /// 一排放不下全部，分两排，一排八个。画得比 44 小的，手指点在空隙上也算。
     private func chips(_ chosen: SkinChoice, size: CGFloat, apart: CGFloat) -> some View {
         let row = (SkinPicker.choices.count + 1) / 2
         return VStack(spacing: apart) {
             ForEach([0, row], id: \.self) { first in
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     ForEach(SkinPicker.choices[first..<min(first + row, SkinPicker.choices.count)], id: \.self) { choice in
                         Button { withAnimation(Motion.portion) { skinDraft = choice } } label: {
                             chip(choice, size: size)
                                 .frame(width: size, height: size)
-                                .background { Circle().fill(ink.opacity(chosen == choice ? 0.14 : 0.05)) }
+                                .background { Circle().fill(skin.palette.plate(scheme, chosen == choice ? 0.14 : 0.05)) }
                                 .overlay { Circle().strokeBorder(ink, lineWidth: chosen == choice ? 2 : 0) }
-                                .contentShape(Circle())
+                                .contentShape(Rectangle().inset(by: -2.5))
                         }
                         .buttonStyle(.steady)
                         .accessibilityLabel(choice.name)
@@ -430,6 +432,7 @@ struct SetupView: View {
                 }
             }
         }
+        .padding(.horizontal, 12)
     }
 
     @ViewBuilder private func chip(_ choice: SkinChoice, size: CGFloat) -> some View {
@@ -455,7 +458,7 @@ struct SetupView: View {
                 .font(.headline)
                 .foregroundStyle(enabled ? skin.palette.backdrop(scheme) : ink.opacity(0.4))
                 .frame(width: 200, height: 52)
-                .background { Capsule().fill(ink.opacity(enabled ? 1 : 0.08)) }
+                .background { Capsule().fill(enabled ? ink : skin.palette.plate(scheme, 0.08)) }
         }
         .buttonStyle(.steady)
         .disabled(!enabled)

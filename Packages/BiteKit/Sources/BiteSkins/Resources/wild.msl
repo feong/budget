@@ -1,4 +1,4 @@
-// 热气球、企鹅、水母三片地方共用的小工具，编译时接在各自的 `.msl` 前面（`Easel.library`）。长度单位是屏幕上的点。
+// 热气球、企鹅、水母、螃蟹、水豚、刺猬这几片地方共用的小工具，编译时接在各自的 `.msl` 前面（`Easel.library`）。长度单位是屏幕上的点。
 #include <metal_stdlib>
 using namespace metal;
 

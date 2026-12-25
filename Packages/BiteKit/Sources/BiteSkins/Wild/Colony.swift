@@ -125,7 +125,7 @@ struct Roster<One: Dweller> {
     init(seed: UInt64) { dice = Dice(state: seed) }
 }
 
-/// 热气球、企鹅、水母共用的管账：该添谁、拿掉谁、谁花掉了、放回了、存下了、取回了、睡了、醒了。镜头、手指、时钟也是一样的。
+/// 热气球、企鹅、水母、螃蟹、水豚、刺猬共用的管账：该添谁、拿掉谁、谁花掉了、放回了、存下了、取回了、睡了、醒了。镜头、手指、时钟也是一样的。
 /// 花掉时怎么走、回来时从哪来、平时做什么，由各自的那片地方说（下面这几样）。
 @MainActor protocol Colony: Habitat {
     associatedtype One: Dweller

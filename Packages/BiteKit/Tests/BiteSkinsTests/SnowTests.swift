@@ -3,6 +3,7 @@ import CoreGraphics
 import Foundation
 import Metal
 import simd
+import Synchronization
 import Testing
 @testable import BiteSkins
 
@@ -155,9 +156,26 @@ import Testing
         #expect(snow.shot.tracks.count == untrodden.shot.tracks.count && snow.shot.puffs.isEmpty)
     }
 
+    /// 有一帧多得显卡一遍装不下以后，四倍细的那两张换成占内存的；画出来一点不差，一样大的接着用，不会每帧新做。
+    @Test func aFrameTooBigForTheChipMovesToRoomierSheets() async throws {
+        guard let device = MTLCreateSystemDefaultDevice(), device.supportsFamily(.apple1) else { return }
+        let scene = Scene(.snow, stored: 40), draw = try #require(await scene.place.painter(on: device))
+        scene.place.lens.rise = 1
+        scene.run(1)
+        func look() throws -> Data { try #require(Easel.picture(ColonyTests.size, scale: 1, device, draw)?.dataProvider?.data) as Data }
+        let plan = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Easel.format, width: 402, height: 874, mipmapped: false)
+        let target = try #require(device.makeTexture(descriptor: plan)), first = try #require(Ground.Sheets.fit(target, share: 2, device, old: nil)), before = try look()
+        #expect(first.fine.storageMode == .memoryless && first.depth.storageMode == .memoryless)
+        Reel.overflowed.store(true, ordering: .relaxed)
+        defer { Reel.overflowed.store(false, ordering: .relaxed) }
+        let next = try #require(Ground.Sheets.fit(target, share: 2, device, old: first))
+        #expect(next.fine.storageMode == .private && next.depth.storageMode == .private && Ground.Sheets.fit(target, share: 2, device, old: next)?.fine === next.fine)
+        #expect(try look() == before)
+    }
+
     /// 和着色器里的一一对得上；单独一只的照片底下是透明的，影子不碰到边。
     @Test func paintsPortraits() async throws {
-        #expect(MemoryLayout<SnowPaint.Bird>.stride == 80 && MemoryLayout<SnowPaint.Track>.stride == 32 && MemoryLayout<SnowPaint.Puff>.stride == 32)
+        #expect(MemoryLayout<Ground.Field>.stride == 160 && MemoryLayout<SnowPaint.Bird>.stride == 80 && MemoryLayout<Ground.Track>.stride == 32 && MemoryLayout<SnowPaint.Puff>.stride == 32)
         guard let device = MTLCreateSystemDefaultDevice() else { return }
         let paint = try #require(await SnowPaint.make(device)), frame = CGRect(x: -46, y: -92, width: 146, height: 110)
         for asleep in [false, true] {

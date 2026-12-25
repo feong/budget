@@ -83,6 +83,8 @@ final class WildView: UIView {
     /// 减弱动态效果时，和上次画的一样就不画。
     private var stale = true
     private var drawn = Wild.Lens()
+    /// 刚交给显卡、还不知道画没画成的那一次。
+    private var sent: MTLCommandBuffer?
 
     private var metal: CAMetalLayer { layer as! CAMetalLayer }
 
@@ -170,6 +172,11 @@ final class WildView: UIView {
         }
         place.advance(to: time)
         pace(link)
+        // 上一次没画成，再画一次。
+        if let last = sent, last.status == .completed || last.status == .error {
+            if last.status == .error { stale = true }
+            sent = nil
+        }
         // 减弱动态效果时，什么都没变就不画。
         if !place.still || stale || place.fading || lens() != drawn { metal.setNeedsDisplay() }
     }
@@ -200,6 +207,7 @@ final class WildView: UIView {
         drawn = place.lens
         stale = false
         guard let drawable = metal.nextDrawable(), let buffer = paint(drawable.texture) else { return }
+        sent = buffer
         // 和这一轮改动一起上屏。
         buffer.waitUntilScheduled()
         drawable.present()

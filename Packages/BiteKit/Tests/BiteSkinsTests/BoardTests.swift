@@ -140,8 +140,8 @@ import Testing
         }
     }
 
-    /// 一个个分开摆的：每一份都在碟子、木板、金箔里面，谁也不压着谁。羊、热气球、企鹅没有容器，都在画布里面就行。
-    @Test(arguments: [SkinID.blueberry, .strawberry, .sheep, .chocolate, .balloon, .penguin, .jellyfish], Board.counts) func portionsSitApartInsideTheirHolder(id: SkinID, count: Int) throws {
+    /// 一个个分开摆的：每一份都在碟子、木板、金箔里面，谁也不压着谁。没有容器的，都在画布里面就行。
+    @Test(arguments: [SkinID.blueberry, .strawberry, .sheep, .chocolate, .balloon, .penguin, .jellyfish, .crab, .capybara, .hedgehog], Board.counts) func portionsSitApartInsideTheirHolder(id: SkinID, count: Int) throws {
         let skin = Skins.skin(id), holder = skin.back(count: count, scheme: .light)?.subject ?? CGRect(x: 0, y: 0, width: Board.side, height: Board.side)
         #expect((skin.wild != nil) == (skin.back(count: count, scheme: .light) == nil))
         let bodies = (0..<count).map { skin.piece($0, of: count).subject }
@@ -178,6 +178,13 @@ import Testing
         let skin = Skins.skin(id), photo = try #require(skin.scene(scheme))
         let scene = glance(try #require(Darkroom.photo(photo.cell)), side: 1), flat = skin.palette.backdrop(scheme).resolve(in: EnvironmentValues())
         for (seen, own) in zip(scene, [flat.red, flat.green, flat.blue]) { #expect(abs(seen - Double(own)) < 0.015, "\(scene.map { Int(($0 * 255).rounded()) })") }
+    }
+
+    /// 月历小组件里圈出今天的那一块，在哪款的地上都看得出来，深浅色都是。
+    @MainActor @Test(arguments: SkinID.allCases, [ColorScheme.light, .dark]) func todayStandsOutInTheCalendar(id: SkinID, scheme: ColorScheme) {
+        let palette = Skins.skin(id).palette, ground = palette.backdrop(scheme).resolve(in: EnvironmentValues()), spot = palette.spot(scheme).resolve(in: EnvironmentValues())
+        let away = spot.opacity * hypot(hypot(spot.red - ground.red, spot.green - ground.green), spot.blue - ground.blue)
+        #expect(away > 0.115, "\(away)")
     }
 
     /// 小组件里板子画得小，照片只读那么大：大小是原样的那几成，一个文件里并排的几格照样一格一格分得开，

@@ -6,7 +6,7 @@ import Testing
 @testable import BiteSkins
 
 /// 今天底下露着头的，是真存下的那几只（`Wild.Peek`）：往上拖，它们跟着手指升上来，回到那一群里；往回拖，再跟着上来。
-/// 从头到尾一直看得见，不淡掉，也不凭空冒出来。热气球、企鹅、水母都守这几条。
+/// 从头到尾一直看得见，不淡掉，也不凭空冒出来。热气球、企鹅、水母、螃蟹、水豚、刺猬都守这几条。
 @MainActor struct PeekTests {
     typealias Scene = ColonyTests.Scene
     nonisolated static let kinds = ColonyTests.kinds
@@ -48,6 +48,9 @@ import Testing
         case let sky as Sky: sky.shot.fleet.map { (SIMD2<Double>($0.at), Double($0.seen)) }
         case let snow as Snow: snow.shot.birds.map { (SIMD2<Double>($0.at), Double($0.seen)) }
         case let sea as Sea: sea.shot.fleet.map { (SIMD2<Double>($0.at), Double($0.seen)) }
+        case let beach as Beach: beach.shot.crabs.map { (SIMD2<Double>($0.at), Double($0.seen)) }
+        case let onsen as Onsen: onsen.shot.capys.map { (SIMD2<Double>($0.at), Double($0.seen)) }
+        case let grove as Grove: grove.shot.hogs.map { (SIMD2<Double>($0.at), Double($0.seen)) }
         default: []
         }
     }

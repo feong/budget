@@ -25,10 +25,10 @@ private extension Skin {
     /// 上一个拍好的空橘子（空石榴），同一种份数的每一瓣（每一格）都拿它当底。
     private var empty: (file: String, film: Negative)?
     private var desks: [Float: Float] = [:]
-    /// App 里画水、画草地、画天、画雪地、画海的那几套，不会动的地方用的拿它们画。标本还没拍过时没有。
-    private let water: LagoonPaint?, grass: MeadowPaint?, sky: SkyPaint?, snow: SnowPaint?, deep: SeaPaint?
+    /// App 里画水、草地、天、雪地、海、沙滩、温泉、落叶地的那几套，不会动的地方用的拿它们画。标本还没拍过时没有。
+    private let water: LagoonPaint?, grass: MeadowPaint?, sky: SkyPaint?, snow: SnowPaint?, deep: SeaPaint?, sand: BeachPaint?, spring: OnsenPaint?, leaves: GrovePaint?
 
-    init(stage: Stage, care: Double, water: LagoonPaint?, grass: MeadowPaint?, sky: SkyPaint?, snow: SnowPaint?, deep: SeaPaint?) {
+    init(stage: Stage, care: Double, water: LagoonPaint?, grass: MeadowPaint?, sky: SkyPaint?, snow: SnowPaint?, deep: SeaPaint?, sand: BeachPaint?, spring: OnsenPaint?, leaves: GrovePaint?) {
         self.stage = stage
         self.care = care
         self.water = water
@@ -36,9 +36,12 @@ private extension Skin {
         self.sky = sky
         self.snow = snow
         self.deep = deep
+        self.sand = sand
+        self.spring = spring
+        self.leaves = leaves
     }
 
-    var all: [Assignment] { orange + blueberry + strawberry + pomegranate + sheep + cash + flower + koi + chocolate + balloon + penguin + jellyfish + jar + safe }
+    var all: [Assignment] { orange + blueberry + strawberry + pomegranate + sheep + cash + flower + koi + chocolate + balloon + penguin + jellyfish + crab + capybara + hedgehog + jar + safe }
 
     // MARK: 怎么拍
 
@@ -325,36 +328,62 @@ private extension Skin {
         }
     }
 
-    // MARK: 企鹅
+    // MARK: 企鹅、螃蟹、水豚、刺猬
 
-    /// 小组件、换样子的卡片用的企鹅和雪地，拿 App 里那套（`SnowPaint`）画：样子才一模一样。
-    private var penguin: [Assignment] {
-        let skin = PenguinSkin(), most = Board.counts.upperBound
-        /// 第 `index` 只，正中在取景的哪里照 `photo` 来，脚在正中底下 `waist` 个单位，一单位画 `size` 点。
+    /// 从斜上方看一片平地的几种，小组件、换样子的卡片用的动物和地，拿 App 里那几套画：样子才一模一样。
+    /// 正中在脚底下的地往上 `waist` 个单位；`long` 是单独一只（存放处的一份）最长的一边有几个单位，比方框大一点点。
+    private func ground(_ skin: any Skin, waist: CGFloat, shot: CGFloat, long: Double,
+                        portrait: @escaping (_ index: Int, _ asleep: Bool, CGRect, _ size: Double, _ scale: Double) -> CGImage?,
+                        field: @escaping (CGSize, _ night: Bool, _ scale: Double) -> CGImage?) -> [Assignment] {
+        let most = Board.counts.upperBound
+        /// 第 `index` 只，正中在取景的哪里照 `photo` 来，一单位画 `size` 点。
         func one(_ index: Int, _ photo: Photo, asleep: Bool = false, size: Double, scale: Double) -> () throws -> Print {
-            { [self] in
-                let frame = photo.frame.offsetBy(dx: -photo.subject.midX, dy: -photo.subject.midY - Double(PenguinSkin.waist) * size)
-                guard let picture = snow?.portrait(PenguinSkin.stances[index], asleep: asleep, order: index, in: frame, size: size, scale: scale) else { throw Trouble("企鹅画不出来") }
+            {
+                let frame = photo.frame.offsetBy(dx: -photo.subject.midX, dy: -photo.subject.midY - Double(waist) * size)
+                guard let picture = portrait(index, asleep, frame, size, scale) else { throw Trouble("\(skin.id) 画不出来") }
                 return try Print(picture)
             }
         }
-        func rookery(asleep: Bool) -> Assignment {
+        func flock(asleep: Bool) -> Assignment {
             let photos = (0..<most).map { (asleep ? skin.asleep($0, of: most) : nil) ?? skin.piece($0, of: most) }
-            return Assignment(file: photos[0].cell.file, cells: photos.enumerated().map { one($0, $1.natural, asleep: asleep, size: Double(PenguinSkin.shot), scale: scale) })
+            return Assignment(file: photos[0].cell.file, cells: photos.enumerated().map { one($0, $1.natural, asleep: asleep, size: Double(shot), scale: scale) })
         }
         let token = skin.token(0), square = CGRect(x: -50, y: -50, width: 100, height: 100)
         return [
-            rookery(asleep: false), rookery(asleep: true),
-            // 单独一只，从头到脚比方框高一点点。
-            Assignment(file: token.file, cells: (0..<token.count).map { one($0, Photo(token, of: square, frame: square), size: 1.10 * 100 / TokenView.margin / 80, scale: 1.84) }),
+            flock(asleep: false), flock(asleep: true),
+            Assignment(file: token.file, cells: (0..<token.count).map { one($0, Photo(token, of: square, frame: square), size: 1.10 * 100 / TokenView.margin / long, scale: 1.84) }),
         ] + [ColorScheme.light, .dark].compactMap { scheme in
             skin.scene(scheme).map { photo in
-                Assignment(file: photo.cell.file, cells: [{ [self] in
-                    guard let picture = snow?.field(photo.frame.size, night: scheme == .dark, scale: 1.5) else { throw Trouble("雪地画不出来") }
+                Assignment(file: photo.cell.file, cells: [{
+                    guard let picture = field(photo.frame.size, scheme == .dark, 1.5) else { throw Trouble("\(skin.id) 的地画不出来") }
                     return try Print(picture)
                 }])
             }
         }
+    }
+
+    private var penguin: [Assignment] {
+        ground(PenguinSkin(), waist: PenguinSkin.waist, shot: PenguinSkin.shot, long: 80) { [snow] in
+            snow?.portrait(PenguinSkin.stances[$0], asleep: $1, order: $0, in: $2, size: $3, scale: $4)
+        } field: { [snow] in snow?.field($0, night: $1, scale: $2) }
+    }
+
+    private var crab: [Assignment] {
+        ground(CrabSkin(), waist: CrabSkin.waist, shot: CrabSkin.shot, long: 108) { [sand] in
+            sand?.portrait(CrabSkin.stances[$0], asleep: $1, order: $0, in: $2, size: $3, scale: $4)
+        } field: { [sand] in sand?.field($0, night: $1, scale: $2) }
+    }
+
+    private var capybara: [Assignment] {
+        ground(CapybaraSkin(), waist: CapybaraSkin.waist, shot: CapybaraSkin.shot, long: 98) { [spring] in
+            spring?.portrait(CapybaraSkin.stances[$0], asleep: $1, order: $0, in: $2, size: $3, scale: $4)
+        } field: { [spring] in spring?.field($0, night: $1, scale: $2) }
+    }
+
+    private var hedgehog: [Assignment] {
+        ground(HedgehogSkin(), waist: HedgehogSkin.waist, shot: HedgehogSkin.shot, long: 86) { [leaves] in
+            leaves?.portrait(HedgehogSkin.stances[$0], asleep: $1, order: $0, in: $2, size: $3, scale: $4)
+        } field: { [leaves] in leaves?.field($0, night: $1, scale: $2) }
     }
 
     // MARK: 水母

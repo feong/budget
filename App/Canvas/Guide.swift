@@ -27,6 +27,9 @@ struct GuideWords: View {
         }
         .lineLimit(1)
         .minimumScaleFactor(0.7)
+        .background {
+            if let glow = skin.palette.glow(scheme) { Capsule().fill(glow).padding(.horizontal, -18).padding(.vertical, -8).blur(radius: 12) }
+        }
         .foregroundStyle(skin.palette.ink(scheme))
         .fontDesign(.rounded)
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
@@ -81,7 +84,7 @@ struct GuideButton: View {
             .foregroundStyle(done ? skin.palette.backdrop(scheme) : ink.opacity(0.7))
             .frame(width: done ? 200 : nil, height: done ? height : 34)
             .padding(.horizontal, done ? 0 : 18)
-            .background { Capsule().fill(ink.opacity(done ? 1 : 0.07)) }
+            .background { Capsule().fill(done ? ink : skin.palette.plate(scheme)) }
             // 按得到的地方比看得见的高一点。
             .contentShape(Rectangle().inset(by: -6))
             .onTapGesture(perform: tap)

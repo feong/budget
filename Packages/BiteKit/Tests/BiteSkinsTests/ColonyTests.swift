@@ -6,10 +6,10 @@ import simd
 import Testing
 @testable import BiteSkins
 
-/// 热气球、企鹅、水母共用一套管账的（`Colony`）：花掉、放回、存下、取回、过零点、没轮到、手指点中谁，三片地方都得守一样的规矩。
+/// 热气球、企鹅、水母、螃蟹、水豚、刺猬共用一套管账的（`Colony`）：花掉、放回、存下、取回、过零点、没轮到、手指点中谁，六片地方都得守一样的规矩。
 /// 各自怎么动另外测。
 @MainActor struct ColonyTests {
-    nonisolated static let kinds: [Wild.Kind] = [.sky, .snow, .sea]
+    nonisolated static let kinds: [Wild.Kind] = [.sky, .snow, .sea, .beach, .onsen, .grove]
     static let today = Day(2026, 12, 24), tomorrow = today + 1
     nonisolated static let size = CGSize(width: 402, height: 874)
     static let words = CGRect(x: 76, y: 555, width: 250, height: 134)
@@ -62,6 +62,27 @@ import Testing
 
     // MARK: 平时
 
+    /// 没有刘海的手机状态栏矮：最上面的海、石头、草坪跟着往上挪，露出来的够不到「提前存下」；有刘海的不挪。
+    @Test(arguments: [Wild.Kind.beach, .onsen, .grove]) func theTopEdgeFollowsTheStatusBar(_ kind: Wild.Kind) {
+        let place = Scene(kind, count: 6).place
+        #expect(place.stage.lift == 0)
+        var small = Self.layout()
+        small.daily.roof = 24
+        place.arrange(small)
+        #expect((26...32).contains(place.stage.lift), "\(place.stage.lift)")
+    }
+
+    /// 减弱动态效果时镜头不动，存放处、设置是原地淡进来的：淡到几成，字底下就照那一页的铺平几成。平时跟着镜头走，不用管。
+    @Test(arguments: [Wild.Kind.snow, .beach, .onsen, .grove]) func theGroundCalmsUnderAPageThatFadesIn(_ kind: Wild.Kind) {
+        let place = Scene(kind, count: 6).place
+        place.lens.rise = 0.6
+        #expect(place.stage.fold == .zero)
+        place.lens.flat = true
+        #expect(place.stage.fold == SIMD2(0.6, 0) && place.stage.scroll.y == 0)
+        (place.lens.rise, place.lens.aside) = (1, 2)
+        #expect(place.stage.fold == SIMD2(0, 1))
+    }
+
     @Test(arguments: kinds, [3, 6, 10]) func everyoneIsOnTheScreenAndOffTheText(kind: Wild.Kind, count: Int) {
         var looks = 0.0, onWords = 0.0, onSigns = 0.0, onGate = 0.0
         for later in 0..<3 {
@@ -110,10 +131,16 @@ import Testing
         #expect(under / looks < 0.02, "\(under / looks)")
     }
 
-    /// 在哪、什么姿势。企鹅站住了也在转身、扭头、理毛，差不多照头顶挪开的点数算。
+    /// 在哪、什么姿势。站住了也在转身、扭头、理毛、挥钳子、嚼东西，差不多照身上挪得最多的地方的点数算。
     private static func stance(_ one: any Dweller) -> SIMD4<Double> {
-        guard let bird = one as? Penguin else { return SIMD4(one.middle.x, one.middle.y, 0, 0) }
-        return SIMD4(bird.middle.x, bird.middle.y, bird.heading * 20 + bird.look.value * 10, bird.nod.value * 12)
+        func moved(_ turn: Double, _ nod: Double) -> SIMD4<Double> { SIMD4(one.middle.x, one.middle.y, turn, nod) }
+        switch one {
+        case let bird as Penguin: return moved(bird.heading * 20 + bird.look.value * 10, bird.nod.value * 12)
+        case let crab as Crab: return moved(crab.heading * 40 + crab.pose.look * 6, (crab.pose.left + crab.pose.leftFeed) * 24 - (crab.pose.right + crab.pose.rightFeed) * 24)
+        case let capy as Capybara: return moved(capy.heading * 40 + capy.pose.look * 30, capy.pose.up + capy.pose.nod * 30 + capy.pose.jaw * 3)
+        case let hog as Hedgehog: return moved(hog.heading * 36 + hog.pose.look * 24, (hog.pose.nod + hog.pose.rear + hog.pose.curl) * 30)
+        default: return moved(0, 0)
+        }
     }
 
     /// 一直在活动：哪一只都没有好几秒一点不动的。
@@ -128,6 +155,58 @@ import Testing
             before = now
         }
         #expect(still / Double(20 * count) < 0.12, "\(still / Double(20 * count))")
+    }
+
+    /// 往画面深处走只看得见背，所以是斜着上去的：背对着人的时候不多，一大半都背过去的时候更少。直着走的话，三成时间背对着人，六分之一的时候过半。
+    @Test(arguments: [Wild.Kind.onsen, .grove]) func theirFacesShow(kind: Wild.Kind) {
+        var back = 0.0, turned = 0.0, looks = 0.0
+        for later in 0..<8 {
+            let day = Self.today + later, scene = Scene(kind, .init(pages: [.init(day: day, count: 8, gone: [])], stored: 0), at: day)
+            for _ in 0..<60 {
+                scene.run(0.5)
+                let away = scene.ones.count { one in
+                    switch one {
+                    case let capy as Capybara: sin(capy.heading + capy.pose.look) > 0.45
+                    case let hog as Hedgehog: !hog.balled && sin(hog.heading + hog.pose.look) > 0.45
+                    default: false
+                    }
+                }
+                (back, looks) = (back + Double(away) / 8, looks + 1)
+                if away > 4 { turned += 1 }
+            }
+        }
+        #expect(back / looks < 0.25 && turned / looks < 0.10, "\(back / looks) \(turned / looks)")
+    }
+
+    /// 踩着数字的边了，往回退：不从数字上穿过去，也不在上面打转。
+    @Test(arguments: [Wild.Kind.snow, .beach, .onsen, .grove]) func whoeverTouchesTheNumberStepsBack(kind: Wild.Kind) {
+        /// 把一只放到字的上边往里 `deep` 点；多久没压着边了。
+        func edge<Place: Colony>(_ place: Place, _ x: Double, deep: Double) -> () -> Bool where Place.One: Walker {
+            let one = place.ones[0], bar = place.bars(one.size, on: one.home)[0]
+            place.roster.ones[0].at = SIMD2(x, Double(bar.minY) + deep)
+            return { bar.insetBy(dx: 4, dy: 4).contains(CGPoint(x: place.ones[0].at.x, y: place.ones[0].at.y)) }
+        }
+        var worst = 0.0, slowest = 0.0
+        for later in 0..<6 {
+            for x in [130.0, 201, 272] {
+                let day = Self.today + later, scene = Scene(kind, .init(pages: [.init(day: day, count: 8, gone: [])], stored: 0), at: day)
+                scene.run(6)
+                let on = switch scene.place {
+                case let snow as Snow: edge(snow, x, deep: 12)
+                case let beach as Beach: edge(beach, x, deep: 12)
+                case let onsen as Onsen: edge(onsen, x, deep: 12)
+                default: edge(scene.place as! Grove, x, deep: 12)
+                }
+                var over = 0.0, touching = 0.0
+                scene.run(5) {
+                    let middle = scene.ones[0].middle
+                    if Self.words.contains(CGPoint(x: middle.x, y: middle.y)) { over += 1 / 60.0 }
+                    if on() { touching += 1 / 60.0 }
+                }
+                (worst, slowest) = (max(worst, over), max(slowest, touching))
+            }
+        }
+        #expect(worst < 0.2 && slowest < 3, "\(worst) \(slowest)")
     }
 
     @Test(arguments: kinds, [3, 10]) func movesWithoutJumps(kind: Wild.Kind, count: Int) {
@@ -156,7 +235,8 @@ import Testing
             scene.run(3.5)
             let gone = try #require(scene.one(slot))
             #expect(gone.act == .gone && gone.seen == 0)
-            // 放回来：从走掉的那边回到原来待的地方。
+            // 放回来：从走掉的那边回到原来待的地方。那儿已经站了别的，就停在它旁边。
+            let near = scene.alive().map { min(simd_distance($0.middle, home), simd_distance($0.goal, home)) }.min()!
             scene.place.fill(Self.stock())
             #expect(scene.alive().count == 6)
             // 量的是它到了的那一刻，接着它又自己动了。
@@ -167,7 +247,7 @@ import Testing
             }
             let back = try #require(scene.one(slot)), there = try #require(landed)
             #expect(back.act == .roam && back.seen == 1)
-            #expect(simd_distance(there, home) < 40, "\(slot) \(there) \(home)")
+            #expect(simd_distance(there, home) < (near < 60 ? 90 : 40), "\(slot) \(there) \(home) \(near)")
         }
     }
 

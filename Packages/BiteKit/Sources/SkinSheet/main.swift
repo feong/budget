@@ -6,7 +6,7 @@ import SwiftUI
 
 /// 把皮肤导出成图片：`swift run SkinSheet <输出文件夹> [放大几倍] [只要哪几种皮肤…]`；`swift run SkinSheet icon <输出文件夹>` 画 App 图标；
 /// `swift run SkinSheet open <输出文件夹> <皮肤> [几份] [从百分之几] [到百分之几]` 画盖子从盖着到打开的十二步；
-/// `swift run SkinSheet lagoon <输出文件夹> [几份] [存了几条] [动几秒]` 画锦鲤那片水，`meadow` 画小羊那片草地，`sky` 画热气球那片天，`snow` 画企鹅那片雪地，`sea` 画水母那片海。
+/// `swift run SkinSheet lagoon <输出文件夹> [几份] [存了几条] [动几秒]` 画锦鲤那片水，`meadow` 画小羊那片草地，`sky` 画热气球那片天，`snow` 画企鹅那片雪地，`sea` 画水母那片海，`beach` 画螃蟹那片沙滩，`onsen` 画水豚那池温泉，`grove` 画刺猬那地落叶。
 struct Sheet: View {
     var skin: any Skin
     var scheme: ColorScheme
@@ -115,7 +115,7 @@ struct Icon: View {
     try save(image, to: url)
 }
 
-/// 锦鲤那片水、小羊那片草地、热气球那片天：先照着动几秒，再拍。今天、存放处、镜头走到一半，还没轮到的那天，浅色、深色各一张。
+/// 没有容器的皮肤待的地方：先照着动几秒，再拍。今天、存放处、镜头走到一半，还没轮到的那天，浅色、深色各一张。
 @MainActor func wild(_ kind: Wild.Kind, _ folder: URL, count: Int, stored: Int, seconds: Double) async throws {
     let place = kind.habitat()
     guard let device = MTLCreateSystemDefaultDevice(), let draw = await place.painter(on: device) else { fatalError("Could not start Metal") }
@@ -174,8 +174,8 @@ if words.first == "open" {
     }
     exit(0)
 }
-// `swift run SkinSheet lagoon <输出文件夹> [几份] [存了几条] [动几秒]`、`swift run SkinSheet meadow …`、`swift run SkinSheet sky …`、`swift run SkinSheet snow …`、`swift run SkinSheet sea …`。
-if let word = words.first, let kind = ["lagoon": Wild.Kind.water, "meadow": .meadow, "sky": .sky, "snow": .snow, "sea": .sea][word] {
+// `swift run SkinSheet lagoon <输出文件夹> [几份] [存了几条] [动几秒]`、`swift run SkinSheet meadow …`、`swift run SkinSheet sky …`、`swift run SkinSheet snow …`、`swift run SkinSheet sea …`、`swift run SkinSheet beach …`、`swift run SkinSheet onsen …`、`swift run SkinSheet grove …`。
+if let word = words.first, let kind = ["lagoon": Wild.Kind.water, "meadow": .meadow, "sky": .sky, "snow": .snow, "sea": .sea, "beach": .beach, "onsen": .onsen, "grove": .grove][word] {
     words = words.dropFirst()
     let folder = URL(fileURLWithPath: words.first ?? "sheets", isDirectory: true)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

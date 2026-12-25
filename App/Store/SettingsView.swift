@@ -136,7 +136,7 @@ struct SettingsView: View, Equatable {
         .padding(.trailing, 14)
         .padding(.vertical, 10)
         .frame(minHeight: 64)
-        .background { RoundedRectangle(cornerRadius: 18, style: .continuous).fill(skin.palette.ink(scheme).opacity(0.06)) }
+        .background { RoundedRectangle(cornerRadius: 18, style: .continuous).fill(skin.palette.plate(scheme, 0.06)) }
     }
 
     /// 几点提醒，换成今天的那个时刻给时间选择器用。只看时和分。
@@ -179,7 +179,7 @@ struct SettingsView: View, Equatable {
             }
             .padding(.horizontal, 18)
             .frame(minHeight: 64)
-            .background { RoundedRectangle(cornerRadius: 18, style: .continuous).fill(skin.palette.ink(scheme).opacity(0.06)) }
+            .background { RoundedRectangle(cornerRadius: 18, style: .continuous).fill(skin.palette.plate(scheme, 0.06)) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.steady)

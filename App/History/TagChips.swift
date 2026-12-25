@@ -39,7 +39,7 @@ struct TagChip: View {
         .lineLimit(1)
         .foregroundStyle(chosen ? skin.palette.backdrop(scheme) : ink.opacity(0.75))
         .frame(height: height)
-        .background { Capsule().fill(ink.opacity(chosen ? 0.9 : 0.07)) }
+        .background { Capsule().fill(chosen ? ink.opacity(0.9) : skin.palette.plate(scheme)) }
         // 按得到的地方比看得见的高一点。
         .contentShape(Rectangle().inset(by: -4))
         .onTapGesture(perform: tap)

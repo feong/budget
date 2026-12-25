@@ -1,7 +1,7 @@
 import XCTest
 
-/// 热气球、企鹅、水母：和小羊一样，整块屏幕是它们待的地方，点一只就花一份；从它身上拖开是走到别处，不花；
-/// 点在空的地方什么都不发生，花掉的只能靠回退按钮放回。三款走同一套，各自一个类，好分到几台模拟器上同时跑。
+/// 热气球、企鹅、水母、螃蟹、水豚、刺猬：和小羊一样，整块屏幕是它们待的地方，点一只就花一份；从它身上拖开是走到别处，不花；
+/// 点在空的地方什么都不发生，花掉的只能靠回退按钮放回。六款走同一套，各自一个类，好分到几台模拟器上同时跑。
 /// `-calm 1`：都待在原处，在哪由看不见的 `animal-0`…报出来。
 @MainActor
 class WildCase: XCTestCase {
@@ -170,7 +170,7 @@ class WildCase: XCTestCase {
 }
 
 /// 设置里的「分成几份」那一页也是活的：正在试的几只待在上半截，不压着标题和按钮；点别的份数，多的来、少的走。没存就回去，今天的还是原来几份；
-/// 存了，今天的跟着变。五种没有容器的皮肤都走这一遍（要 `-calm 1`），从今天的画面开始，停在今天的画面上，剩 4 份。
+/// 存了，今天的跟着变。八种没有容器的皮肤都走这一遍（要 `-calm 1`），从今天的画面开始，停在今天的画面上，剩 4 份。
 /// `under`：锦鲤在水底下，可以从标题、返回底下过（变淡），`-calm 1` 又让它停在刚浮上来的地方，不查压没压着。
 @MainActor
 func tryCounts(_ app: XCUIApplication, under: Bool = false, line: UInt = #line) {
@@ -260,4 +260,40 @@ final class JellyfishTests: WildCase {
     func testSavingEarlySinksTheRestAndUndoBringsThemBack() { savingEarly() }
     func testTheSeaNeverStandsStill() throws { try neverStill() }
     func testTryingCountsBringsJellyfishAndSendsThemAway() { tryingCounts() }
+}
+
+/// 螃蟹：花掉的举着钳子横着跑出画面。还没轮到的那天埋在沙里，只露着眼睛。
+@MainActor
+final class CrabTests: WildCase {
+    override var skin: String { "crab" }
+    func testTappingACrabSpendsItAndTheSandDoesNothing() { spending() }
+    func testDraggingFromACrabMovesTheCameraAndSpendsNothing() { dragging() }
+    func testTomorrowsCrabsWaitForTheirTurn() { tomorrow() }
+    func testSavingEarlySendsTheRestAwayAndUndoBringsThemBack() { savingEarly() }
+    func testTheBeachNeverStandsStill() throws { try neverStill() }
+    func testTryingCountsBringsCrabsAndSendsThemAway() { tryingCounts() }
+}
+
+/// 水豚：花掉的直直地开出画面，头上的橘子留在水里。还没轮到的那天闭着眼睡，头上没有橘子。
+@MainActor
+final class CapybaraTests: WildCase {
+    override var skin: String { "capybara" }
+    func testTappingACapybaraSpendsItAndTheWaterDoesNothing() { spending() }
+    func testDraggingFromACapybaraMovesTheCameraAndSpendsNothing() { dragging() }
+    func testTomorrowsCapybarasWaitForTheirTurn() { tomorrow() }
+    func testSavingEarlySendsTheRestAwayAndUndoBringsThemBack() { savingEarly() }
+    func testTheSpringNeverStandsStill() throws { try neverStill() }
+    func testTryingCountsBringsCapybarasAndSendsThemAway() { tryingCounts() }
+}
+
+/// 刺猬：花掉的团成球滚出画面。还没轮到的那天盖着叶子睡。
+@MainActor
+final class HedgehogTests: WildCase {
+    override var skin: String { "hedgehog" }
+    func testTappingAHedgehogSpendsItAndTheLeavesDoNothing() { spending() }
+    func testDraggingFromAHedgehogMovesTheCameraAndSpendsNothing() { dragging() }
+    func testTomorrowsHedgehogsWaitForTheirTurn() { tomorrow() }
+    func testSavingEarlySendsTheRestAwayAndUndoBringsThemBack() { savingEarly() }
+    func testTheLeavesNeverStandStill() throws { try neverStill() }
+    func testTryingCountsBringsHedgehogsAndSendsThemAway() { tryingCounts() }
 }

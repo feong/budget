@@ -5,10 +5,8 @@ import simd
 
 /// 雪地上的一只企鹅。总在动：摇摇摆摆地走两步，停下来东张西望，低头理毛，扇两下翅膀，时不时扑倒，肚皮贴着雪滑一段；最安静的时候身子也左右晃着。
 ///
-/// 位置记的是脚踩着的那一点，用它住的那一页自己的坐标：左上角是原点，y 往下，和手指的坐标一样。
-/// 朝向 0 是朝右，往画面深处（屏幕上往上）转为正。镜头从斜上方看，往深处走 1，屏幕上只往上走 `slant`；高 1，屏幕上高 `upright`。
-/// 走多快、离多远都按它自己的单位算（站着高 100），乘上 `size` 才是点。
-struct Penguin: Dweller {
+/// 站着高 100 个单位；坐标、朝向见 `Walker`。
+struct Penguin: Walker {
     enum Mood: Equatable {
         /// 往 `goal` 走。
         case walk
@@ -29,6 +27,7 @@ struct Penguin: Dweller {
     static let slant = Ewe.slant, upright = Ewe.upright
     /// 在屏幕上从头到脚多高、半边多宽。
     static let tall = 84.0, half = 23.0
+    static let body = (half: half, tall: tall, down: 0.0), berth = SIMD2(21.5, 25)
     /// 蹦起来落得多快。
     static let gravity = 620.0
 
@@ -54,11 +53,9 @@ struct Penguin: Dweller {
     var speed = 0.0
     var turning = 0.0
     var cruise = 13.0
-    /// 看好的方向：往要去的地方，绕开别的。再过多久重新看一遍。正前面堵不堵，0 到 1。
     var course: Double
     var glance = 0.0
     var crowd = 0.0
-    /// 正从字、按钮底下让出来。过这么久还没出去，就再挑一处。
     var leaving = false
     var rethink = 0.0
     /// 花掉时往哪边滑。
@@ -121,11 +118,6 @@ struct Penguin: Dweller {
 
     /// 地上往前的方向，y 往画面深处。
     var ahead: SIMD2<Double> { SIMD2(cos(heading), sin(heading)) }
-    /// 屏幕上隔这么多点，地上隔几点；反过来。
-    static func ground(_ gap: SIMD2<Double>) -> SIMD2<Double> { Ewe.ground(gap) }
-    static func screen(_ gap: SIMD2<Double>) -> SIMD2<Double> { Ewe.screen(gap) }
-    static func turn(from: Double, to: Double) -> Double { Ewe.turn(from: from, to: to) }
-
     var aloft: Bool { lift > 0.01 || rising > 0 }
     /// 趴着。
     var prone: Bool { slide.value > 0.5 }
@@ -141,9 +133,6 @@ struct Penguin: Dweller {
         let away = point - middle, flat = min(max(slide.value, 0), 1)
         return simd_length(away / SIMD2(max((26 + 16 * flat) * size + 6, 26), max((44 - 20 * flat) * size + 6, 26)))
     }
-
-    /// 两只隔几个「刚好挨着」，照屏幕上看的算：前面的挡住后面的太多，看不清，也点不着。
-    static func gap(_ away: SIMD2<Double>, _ one: Double, _ other: Double) -> Double { simd_length(away / ((one + other) * SIMD2(21.5, 25))) }
 
     mutating func leap(_ high: Double) { rising = (2 * Self.gravity * high).squareRoot() }
 

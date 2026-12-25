@@ -23,9 +23,10 @@ while !words.isEmpty {
 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 setvbuf(stdout, nil, _IOLBF, 0)
 
-// 水、草地和羊、天和热气球、雪地和企鹅、海和水母的照片拿 App 里那几套画，用的标本是编译时带进来的：重拍了标本，要重新编译再拍它们。
+// 没有容器的几种（锦鲤的水，羊、热气球、企鹅、水母、螃蟹、水豚、刺猬和它们待的地方）的照片拿 App 里那几套画，用的标本是编译时带进来的：重拍了标本，要重新编译再拍它们。
 let stage = try Stage(), water = await LagoonPaint.make(stage.device), grass = await MeadowPaint.make(stage.device), sky = await SkyPaint.make(stage.device), snow = await SnowPaint.make(stage.device), deep = await SeaPaint.make(stage.device)
-let list = Assignments(stage: stage, care: care, water: water, grass: grass, sky: sky, snow: snow, deep: deep).all.filter { job in
+let sand = await BeachPaint.make(stage.device), spring = await OnsenPaint.make(stage.device), leaves = await GrovePaint.make(stage.device)
+let list = Assignments(stage: stage, care: care, water: water, grass: grass, sky: sky, snow: snow, deep: deep, sand: sand, spring: spring, leaves: leaves).all.filter { job in
     names.isEmpty || names.contains { $0.hasSuffix("$") ? job.file == $0.dropLast() : job.file.hasPrefix($0) }
 }
 let started = Date()

@@ -117,7 +117,7 @@ struct SkinPicker: View {
                                 .font(.headline)
                                 .frame(height: 52)
                                 .padding(.horizontal, 26)
-                                .background { Capsule().fill(ink.opacity(0.08)) }
+                                .background { Capsule().fill(palette.plate(scheme, 0.08)) }
                                 .contentShape(Capsule())
                         }
                         .buttonStyle(.steady)

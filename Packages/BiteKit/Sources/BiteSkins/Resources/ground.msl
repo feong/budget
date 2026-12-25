@@ -1,0 +1,134 @@
+// 从斜上方 38° 看的几片平地（雪地、沙滩、温泉、落叶地）共用的，编译时接在 `wild.msl` 后面、各自的 `.msl` 前面。
+// 地上的坐标：x 往右，y 往画面深处，z 朝上。动物自己的坐标：x 朝前，y 朝左，z 朝上，脚底是 0。
+
+/// 仰角的正弦、余弦：往深处走 1，屏幕上往上 `x`；升高 1，屏幕上往上 `y`。
+constant float2 TILT = float2(0.6156615f, 0.7880108f);
+/// 看过去的方向；太阳在左边，稍稍靠近看的人。
+constant float3 VIEW = float3(0, 0.7880108f, -0.6156615f), SUN = float3(-0.640f, -0.180f, 0.747f);
+
+/// 这一帧的地。和 `Ground.Field` 一一对应，改一边要改另一边。
+struct Field {
+    float2 size;
+    /// 镜头走了多远。
+    float2 scroll;
+    /// 镜头左右的两天各有多黑，从左边那天往右边那天走了几成，左边那天的左边在屏幕上哪里。
+    float2 dusk;
+    float turned, first;
+    /// 每天那一页上写字的一块，在那一页上的左上角、右下角。存放处里写字的两块在 `clear` 的上面、下面。
+    float4 words;
+    float2 clear;
+    float time;
+    /// 0 是白天，1 是夜里。
+    float night;
+    /// 今天那一页多高。
+    float tall;
+    /// 照片：只有动物和影子，底下透明。
+    float bare;
+    /// 存放处那一页的左边；再往右一页是设置，整页都是字。今天那一页最上面的海、石头、草坪往上挪多少。
+    float store, lift;
+    /// 减弱动态效果时镜头不动，原地淡成了存放处几成、再往右的几页几成。平时都是 0。
+    float2 fold;
+    /// 每天那一页上，什么时候会有按钮、有字的几块（左上角、右下角）。没有的是空的。
+    float4 plain[4];
+};
+
+static float4 placed(float2 at, constant Field &f) { return float4(at.x / f.size.x * 2 - 1, 1 - at.y / f.size.y * 2, 0, 1); }
+static float duskAt(float2 at, constant Field &f) { return mix(f.dusk.x, f.dusk.y, seam((at.x - f.first) / f.size.x, f.turned)); }
+
+// MARK: 模子
+
+/// 一团泥：几个椭球捏在一起。
+static float ellipsoid(float3 p, float3 r) { float a = length(p / r), b = length(p / (r * r)); return a < 1e-4f ? -min(r.x, min(r.y, r.z)) : a * (a - 1) / b; }
+static float cone(float3 p, float3 a, float3 b, float ra, float rb) { float3 q = p - a, l = b - a; float h = saturate(dot(q, l) / dot(l, l)); return length(q - l * h) - mix(ra, rb, h); }
+static float knead(float a, float b, float k) { float h = max(k - abs(a - b), 0.0f) / k; return min(a, b) - h * h * k * 0.25f; }
+
+/// 网上的一个点：站直时在哪、是哪一块；朝哪、四周空着几成。
+struct Corner { float4 at, facing; };
+/// 一块网：绕一圈几个点，从头到尾几排，第一个点排在哪。
+struct Patch { int part, across, down, first; };
+
+/// 从 `o` 往太阳那边看，一个椭球挡住几成；`t` 是离多远：越远边上越虚。
+static float blocked(float3 o, float3 d, float3 c, float3 r, float least) {
+    float3 a = (o - c) / r, l = d / r;
+    float t = -dot(a, l) / dot(l, l);
+    if (t < least) return 0;
+    float soft = (0.7f + 0.10f * t) / min(r.x, r.y);
+    return smoothstep(1 + soft, max(1 - soft, 0.0f), length(a + l * t));
+}
+
+// MARK: 地面
+
+/// `shown` 会把亮部收住，白的就不带蓝了：先反着算一遍，屏幕上就正好是 `c`。
+static float3 plain(float3 c) { return shown(select(c, 0.72f - 0.28f * log(max(1 - (c - 0.72f) / 0.28f, 0.004f)), c > 0.72f)); }
+constexpr sampler flat_(address::clamp_to_edge, filter::linear);
+/// 离左上角、右下角是 `block` 的一块多远；在里面是 0。
+static float beside(float2 p, float4 block) { return length(max(max(block.xy - p, p - block.zw), 0.0f)); }
+/// 存放处里离写字的两块多远。`y` 从那一页的最上面往下量。
+static float shelved(float y, constant Field &f) { return min(max(max(40 - y, y - f.clear.x), 0.0f), max(f.clear.y - y, 0.0f)); }
+/// 写字的地方平一点，也不闪。
+static float quiet(float2 page, constant Field &f) {
+    float2 at = float2(page.x - f.size.x * floor(page.x / f.size.x), page.y);
+    float y = page.y - f.tall, calm = smoothstep(70.0f, 0.0f, min(beside(at, f.words), shelved(y, f)));
+    for (int k = 0; k < 4; k++) if (f.plain[k].z > f.plain[k].x) calm = max(calm, smoothstep(30.0f, 0.0f, beside(at, f.plain[k])));
+    calm = mix(calm, smoothstep(70.0f, 0.0f, shelved(page.y, f)), f.fold.x);
+    calm = mix(calm, 1.0f, f.fold.y);
+    // 存放处右边那一页。
+    float aside = page.x - f.store - f.size.x;
+    return max(calm, smoothstep(-70.0f, 0.0f, y) * smoothstep(-40.0f, 0.0f, min(aside, f.size.x - aside)));
+}
+
+// MARK: 印子（和影子一起先画在小一半的一张上：红是影子，绿是坑里的暗，蓝是坑边的亮）
+
+/// 地上的一个印子：正中在屏幕上哪里，前后左右各多宽（屏幕上的点），朝哪边，前头、后头各多深，是不是滑出来的一条里的一截。
+struct Track { float2 at; float2 half_; float heading, deep, tail, groove; };
+struct Dent { float4 position [[position]]; float2 o, ground; float deep; };
+vertex Dent dent(uint corner [[vertex_id]], uint k [[instance_id]], constant Field &f [[buffer(0)]], const device Track *tracks [[buffer(1)]]) {
+    Track t = tracks[k];
+    float2 p = float2(corner & 1, corner >> 1) * 2 - 1;
+    // 滑出来的一条只在左右两边多留一点，前后和下一截正好接上。
+    float2 o = float2(p.x * (t.groove > 0 ? 1.02f : 1.35f), p.y * 1.35f), g = spun(o * t.half_, t.heading);
+    Dent out;
+    float2 at = t.at + float2(g.x, -g.y * TILT.x);
+    out.position = placed(at, f);
+    out.o = t.groove > 0 ? float2(0, o.y) : o;
+    out.ground = t.groove > 0 ? spun(float2(0, o.y), t.heading) : g / max(t.half_.x, t.half_.y);
+    // 字底下的印子浅，字才读得清。
+    out.deep = (p.x > 0 ? t.deep : t.tail) * (1 - 0.75f * quiet(at + f.scroll, f));
+    return out;
+}
+/// 往光那边的沿暗，对面的沿亮，从这边到那边慢慢地变：坑底是圆的。
+fragment float4 pressed(Dent in [[stage_in]]) {
+    float r = length(in.o), side = dot(in.ground / max(length(in.ground), 1e-3f), normalize(SUN.xy)) * smoothstep(0.0f, 0.75f, r);
+    return float4(0, smoothstep(1.05f, 0.70f, r) * in.deep * (0.62f + 0.38f * side), in.deep * smoothstep(1.35f, 1.05f, r) * smoothstep(0.75f, 1.0f, r) * saturate(-side), 0);
+}
+
+// MARK: 照片
+
+/// 一整张，底下透明，影子换成盖上去的一层深色。
+struct Whole { float4 position [[position]]; float2 uv; };
+vertex Whole overall(uint id [[vertex_id]]) {
+    float2 uv = float2((id << 1) & 2, id & 2);
+    return { float4(uv.x * 2 - 1, 1 - uv.y * 2, 0, 1), uv };
+}
+
+// MARK: 一粒一粒的
+
+struct Mote { float4 position [[position]]; float2 p; float size [[flat]], seen [[flat]], soft [[flat]]; };
+
+/// 一个泡泡：螃蟹嘴边吐出来的，水豚鼻子上的。
+struct Bubble { float2 at; float size, seen; };
+struct Film { float4 position [[position]]; float2 p; float size [[flat]], seen [[flat]], dusk [[flat]]; };
+vertex Film bubble(uint corner [[vertex_id]], uint k [[instance_id]], constant Field &f [[buffer(0)]], const device Bubble *all [[buffer(1)]]) {
+    Bubble b = all[k];
+    float2 p = (float2(corner & 1, corner >> 1) * 2 - 1) * (1 + 1 / b.size);
+    return { placed(b.at + p * b.size, f), p, b.size, b.seen, duskAt(b.at, f) };
+}
+fragment float4 film(Film in [[stage_in]], constant Field &f [[buffer(0)]]) {
+    float r = length(in.p), wide = 1 / (in.size * 1.6f), body = smoothstep(1 + wide, 1 - wide, r);
+    // 一圈薄薄的亮边，带一点虹彩；左上角映着太阳。
+    float rim = smoothstep(0.55f, 1.0f, r) * body, sun = smoothstep(0.30f, 0.12f, length(in.p - float2(-0.38f, -0.42f))), back = smoothstep(0.26f, 0.05f, length(in.p - float2(0.42f, 0.46f)));
+    float3 hue = 0.72f + 0.28f * cos(2 * PI * (float3(0.0f, 0.33f, 0.67f) + 0.55f * in.p.x + 0.35f * in.p.y));
+    float3 c = mix(hue, float3(1), 0.45f) * mix(1.0f, 0.62f, max(f.night, in.dusk));
+    float a = saturate(0.10f * body + 0.62f * rim * rim + sun + 0.4f * back) * in.seen;
+    return float4(mix(c, float3(1), saturate(sun)) * a, a);
+}

@@ -1,29 +1,4 @@
-// 企鹅的那片雪地（`Snow`）：雪、脚印和滑痕、影子、企鹅、飘着的雪。前面接着 `wild.msl`。
-// 从斜上方 38° 看。地上的坐标：x 往右，y 往画面深处，z 朝上。企鹅自己的坐标：x 朝前，y 朝左，z 朝上，脚底是 0，站着将近 100。
-
-/// 仰角的正弦、余弦：往深处走 1，屏幕上往上 `x`；升高 1，屏幕上往上 `y`。
-constant float2 TILT = float2(0.6156615f, 0.7880108f);
-/// 看过去的方向；太阳在左边，稍稍靠近看的人。
-constant float3 VIEW = float3(0, 0.7880108f, -0.6156615f), SUN = float3(-0.640f, -0.180f, 0.747f);
-
-struct Field {
-    float2 size;
-    /// 镜头走了多远。
-    float2 scroll;
-    /// 镜头左右的两天各有多黑，从左边那天往右边那天走了几成，左边那天的左边在屏幕上哪里。
-    float2 dusk;
-    float turned, first;
-    /// 每天那一页上写字的一块，在那一页上的左上角、右下角。存放处里写字的两块在 `clear` 的上面、下面。
-    float4 words;
-    float2 clear;
-    float time;
-    /// 0 是白天，1 是夜里。
-    float night;
-    /// 今天那一页多高。
-    float tall;
-    /// 照片：只有企鹅和影子，底下透明。
-    float bare;
-};
+// 企鹅的那片雪地（`Snow`）：雪、脚印和滑痕、影子、企鹅、飘着的雪。前面接着 `wild.msl`、`ground.msl`。企鹅站着将近 100 个单位高。
 
 struct Bird {
     /// 脚踩在屏幕上哪里，一个单位几点，朝哪边（0 朝右，往深处转为正）。
@@ -40,18 +15,7 @@ struct Bird {
     float pad0, pad1, pad2;
 };
 
-/// 雪上的一个印子：正中在屏幕上哪里，前后左右各多宽（屏幕上的点），朝哪边，前头、后头各多深，是不是滑出来的一条里的一截。
-struct Track { float2 at; float2 half_; float heading, deep, tail, groove; };
-
-static float4 placed(float2 at, constant Field &f) { return float4(at.x / f.size.x * 2 - 1, 1 - at.y / f.size.y * 2, 0, 1); }
-static float duskAt(float2 at, constant Field &f) { return mix(f.dusk.x, f.dusk.y, seam((at.x - f.first) / f.size.x, f.turned)); }
-
 // MARK: 模子
-
-/// 一团泥：几个椭球捏在一起。
-static float ellipsoid(float3 p, float3 r) { float a = length(p / r), b = length(p / (r * r)); return a < 1e-4f ? -min(r.x, min(r.y, r.z)) : a * (a - 1) / b; }
-static float cone(float3 p, float3 a, float3 b, float ra, float rb) { float3 q = p - a, l = b - a; float h = saturate(dot(q, l) / dot(l, l)); return length(q - l * h) - mix(ra, rb, h); }
-static float knead(float a, float b, float k) { float h = max(k - abs(a - b), 0.0f) / k; return min(a, b) - h * h * k * 0.25f; }
 
 /// 头的正中、翅膀根、脚的正中。
 constant float3 HEAD = float3(4.8f, 0, 90.5f), WING = float3(0.5f, 15.6f, 65), FOOT = float3(8, 9.5f, 2.1f);
@@ -93,11 +57,6 @@ static float shape(float3 p, int part) {
     }
 }
 static float whole(float3 p) { return min(min(trunk(p), wing(p, 0.20f)), min(foot(p), tail(p))); }
-
-/// 网上的一个点：站直时在哪、是哪一块；朝哪、四周空着几成。
-struct Corner { float4 at, facing; };
-/// 一块网：绕一圈几个点，从头到尾几排，第一个点排在哪。
-struct Patch { int part, across, down, first; };
 
 /// 一圈一圈地翻：身子从里面往外找到泥的表面，别的几块照着样子摆。
 kernel void mold(device Corner *net [[buffer(0)]], constant Patch &patch [[buffer(1)]], uint2 id [[thread_position_in_grid]]) {
@@ -228,15 +187,6 @@ static float3 headOf(Bird b) {
     return p;
 }
 
-/// 从 `o` 往太阳那边看，一个椭球挡住几成；`t` 是离多远：越远边上越虚。
-static float blocked(float3 o, float3 d, float3 c, float3 r, float least) {
-    float3 a = (o - c) / r, l = d / r;
-    float t = -dot(a, l) / dot(l, l);
-    if (t < least) return 0;
-    float soft = (0.7f + 0.10f * t) / min(r.x, r.y);
-    return smoothstep(1 + soft, max(1 - soft, 0.0f), length(a + l * t));
-}
-
 // MARK: 企鹅
 
 struct Plume {
@@ -340,13 +290,6 @@ fragment float4 plume(Plume in [[stage_in]], constant Field &f [[buffer(0)]], te
     return float4(shown(c), 1) * in.seen;
 }
 
-/// 写字的地方平一点，也不闪。
-static float quiet(float2 page, constant Field &f) {
-    float x = page.x - f.size.x * floor(page.x / f.size.x), y = page.y - f.tall;
-    float2 o = max(f.words.xy - float2(x, page.y), float2(x, page.y) - f.words.zw);
-    return smoothstep(70.0f, 0.0f, min(length(max(o, 0.0f)), min(max(max(40 - y, y - f.clear.x), 0.0f), max(f.clear.y - y, 0.0f))));
-}
-
 // MARK: 影子、脚印（先画在小一半的一张上：红是影子，绿是坑里的暗，蓝是坑边的亮）
 
 struct Cast { float4 position [[position]]; float3 at; float2 ground; float3 sun [[flat]], head [[flat]]; float seen [[flat]], slide [[flat]], hop [[flat]], flap [[flat]]; };
@@ -384,27 +327,6 @@ fragment float4 shade(Cast in [[stage_in]]) {
     return float4(dark * in.seen, 0, 0, 0);
 }
 
-struct Dent { float4 position [[position]]; float2 o, ground; float deep; };
-vertex Dent dent(uint corner [[vertex_id]], uint k [[instance_id]], constant Field &f [[buffer(0)]], const device Track *tracks [[buffer(1)]]) {
-    Track t = tracks[k];
-    float2 p = float2(corner & 1, corner >> 1) * 2 - 1;
-    // 滑出来的一条只在左右两边多留一点，前后和下一截正好接上。
-    float2 o = float2(p.x * (t.groove > 0 ? 1.02f : 1.35f), p.y * 1.35f), g = spun(o * t.half_, t.heading);
-    Dent out;
-    float2 at = t.at + float2(g.x, -g.y * TILT.x);
-    out.position = placed(at, f);
-    out.o = t.groove > 0 ? float2(0, o.y) : o;
-    out.ground = t.groove > 0 ? spun(float2(0, o.y), t.heading) : g / max(t.half_.x, t.half_.y);
-    // 字底下的印子浅，字才读得清。
-    out.deep = (p.x > 0 ? t.deep : t.tail) * (1 - 0.75f * quiet(at + f.scroll, f));
-    return out;
-}
-/// 往光那边的沿暗，对面的沿亮，从这边到那边慢慢地变：坑底是圆的。
-fragment float4 pressed(Dent in [[stage_in]]) {
-    float r = length(in.o), side = dot(in.ground / max(length(in.ground), 1e-3f), normalize(SUN.xy)) * smoothstep(0.0f, 0.75f, r);
-    return float4(0, smoothstep(1.05f, 0.70f, r) * in.deep * (0.62f + 0.38f * side), in.deep * smoothstep(1.35f, 1.05f, r) * smoothstep(0.75f, 1.0f, r) * saturate(-side), 0);
-}
-
 // MARK: 雪
 
 /// 雪面高低：大的起伏，加上风吹出来的一道道细棱。棱只在有的地方有，大片的雪是干净的。
@@ -414,8 +336,6 @@ static float drift(float2 g) {
     float big = fbm2(g / 250, 2) * 46, ridge = noise2(r / float2(150, 26) + 0.8f * noise2(r / 80)) * 1.9f + noise2(r / float2(70, 12) + 11) * 0.55f;
     return big + ridge * (0.25f + 0.75f * some);
 }
-/// `shown` 会把亮部收住，白的就不带蓝了：先反着算一遍，屏幕上就正好是 `c`。
-static float3 plain(float3 c) { return shown(select(c, 0.72f - 0.28f * log(max(1 - (c - 0.72f) / 0.28f, 0.004f)), c > 0.72f)); }
 /// 夜里、还没轮到的那天是什么颜色：暗处、亮处。
 static float3 snowAt(float lit, float dusk, float night) {
     float3 day = mix(hex(0xCCDCF0), hex(0xF4F7FC), smoothstep(0.66f, 1.03f, lit)), dark = mix(hex(0x2A3557), hex(0x3F4D78), smoothstep(0.58f, 1.08f, lit));
@@ -432,7 +352,6 @@ vertex Drift drifts(uint id [[vertex_id]], uint row [[instance_id]], constant Fi
     float3 n = normalize(float3(-hx, -hy, e * mix(1.0f, 1.5f, quiet(page, f))));
     return { placed(at, f), page, saturate(dot(n, SUN) / 0.80f), duskAt(at, f) };
 }
-constexpr sampler flat_(address::clamp_to_edge, filter::linear);
 static float3 trodden(float3 c, float4 marks, float night) {
     c *= mix(float3(1), mix(float3(0.62f, 0.75f, 0.92f), float3(0.46f, 0.51f, 0.68f), night), saturate(marks.g));
     c *= 1 + mix(0.10f, 0.22f, night) * marks.b;
@@ -445,11 +364,6 @@ fragment float4 snow(Drift in [[stage_in]], constant Field &f [[buffer(0)]], tex
 }
 
 /// 照片用：底下透明，影子照平地上的雪算出来有多深，换成盖上去的一层深蓝：白天、夜里的雪地上都是影子。右边慢慢淡掉，照片裁得再窄也没有一道边。
-struct Whole { float4 position [[position]]; float2 uv; };
-vertex Whole overall(uint id [[vertex_id]]) {
-    float2 uv = float2((id << 1) & 2, id & 2);
-    return { float4(uv.x * 2 - 1, 1 - uv.y * 2, 0, 1), uv };
-}
 fragment float4 stain(Whole in [[stage_in]], constant Field &f [[buffer(0)]], texture2d<float> marks [[texture(0)]]) {
     float3 c = snowAt(0.93f, 0, f.night), flat = plain(c), dark = plain(trodden(c, marks.sample(flat_, in.uv), f.night));
     const float3 ink = float3(0.08f, 0.24f, 0.60f);
@@ -459,7 +373,6 @@ fragment float4 stain(Whole in [[stage_in]], constant Field &f [[buffer(0)]], te
 
 // MARK: 雪粒闪一下，天上飘着的雪
 
-struct Mote { float4 position [[position]]; float2 p; float size [[flat]], seen [[flat]], soft [[flat]]; };
 constant float PLOT = 16;
 vertex Mote glint(uint corner [[vertex_id]], uint id [[instance_id]], constant Field &f [[buffer(0)]]) {
     int across = int(f.size.x / PLOT) + 3;

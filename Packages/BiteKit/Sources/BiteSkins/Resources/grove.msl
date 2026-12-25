@@ -1,0 +1,629 @@
+// 刺猬待的那片落叶地（`Grove`）：一地金黄的银杏叶、最上面一截草坪、一片片会飞的叶子、橡果和苹果、刺猬。前面接着 `wild.msl`、`ground.msl`。
+// 刺猬从鼻尖到屁股 91 个单位，背高 44；它自己的原点在肚子底下的地上。
+
+struct Hog {
+    /// 肚子底下的地在屏幕上哪里，一个单位几点，脸朝哪边（0 朝右，往深处转为正）。
+    float2 at;
+    float size, heading;
+    /// 头往左扭、往上抬，身子左边翘起来，用后腿站起来几成。
+    float look, nod, roll, rear;
+    /// 团起来几成，滚了多少（弧度），离地多高，刺竖起来几成。
+    float curl, spin, hop, puff;
+    /// 步子走到哪（弧度），迈多大，鼻尖往哪边嗅，眼皮合上几成。
+    float stride, going, sniff, lid;
+    /// 有多实，哪一只，它待的那天有多黑，身上粘着几片叶子。
+    float seen, odd, dusk, stuck;
+    /// 嘴张成一个小圆几成，站着时左手、右手举起来几成。
+    float sing, left, right, none;
+};
+
+// MARK: 模子
+
+enum Part { BODY = 0, HEAD = 1, NOSE = 2, EAR = 3, EYE = 5, PAW = 7 };
+
+/// 趴着时身子的正中、三个方向的半径；团起来的半径（不算刺）、正中离地多高。
+constant float3 CORE = float3(-4, 0, 15.5f), GIRTH = float3(31, 25.5f, 20.5f);
+constant float ROUND = 25, HEART = 28;
+/// 刺长满的那一片正中朝哪边（往后仰一点），往前、往左是哪边。
+constant float3 POLE = float3(-0.28f, 0, 0.96f), FORE = float3(0.96f, 0, 0.28f), LEFT = float3(0, 1, 0);
+
+/// 头：从脖子到鼻尖一根越来越细的圆管，离脖子多远，正中多高，半宽，半高。
+constant int KNOTS = 7;
+constant float4 SNOUT[KNOTS] = { float4(-8, 1, 12, 12), float4(2, 1.2f, 16.6f, 15.4f), float4(10, 0.8f, 16.2f, 14.2f), float4(16, 0.3f, 12.6f, 11.0f), float4(21, 0.8f, 8.0f, 7.2f), float4(25.5f, 1.9f, 5.2f, 4.7f), float4(29, 2.8f, 3.6f, 3.4f) };
+static float4 slopeAt(int k) { int a = max(k - 1, 0), b = min(k + 1, KNOTS - 1); return (SNOUT[b] - SNOUT[a]) / (SNOUT[b].x - SNOUT[a].x); }
+static float4 snout(float x) {
+    int k = 0;
+    while (k < KNOTS - 2 && x > SNOUT[k + 1].x) k++;
+    float4 a = SNOUT[k], b = SNOUT[k + 1];
+    float wide = b.x - a.x, t = saturate((x - a.x) / wide), tt = t * t, ttt = tt * t;
+    return a * (2 * ttt - 3 * tt + 1) + slopeAt(k) * wide * (ttt - 2 * tt + t) + b * (3 * tt - 2 * ttt) + slopeAt(k + 1) * wide * (ttt - tt);
+}
+static float3 headAt(float t, float turn) {
+    float x = mix(-8.0f, 29.0f, t);
+    float4 k = snout(x);
+    float tip = saturate((x - 24.5f) / 4.5f), e = sqrt(max(1 - tip * tip, 0.0f)), c = cos(turn), s = sin(turn);
+    // 腮帮子鼓鼓的。
+    return float3(x, k.z * s * e * (1 + 0.10f * smoothstep(0.35f, -0.5f, c) * smoothstep(19.0f, 8.0f, x)), k.y + k.w * c * e);
+}
+/// 左眼、左耳、鼻头在头上哪里。
+constant float3 EYES = float3(16.4f, 9.8f, 6.6f), EARS = float3(3.0f, 13.6f, 12.8f), TIP = float3(29.2f, 0, 4.2f);
+
+kernel void mold(device Corner *net [[buffer(0)]], constant Patch &patch [[buffer(1)]], uint2 id [[thread_position_in_grid]]) {
+    int part = patch.part;
+    float turn = 2 * PI * id.x / patch.across, t = float(id.y) / patch.down, rise = PI * t, side = part % 2 ? 1 : -1, extra = 0;
+    float3 o = float3(sin(rise) * cos(turn), sin(rise) * sin(turn), -cos(rise)), p = o, n = o;
+    if (part == HEAD) {
+        const float e = 0.004f;
+        float near = clamp(t, 0.01f, 0.985f);
+        p = headAt(t, turn);
+        n = normalize(cross(headAt(near, turn + 0.02f) - headAt(near, turn - 0.02f), headAt(near + e, turn) - headAt(near - e, turn)));
+    } else if (part == NOSE) {
+        p = TIP + o * float3(3.5f, 4.4f, 3.7f);
+        n = normalize(o / float3(3.5f, 4.4f, 3.7f));
+    } else if (part >= EAR && part < EYE) {
+        // 圆圆的小耳朵，朝前；`extra` 是朝前的那一面。
+        float3 up = normalize(float3(-0.30f, 0.52f * side, 0.80f)), face = normalize(float3(0.90f, 0.36f * side, 0.20f)), across = cross(up, face);
+        p = EARS * float3(1, side, 1) + up * 6.6f * o.z + across * 6.0f * o.y + face * (2.0f * o.x - 1.5f * (1 - o.y * o.y) * (1 - o.z * o.z) * step(0.0f, o.x));
+        n = normalize(up * o.z / 6.6f + across * o.y / 6.0f + face * o.x / 2.0f);
+        extra = o.x;
+    } else if (part >= EYE && part < PAW) {
+        p = EYES * float3(1, side, 1) + o * 3.7f;
+    } else if (part >= PAW) {
+        p = o * float3(6.4f, 4.4f, 3.4f);
+        n = normalize(o / float3(6.4f, 4.4f, 3.4f));
+    }
+    net[patch.first + int(id.y) * patch.across + int(id.x)] = { float4(p, part), float4(n, extra) };
+}
+
+// MARK: 摆姿势
+
+static float eased(float k) { k = saturate(k); return k * k * (3 - 2 * k); }
+constant float SNUG = 2.58f;
+/// 身子朝 `u` 那边的皮在哪、朝哪。团起来时肚子凹进去，好把脸塞在里头。
+static float3 skin(float3 u, float curl, thread float3 &n) {
+    float k = eased(curl);
+    float3 r = mix(GIRTH, float3(ROUND), k);
+    n = normalize(u / r);
+    if (k > 0) r *= 1 - 0.45f * k * smoothstep(SNUG - 0.04f, SNUG + 0.14f, acos(clamp(dot(normalize(u), POLE), -1.0f, 1.0f)));
+    return mix(CORE, float3(0, 0, HEART), k) + u * r;
+}
+/// 刺长到离正中（`POLE`）多远：趴着时前面到额头，两边、后面到地上；团起来时像束口袋一样收到肚子底下（`SNUG`），口子里正好塞着一张脸：滚一圈转出来一次。`turn` 是绕着正中转到哪，0 朝前。
+static float hem(float turn, float curl) { return mix(mix(1.80f, 1.10f, smoothstep(0.24f, 0.90f, cos(turn))), SNUG, eased(curl)); }
+
+/// 头：抬、扭，鼻尖一左一右地嗅；团起来时缩进肚子底下的口子里，脸朝外。
+static float3 headed(float3 v, Hog b, bool place) {
+    float k = eased(b.curl / 0.9f);
+    if (place) {
+        v.y += 1.9f * b.sniff * smoothstep(12.0f, 29.0f, v.x);
+        v *= mix(1.0f, 0.60f, k);
+    }
+    v.xz = spun(v.xz, b.nod * (1 - k) - 1.29f * k);
+    v.xy = spun(v.xy, b.look * (1 - k));
+    return place ? v + mix(float3(15, 0, 13.5f), float3(2.0f, 0, 21.2f), k) : v;
+}
+/// 整个身子：站起来、歪、滚、离地。底下压平在地上。团着不动时脸朝正下方，看不见。
+static float3 whole(float3 v, Hog b, bool place) {
+    const float3 hip = float3(-17, 0, 8);
+    float k = eased(b.curl);
+    if (place) v -= hip;
+    v.xz = spun(v.xz, 1.12f * b.rear * (1 - k));
+    if (place) v += hip;
+    v.yz = spun(v.yz, b.roll);
+    float heart = mix(16.0f, HEART, k);
+    if (place) v.z -= heart;
+    v.xz = spun(v.xz, -b.spin - 0.42f * k);
+    if (place) v.z = max(v.z + heart, 0.4f) + b.hop;
+    return v;
+}
+static void pose(Corner c, Hog b, thread float3 &p, thread float3 &n) {
+    int part = int(c.at.w);
+    p = c.at.xyz;
+    n = c.facing.xyz;
+    if (part == BODY) {
+        p = skin(c.at.xyz, b.curl, n);
+    } else if (part < PAW) {
+        p = headed(p, b, true);
+        n = headed(n, b, false);
+    } else {
+        // 四只小脚丫，对角的一起迈。站起来时两只前爪搭在肚子上，举起来就是招手；团起来时都缩进去。
+        int which = part - PAW;
+        bool front = which < 2;
+        float side = which % 2 ? -1 : 1, beat = b.stride + (front == (side > 0) ? 0.0f : PI), k = eased(b.curl / 0.7f);
+        float3 root = float3(front ? 16 : -15, side * (front ? 12.5f : 15), 3.2f) + float3(6.5f * cos(beat), 0, 4.6f * max(sin(beat), 0.0f)) * b.going;
+        float3 held = root;
+        if (front) {
+            float up = side > 0 ? b.left : b.right, a = side * mix(2.0f, 0.34f, up) * b.rear;
+            held = mix(root, mix(float3(8.5f, 7.6f * side, -3.2f), float3(32, 26 * side, -3), up), b.rear);
+            p.x *= 1 + 1.0f * up * b.rear;
+            p.xy = spun(p.xy, a); n.xy = spun(n.xy, a);
+        } else if (b.rear > 0) {
+            // 后脚踩在地上不动：先反着转回去，后面 `whole` 再转过来。
+            const float3 hip = float3(-17, 0, 8);
+            float a = -1.12f * b.rear * (1 - eased(b.curl));
+            float3 o = root + float3(7 * b.rear, 0, 0) + p - hip;
+            o.xz = spun(o.xz, a); n.xz = spun(n.xz, a);
+            p = o + hip - root;
+        }
+        p = mix(p + held, float3(0, 0, HEART) + 0.2f * p, k);
+    }
+    p = whole(p, b, true);
+    n = whole(n, b, false);
+}
+
+// MARK: 光
+
+/// 夜里的叶子还是金的：偏红一点再照蓝蓝的月光，不然就成了橄榄绿。
+static float3 moonlit(float3 c, float night) { return mix(c, mix(c, float3(dot(c, float3(0.30f, 0.59f, 0.11f))), 0.15f) * float3(1.28f, 0.92f, 0.90f), night); }
+
+/// 还没轮到的那天是清早，起着一层薄雾：黄叶子光是变暗，会发绿、发脏。
+static float3 misty(float3 c, float dusk, float night) { return mix(c, float3(0.90f, 0.85f, 0.86f), 0.17f * dusk * (1 - night)); }
+
+/// 日头、天光、满地金黄映上来的光。还没轮到的那天、夜里都暗。
+struct Lamp { float3 key, sky, gold; };
+static Lamp lampAt(float dusk, float night) {
+    float3 dim = mix(float3(1), mix(float3(0.78f, 0.69f, 0.79f), float3(0.62f, 0.64f, 0.72f), night), dusk);
+    return { mix(float3(1.0f, 0.93f, 0.80f) * 1.18f, float3(0.80f, 0.76f, 0.88f) * 0.40f, night) * dim, mix(float3(0.74f, 0.86f, 1.0f) * 0.46f, float3(0.30f, 0.32f, 0.42f) * 0.46f, night) * dim,
+             mix(float3(1.0f, 0.76f, 0.34f) * 0.46f, float3(0.34f, 0.25f, 0.19f) * 0.42f, night) * dim };
+}
+/// 离看的人多近：底下那一点的远近，加上自己身上的前后。`w` 是离那一点多远，地上的坐标，点。
+static float4 stand(float2 at, float3 w, constant Field &f) {
+    float4 out = placed(at + float2(w.x, -(w.y * TILT.x + w.z * TILT.y)), f);
+    out.z = 0.5f + (-at.y / TILT.x * TILT.y + w.y * TILT.y - w.z * TILT.x) / 8000;
+    return out;
+}
+
+// MARK: 刺猬
+
+struct Fur {
+    float4 position [[position]];
+    /// 身子上是朝哪边的皮，别的是在头上、脚上哪里；这会儿朝哪；离地多高。
+    float3 rest, own, facing;
+    float high, extra;
+    int part [[flat]];
+    float seen [[flat]], dusk [[flat]], odd [[flat]], curl [[flat]], lid [[flat]], sing [[flat]];
+};
+vertex Fur hog(uint id [[vertex_id]], uint k [[instance_id]], constant Field &f [[buffer(0)]], const device Hog *all [[buffer(1)]], const device Corner *net [[buffer(2)]]) {
+    Hog b = all[k];
+    Corner c = net[id];
+    float3 p, n;
+    pose(c, b, p, n);
+    Fur out;
+    out.position = stand(b.at, float3(spun(p.xy, b.heading), p.z) * b.size, f);
+    out.rest = c.at.xyz;
+    out.own = c.facing.xyz;
+    out.facing = float3(spun(n.xy, b.heading), n.z);
+    out.high = p.z;
+    out.extra = c.facing.w;
+    out.part = int(c.at.w);
+    out.seen = b.seen;
+    out.dusk = b.dusk;
+    out.odd = b.odd;
+    out.curl = b.curl;
+    out.lid = b.lid;
+    out.sing = b.sing;
+    return out;
+}
+/// 刺是什么颜色：根上、梢上。有深棕的，有灰的，有黄褐的，偶尔有一只奶白的。
+struct Coat { float3 dark, tip; };
+static Coat coatOf(float odd) {
+    float pick = fract(odd * 5.3f);
+    if (pick < 0.36f) return { hex(0x4A3228), hex(0xD9B98E) };
+    if (pick < 0.64f) return { hex(0x4B4546), hex(0xE3DACB) };
+    if (pick < 0.88f) return { hex(0x6E4326), hex(0xE8BF87) };
+    return { hex(0x9A7F66), hex(0xFFF4DF) };
+}
+static float3 paint(Fur in, texture2d<float> grain, thread float &gloss) {
+    Coat coat = coatOf(in.odd);
+    float3 cream = mix(hex(0xF1DCBA), hex(0xF8EAD2), in.odd), r = in.rest;
+    gloss = 0.05f;
+    if (in.part == BODY) {
+        float3 u = normalize(r);
+        float away = acos(clamp(dot(u, POLE), -1.0f, 1.0f)), turn = atan2(u.y, dot(u, FORE)), edge = hem(turn, in.curl);
+        return mix(coat.dark * 0.62f, cream * mix(0.92f, 0.34f, eased(in.curl)), smoothstep(edge - 0.04f, edge + 0.10f, away));
+    }
+    if (in.part == NOSE) { gloss = 2; return hex(0x1B1311); }
+    if (in.part < EYE && in.part >= EAR) return mix(mix(cream, coat.dark, 0.42f), hex(0xE8A99A), smoothstep(0.1f, 0.7f, in.extra));
+    if (in.part >= EYE && in.part < PAW) {
+        // 眨眼、困了：眼皮盖下来，下沿一道深线。团着睡时低着头，这道线跟着转过来，从上面才看得见。
+        float2 own = spun(in.own.xz, -1.08f * smoothstep(0.05f, 0.30f, in.curl));
+        float edge = 1.05f - 1.25f * in.lid - 0.16f * own.x * own.x, over = own.y - edge;
+        // 全闭上了只剩一道弯弯的线。
+        if (over > 0 || in.lid > 0.93f) { gloss = 0.05f; return mix(hex(0x33211A), mix(cream, coat.dark, 0.20f), smoothstep(0.10f, 0.24f, abs(over - 0.04f))); }
+        gloss = 2;
+        return hex(0x120C0A);
+    }
+    float fine = grain.sample(tiled, r.xy / 40 + in.odd).b;
+    if (in.part >= PAW) return mix(cream, hex(0xDD9A84), 0.62f * smoothstep(-5.0f, 1.0f, r.x)) * (0.86f + 0.2f * fine);
+    // 脸：奶白的，额头、鼻梁上带一点毛色；眼睛四周一圈浅浅的深色；腮帮子两团红。
+    float3 c = mix(cream, mix(cream, coat.dark, 0.36f), 0.62f * smoothstep(7.0f, 15.0f, r.z) * smoothstep(20.0f, 4.0f, r.x));
+    c = mix(c, coat.dark * 1.6f, 0.24f * smoothstep(17.0f, 27.0f, r.x) * smoothstep(-2.0f, 5.0f, r.z));
+    float eye = length((r - EYES * float3(1, sign(r.y), 1)) * float3(0.85f, 1, 1));
+    c = mix(c, coat.dark * 1.3f, 0.36f * smoothstep(8.0f, 3.8f, eye));
+    c = mix(c, hex(0xF08A78), 0.50f * smoothstep(7.5f, 2.0f, length(float3(r.x - 13, abs(r.y) - 14, (r.z + 1.5f) * 0.9f))));
+    // 嘴：鼻头底下一道小小的笑，两头往上翘；唱起来张成一个小圆。
+    float bow = max(26 - r.x, 0.0f);
+    c = mix(c, hex(0x4A2F26), 0.80f * smoothstep(0.72f, 0.26f, abs(r.z + 1.9f - 0.062f * bow * bow)) * smoothstep(19.9f, 20.9f, r.x) * smoothstep(30.0f, 27.0f, r.x) * (1 - saturate(in.sing * 3)));
+    if (in.sing > 0.02f && r.z < 1) {
+        float3 m = r - float3(22.6f, 0, -5.0f);
+        float2 q = float2(dot(m, float3(0.78f, 0, 0.62f)), m.y);
+        float o = length(q) - 4.3f * in.sing;
+        c = mix(c, mix(hex(0x4B1512), hex(0xE0787A), smoothstep(0.6f, -0.6f, length(q + float2(3.4f * in.sing, 0)) - 2.6f * in.sing)), smoothstep(0.3f, -0.3f, o));
+        c = mix(c, hex(0x3A1A14), 0.6f * smoothstep(0.7f, 0.1f, abs(o)));
+    }
+    return c * (0.88f + 0.18f * fine);
+}
+static float3 lit(float3 a, float3 n, float gloss, float open, float dusk, float night) {
+    Lamp lamp = lampAt(dusk, night);
+    float3 v = -VIEW, h = normalize(SUN + v);
+    float light = saturate((dot(n, SUN) + 0.24f) / 1.24f), edge = 1 - saturate(dot(n, v));
+    float3 c = a * (lamp.key * light * mix(0.55f, 1.0f, open) + open * (lamp.sky * (0.55f + 0.45f * n.z) + lamp.gold * (0.5f - 0.5f * n.z)));
+    if (gloss > 1) return c + lamp.key * 1.9f * smoothstep(0.94f, 0.965f, dot(n, normalize(h + float3(0.12f, 0, 0.08f)))) + lamp.sky * (0.28f * smoothstep(0.2f, 1.0f, n.z) + 0.4f * pow(edge, 3)) + lamp.gold * 0.22f * smoothstep(0.1f, -0.7f, n.z);
+    return c + lamp.key * gloss * pow(saturate(dot(n, h)), 20.0f) + a * lamp.sky * 0.8f * pow(edge, 3) * open;
+}
+fragment float4 fur(Fur in [[stage_in]], constant Field &f [[buffer(0)]], texture2d<float> grain [[texture(0)]]) {
+    float gloss;
+    float3 a = paint(in, grain, gloss);
+    // 贴着叶子的地方暗；刺底下的皮也暗。
+    float open = mix(0.50f, 1.0f, smoothstep(0.0f, 13.0f, in.high));
+    return float4(shown(misty(lit(a, normalize(in.facing), gloss, open, in.dusk, f.night), 0.5f * in.dusk, f.night)), 1) * in.seen;
+}
+
+// MARK: 刺
+
+/// 每根刺是个三棱锥，不用网：第几根、哪个角都从序号里来。`many` 是一只多少根。
+struct Quill { float4 position [[position]]; float3 facing; float along, high; float seen [[flat]], dusk [[flat]], odd [[flat]], pick [[flat]]; };
+vertex Quill quill(uint id [[vertex_id]], uint k [[instance_id]], constant Field &f [[buffer(0)]], const device Hog *all [[buffer(1)]], constant int &many [[buffer(3)]]) {
+    Hog b = all[k];
+    int q = id / 9, corner = id % 9, v = corner % 3;
+    float t = (q + 0.5f) / many, turn = q * 2.39996323f, round = eased(b.curl);
+    float2 dice = hash22(float2(q * 1.7f, 17)) - 0.5f;
+    turn -= 2 * PI * floor(turn / (2 * PI) + 0.5f);
+    float edge = hem(turn, b.curl), away = edge * acos(1 - t * (1 - cos(2.80f))) / 2.80f;
+    float3 u = cos(away) * POLE + sin(away) * (cos(turn) * FORE + sin(turn) * LEFT), n, root = skin(u, b.curl, n);
+    // 趴着时往后伏着，受了惊、团起来就竖直。
+    float3 back = float3(-1, 0, 0) + n * n.x, a = normalize(cross(n, float3(0.3f, 0.8f, 0.5f))), c = cross(n, a);
+    float3 way = normalize(n + back * mix(1.05f, 0.20f, max(saturate(b.puff), round)) + 0.42f * (dice.x * a + dice.y * c));
+    float rim = saturate(away / edge), front = smoothstep(0.24f, 0.90f, cos(turn)) * (1 - round);
+    float tall = mix(11.5f, 7.0f, front * smoothstep(0.55f, 1.0f, rim)) * (0.84f + 0.32f * hash11(q * 0.37f)), wide = 1.75f * sqrt(320.0f / many);
+    float3 e1 = normalize(cross(way, float3(0.2f, 0.9f, 0.4f))), e2 = cross(way, e1);
+    float angle = 2 * PI * (corner / 3 + (v == 2 ? 1 : 0)) / 3 + turn;
+    float3 side = cos(angle) * e1 + sin(angle) * e2, p = v == 0 ? root + way * tall : root - way * 1.5f + side * wide;
+    float middle = 2 * PI * (corner / 3 + 0.5f) / 3 + turn;
+    float3 normal = v == 0 ? normalize(cos(middle) * e1 + sin(middle) * e2 + 0.5f * way) : normalize(side + 0.7f * n);
+    p = whole(p, b, true);
+    normal = whole(normal, b, false);
+    Quill out;
+    out.position = stand(b.at, float3(spun(p.xy, b.heading), p.z) * b.size, f);
+    out.facing = float3(spun(normal.xy, b.heading), normal.z);
+    out.along = v == 0 ? 1 : 0;
+    out.high = p.z;
+    out.seen = b.seen;
+    out.dusk = b.dusk;
+    out.odd = b.odd;
+    out.pick = hash11(q * 0.713f + 3);
+    return out;
+}
+fragment float4 spine(Quill in [[stage_in]], constant Field &f [[buffer(0)]]) {
+    // 根上深，中间一段浅，梢上又带一点深。
+    Coat coat = coatOf(in.odd);
+    float3 a = mix(coat.dark, coat.tip, smoothstep(0.16f, 0.62f, in.along) * (0.72f + 0.28f * in.pick));
+    a = mix(a, coat.dark * 1.35f, 0.45f * smoothstep(0.80f, 0.98f, in.along));
+    float open = mix(0.50f, 1.0f, smoothstep(0.0f, 0.55f, in.along)) * mix(0.60f, 1.0f, smoothstep(0.0f, 14.0f, in.high));
+    return float4(shown(misty(lit(a, normalize(in.facing), 0.06f, open, in.dusk, f.night), 0.5f * in.dusk, f.night)), 1) * in.seen;
+}
+
+// MARK: 银杏叶
+
+/// 一把小扇子：`p.x` 从叶柄的头（-1）到扇子边（1）。给回离边多远（里面是正的），`vein` 是叶脉。
+static float fan(float2 p, float odd, thread float &vein) {
+    float2 q = p - float2(-0.40f, 0);
+    float r = length(q), a = atan2(q.y, q.x);
+    float edge = 1.36f * (1 - 0.13f * a * a) * (1 + 0.030f * sin(a * 9 + odd * 30) + 0.016f * sin(a * 23 + odd * 70));
+    // 正中一道豁口，有的深有的浅。
+    edge *= 1 - (0.14f + 0.26f * fract(odd * 7)) * exp(-pow((a - 0.10f * (odd - 0.5f)) / 0.085f, 2));
+    float open = 0.52f + 0.66f * smoothstep(0.0f, 0.75f, r), side = (open - abs(a)) * r, k = max(0.16f - abs(edge - r - side), 0.0f) / 0.16f;
+    float blade = min(edge - r, side) - k * k * 0.04f;
+    float2 s = float2(p.x + 0.70f, p.y - 0.10f * (p.x + 0.40f) * (odd < 0.5f ? 1 : -1));
+    vein = 0.5f + 0.5f * cos(a * 46);
+    return max(blade, 0.045f - length(float2(max(abs(s.x) - 0.30f, 0.0f), s.y)));
+}
+/// 叶子的颜色：多半金黄，有浅有深，几片还带着绿，几片已经发褐。
+static float3 gold(float tone) {
+    const float at[] = { 0.0f, 0.10f, 0.22f, 0.55f, 0.88f, 1.0f };
+    const float3 of[] = { hex(0xB9C25A), hex(0xDCCB4F), hex(0xF3C735), hex(0xF8D65E), hex(0xF2B93A), hex(0xCF8F3E) };
+    return ramp(tone, at, of);
+}
+static float3 blade(float2 p, float tone, float vein, float in) {
+    float r = length(p + float2(0.40f, 0));
+    float3 c = gold(tone);
+    // 靠近叶柄深一点，扇子边上浅一点；叶脉一道一道的。
+    c *= mix(0.80f, 1.06f, smoothstep(0.0f, 1.1f, r)) * (1 - 0.10f * vein * smoothstep(0.15f, 0.6f, r));
+    return mix(c, c * float3(1.12f, 1.10f, 1.05f), smoothstep(0.10f, 0.0f, in));
+}
+
+/// 一片叶子：正中底下的地在屏幕上哪里，离地多高，多大（点）；怎么转的（四元数）；弯多少，什么颜色，有多实，它待的那天有多黑。
+struct Leaf { float2 at; float high, size; float4 turn; float bend, tone, seen, dusk; };
+struct Petal { float4 position [[position]]; float2 p; float3 facing; float tone [[flat]], seen [[flat]], dusk [[flat]], size [[flat]]; };
+static float3 rotated(float3 v, float4 q) { return v + 2 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
+/// 叶子是弯的：一片 3 × 3 格的小网，18 个三角，不用另备。
+static float2 cellOf(uint id) {
+    const int2 corners[6] = { int2(0, 0), int2(1, 0), int2(0, 1), int2(1, 0), int2(1, 1), int2(0, 1) };
+    int cell = id / 6;
+    return (float2(int2(cell % 3, cell / 3) + corners[id % 6]) / 3 * 2 - 1) * float2(1.06f, 1.24f);
+}
+static float3 curved(float2 p, float bend, thread float3 &n) {
+    n = normalize(float3(-0.5f * bend * p.x, -1.1f * bend * p.y, 1));
+    return float3(p.x, p.y, bend * (0.25f * p.x * p.x + 0.55f * p.y * p.y - 0.12f));
+}
+static float3 leafAt(uint id, Leaf b, thread float2 &p, thread float3 &n) {
+    p = cellOf(id);
+    float3 v = rotated(curved(p, b.bend, n), b.turn) * b.size;
+    n = rotated(n, b.turn);
+    v.z = max(v.z + b.high, 0.3f);
+    return v;
+}
+static Petal petalOf(uint id, Leaf b, constant Field &f) {
+    float2 p;
+    float3 n, v = leafAt(id, b, p, n);
+    return { stand(b.at, v, f), p, n, b.tone, b.seen, b.dusk, b.size };
+}
+vertex Petal leaf(uint id [[vertex_id]], uint k [[instance_id]], constant Field &f [[buffer(0)]], const device Leaf *all [[buffer(1)]]) {
+    Leaf b = all[k];
+    // 字底下的淡一点。
+    b.seen *= 1 - 0.62f * quiet(b.at + f.scroll, f) * smoothstep(40.0f, 0.0f, b.high);
+    return petalOf(id, b, f);
+}
+/// 粘在刺上的几片：第一片在头顶，像顶小帽子。
+constant float3 PERCH[6] = { float3(0.34f, 0.35f, 0.4f), float3(0.62f, 2.3f, 2.2f), float3(0.60f, -1.7f, 4.4f), float3(0.86f, 1.1f, 1.0f), float3(0.30f, -2.7f, 3.0f), float3(0.90f, -0.7f, 5.6f) };
+vertex Petal badge(uint id [[vertex_id]], uint k [[instance_id]], constant Field &f [[buffer(0)]], const device Hog *all [[buffer(1)]]) {
+    Hog b = all[k / 6];
+    int j = k % 6;
+    float some = saturate(b.stuck - j);
+    float2 p = cellOf(id);
+    float turn = PERCH[j].y, away = PERCH[j].x * hem(turn, b.curl);
+    float3 u = cos(away) * POLE + sin(away) * (cos(turn) * FORE + sin(turn) * LEFT), n, root = skin(u, b.curl, n), own;
+    float3 e1 = normalize(cross(n, float3(sin(PERCH[j].z), cos(PERCH[j].z), 0.2f))), e2 = cross(n, e1), v = curved(p, -0.5f, own) * 15 * some;
+    float3 q = whole(root + n * (8.5f + v.z) + e1 * v.x + e2 * v.y, b, true), m = whole(normalize(n * own.z + e1 * own.x + e2 * own.y), b, false);
+    Petal out = { stand(b.at, float3(spun(q.xy, b.heading), q.z) * b.size, f), p, float3(spun(m.xy, b.heading), m.z), fract(b.odd * 3.7f + j * 0.37f) * 0.8f + 0.12f, b.seen * step(0.02f, some), b.dusk, 15 * b.size };
+    return out;
+}
+fragment float4 petal(Petal in [[stage_in]], constant Field &f [[buffer(0)]]) {
+    float vein, d = fan(in.p, in.tone, vein), wide = fwidth(d);
+    float a = smoothstep(-0.5f * wide, 0.5f * wide, d) * in.seen;
+    if (a < 0.004f) discard_fragment();
+    float3 n = normalize(in.facing);
+    float under = n.z < 0 ? 0.90f : 1;
+    n *= sign(dot(n, -VIEW));
+    // 薄薄一片，光能透过来。
+    Lamp lamp = lampAt(in.dusk, f.night);
+    float light = 0.62f * saturate(dot(n, SUN)) + 0.38f * abs(dot(n, SUN));
+    float3 c = moonlit(blade(in.p, in.tone, vein, d), f.night) * under * (lamp.key * (0.22f + 0.78f * light) + lamp.sky * (0.6f + 0.4f * n.z) + 0.5f * lamp.gold);
+    return float4(shown(misty(c, in.dusk, f.night)), 1) * a;
+}
+
+// MARK: 音符
+
+/// 合唱时从头上飘起来的：正中在屏幕上哪里，多大（点），歪多少；0 是一个头的，1 是两个连着的；有多实，天有多黑。
+struct Note { float2 at; float size, turn; float kind, seen, dusk, none; };
+struct Tune { float4 position [[position]]; float2 p; float kind [[flat]], seen [[flat]], dusk [[flat]], size [[flat]]; };
+vertex Tune note(uint id [[vertex_id]], uint k [[instance_id]], constant Field &f [[buffer(0)]], const device Note *all [[buffer(1)]]) {
+    Note b = all[k];
+    float2 p = float2(id & 1, id >> 1) * 2.4f - 1.2f, g = spun(p, b.turn) * b.size;
+    Tune out = { placed(b.at + float2(g.x, -g.y), f), p, b.kind, b.seen, b.dusk, b.size };
+    out.position.z = 0.01f;
+    return out;
+}
+static float bar(float2 p, float2 a, float2 b, float wide) { float2 v = b - a, w = p - a; return length(w - v * saturate(dot(w, v) / dot(v, v))) - wide; }
+static float drop_(float2 p) { p = spun(p, -0.38f); return (length(p / float2(0.34f, 0.25f)) - 1) * 0.25f; }
+fragment float4 tune(Tune in [[stage_in]], constant Field &f [[buffer(0)]]) {
+    float2 p = in.p;
+    float d;
+    if (in.kind < 0.5f) {
+        // 头、杆，杆顶上弯下来一面小旗。
+        d = min(drop_(p - float2(-0.22f, -0.66f)), bar(p, float2(0.06f, -0.58f), float2(0.06f, 0.80f), 0.065f));
+        d = min(d, min(bar(p, float2(0.08f, 0.78f), float2(0.34f, 0.42f), 0.085f), bar(p, float2(0.34f, 0.42f), float2(0.36f, 0.06f), 0.050f)));
+    } else {
+        float2 q = p + float2(0, 0.10f * p.x);
+        d = min(min(drop_(p - float2(-0.68f, -0.56f)), drop_(p - float2(0.34f, -0.66f))), min(bar(p, float2(-0.40f, -0.48f), float2(-0.40f, 0.70f), 0.060f), bar(p, float2(0.62f, -0.58f), float2(0.62f, 0.60f), 0.060f)));
+        d = min(d, max(abs(q.x - 0.11f) - 0.57f, abs(q.y - 0.56f) - 0.12f));
+    }
+    float wide = 0.75f / in.size, a = smoothstep(wide, -wide, d), under = smoothstep(0.20f, -0.05f, d) * 0.30f;
+    float3 c = mix(float3(1, 0.985f, 0.93f), float3(0.62f, 0.68f, 0.86f), f.night) * (1 - 0.3f * in.dusk);
+    return (float4(c * a, a) + float4(hex(0x5A3A10) * under, under) * (1 - a)) * in.seen;
+}
+
+// MARK: 橡果、苹果
+
+/// 滚在叶子里的：0 是橡果，1 是小苹果。
+struct Nut { float2 at; float high, size; float4 turn; float kind, odd, seen, dusk; };
+struct Rind { float4 position [[position]]; float3 rest, facing; float high; float kind [[flat]], odd [[flat]], seen [[flat]], dusk [[flat]]; };
+kernel void kernelOf(device Corner *net [[buffer(0)]], constant Patch &patch [[buffer(1)]], uint2 id [[thread_position_in_grid]]) {
+    float turn = 2 * PI * id.x / patch.across, rise = PI * id.y / patch.down;
+    float3 o = float3(sin(rise) * cos(turn), sin(rise) * sin(turn), -cos(rise));
+    net[patch.first + int(id.y) * patch.across + int(id.x)] = { float4(o, patch.part), float4(o, 0) };
+}
+static float3 nutAt(Corner c, Nut b, thread float3 &n) {
+    float3 o = c.at.xyz, p, m;
+    if (int(c.at.w) == 0) {
+        if (b.kind < 0.5f) {
+            // 橡果：长长的，尖头朝下，上面扣着一顶小帽子。
+            float cap = smoothstep(0.10f, 0.16f, o.z), wide = mix(0.78f, 0.92f, cap), tall = mix(1.14f, 0.92f, cap);
+            p = float3(o.xy * wide, o.z * tall - 0.12f * pow(saturate(-o.z), 8));
+            m = float3(o.xy / wide, o.z / tall);
+        } else {
+            // 苹果：上下两头各一个窝。
+            float dip = exp(-pow(length(o.xy) / 0.34f, 2)) * step(0.0f, o.z);
+            p = float3(o.xy * (1 + 0.05f * o.z), o.z * 0.90f - 0.30f * dip);
+            m = float3(o.xy * (1 - 1.7f * dip), o.z / 0.90f);
+        }
+    } else {
+        // 柄。
+        p = float3(o.xy * 0.075f + float2(0.16f, 0) * (0.5f + 0.5f * o.z), (b.kind < 0.5f ? 0.92f : 0.62f) + 0.24f * o.z);
+        m = float3(o.xy, 0.2f * o.z);
+    }
+    n = rotated(normalize(m), b.turn);
+    return rotated(p, b.turn) * b.size + float3(0, 0, b.high);
+}
+vertex Rind nut(uint id [[vertex_id]], uint k [[instance_id]], constant Field &f [[buffer(0)]], const device Nut *all [[buffer(1)]], const device Corner *net [[buffer(2)]]) {
+    Nut b = all[k];
+    Corner c = net[id];
+    float3 n, p = nutAt(c, b, n);
+    p.z = max(p.z, 0.3f);
+    return { stand(b.at, p, f), float3(c.at.xyz) * (c.at.w > 0.5f ? float3(0, 0, 9) : float3(1)), n, p.z, b.kind, b.odd, b.seen, b.dusk };
+}
+fragment float4 rind(Rind in [[stage_in]], constant Field &f [[buffer(0)]], texture2d<float> grain [[texture(0)]]) {
+    float3 r = in.rest, a;
+    float gloss = 0.30f, turn = atan2(r.y, r.x);
+    if (abs(r.z) > 1.5f || length(r) < 0.5f) { a = hex(0x6B4A2E); gloss = 0.05f; }
+    else if (in.kind < 0.5f) {
+        if (r.z > 0.13f) {
+            // 帽子上一格一格的鳞。
+            float2 q = float2(turn * 14 / (2 * PI), r.z * 7);
+            q.x += 0.5f * fract(floor(q.y) * 0.5f) * 2;
+            a = mix(hex(0x6B4B30), hex(0xA9814F), smoothstep(0.10f, 0.42f, length(fract(q) - 0.5f) < 0.5f ? 0.5f - length(fract(q) - 0.5f) : 0));
+            gloss = 0.04f;
+        } else a = mix(hex(0xB06A2C), hex(0xD29A4C), smoothstep(-1.0f, 0.1f, r.z)) * (0.92f + 0.12f * cos(turn * 9 + in.odd * 20));
+    } else {
+        float streak = grain.sample(tiled, float2(turn * 0.32f + in.odd, r.z * 0.16f)).r;
+        a = mix(hex(0xC4212B), hex(0xE9553C), streak);
+        a = mix(a, hex(0xF0B94C), 0.75f * smoothstep(0.55f, 1.0f, r.z + 0.35f * (streak - 0.5f)));
+    }
+    float open = mix(0.52f, 1.0f, smoothstep(0.0f, 9.0f, in.high));
+    float3 n = normalize(in.facing), h = normalize(SUN - VIEW);
+    float3 c = misty(lit(a, n, gloss, open, in.dusk, f.night), 0.5f * in.dusk, f.night);
+    c += lampAt(in.dusk, f.night).key * gloss * 1.2f * pow(saturate(dot(n, h)), 60.0f);
+    return float4(shown(c), 1) * in.seen;
+}
+
+// MARK: 影子（先画在小一半的一张上，红是影子）
+
+struct Cast { float4 position [[position]]; float2 p; float high; float tone [[flat]], seen [[flat]]; };
+static float4 thrown(float2 at, float3 w, constant Field &f) { float2 g = w.xy - SUN.xy / SUN.z * max(w.z, 0.0f); return placed(at + float2(g.x, -g.y * TILT.x), f); }
+vertex Cast hogShade(uint id [[vertex_id]], uint k [[instance_id]], constant Field &f [[buffer(0)]], const device Hog *all [[buffer(1)]], const device Corner *net [[buffer(2)]]) {
+    Hog b = all[k];
+    float3 p, n;
+    pose(net[id], b, p, n);
+    // 刺也有影子：身子胖一圈。
+    if (int(net[id].at.w) == BODY) p = float3(p.xy + n.xy * 6.5f, max(p.z + n.z * 5, 0.0f));
+    return { thrown(b.at, float3(spun(p.xy, b.heading), p.z) * b.size, f), 0, p.z, -1, b.seen };
+}
+vertex Cast leafShade(uint id [[vertex_id]], uint k [[instance_id]], constant Field &f [[buffer(0)]], const device Leaf *all [[buffer(1)]]) {
+    Leaf b = all[k];
+    float2 p;
+    float3 n, v = leafAt(id, b, p, n);
+    // 贴着地的也有一道细细的边。
+    v.z += 1.6f;
+    return { thrown(b.at, v, f), p, v.z, b.tone, b.seen * mix(0.85f, 0.35f, smoothstep(6.0f, 120.0f, b.high)) * (1 - 0.62f * quiet(b.at + f.scroll, f)) };
+}
+vertex Cast nutShade(uint id [[vertex_id]], uint k [[instance_id]], constant Field &f [[buffer(0)]], const device Nut *all [[buffer(1)]], const device Corner *net [[buffer(2)]]) {
+    Nut b = all[k];
+    float3 n, p = nutAt(net[id], b, n);
+    return { thrown(b.at, p, f), 0, p.z, -1, b.seen };
+}
+fragment float4 shade(Cast in [[stage_in]]) {
+    float a = in.seen * mix(1.0f, 0.66f, smoothstep(4.0f, 60.0f, in.high));
+    if (in.tone >= 0) {
+        float vein, d = fan(in.p, in.tone, vein);
+        a *= smoothstep(-0.04f, 0.08f, d) * 0.8f;
+    }
+    return float4(a, 0, 0, 0);
+}
+
+// MARK: 一地的叶子（四面接得上的一张，开始时画好）
+
+/// 一片一片叠起来，每片底下一道影子。一片画四回，出了这边的从那边进来。
+constant int LITTER = 2300;
+struct Scrap { float4 position [[position]]; float2 p; float tone [[flat]], light [[flat]], angle [[flat]], flat [[flat]]; };
+vertex Scrap litter(uint corner [[vertex_id]], uint id [[instance_id]], constant float &tile [[buffer(0)]]) {
+    float k = id / 4;
+    float2 at = hash22(float2(k * 0.731f + 3, k * 0.317f + 11)), dice = hash22(float2(k * 1.13f, 71)), more = hash22(float2(k * 0.57f, 133));
+    if (id % 2 == 1) at.x += at.x < 0.5f ? 1 : -1;
+    if (id % 4 > 1) at.y += at.y < 0.5f ? 1 : -1;
+    // 越早画的压在越底下，越暗。
+    float up = k / LITTER, size = mix(13.0f, 18.5f, dice.y), angle = 2 * PI * dice.x, squash = TILT.x * mix(0.72f, 1.12f, more.x);
+    float2 p = (float2(corner & 1, corner >> 1) * 2 - 1) * 1.55f, g = spun(p * size, angle);
+    float2 uv = at + float2(g.x, -g.y * squash) / tile;
+    return { float4(uv.x * 2 - 1, 1 - uv.y * 2, 0, 1), p, more.y, mix(0.70f, 1.0f, pow(up, 0.7f)) * mix(0.92f, 1.05f, dice.x), angle, size };
+}
+fragment float4 scrap(Scrap in [[stage_in]]) {
+    float vein, d = fan(in.p, in.tone, vein), wide = fwidth(d), a = smoothstep(-0.5f * wide, 0.5f * wide, d), none;
+    // 影子往右、往深处挪一点。
+    float under = 0.50f * smoothstep(-0.16f, 0.10f, fan(in.p - spun(float2(1.9f, 1.0f) / in.flat, -in.angle), in.tone, none));
+    // 每片斜着的方向不一样，朝着光的亮。
+    float lean = 1 + 0.10f * dot(in.p, spun(normalize(SUN.xy), -in.angle));
+    float3 c = blade(in.p, in.tone, vein, d) * in.light * lean;
+    return float4(c * a, a) + float4(hex(0x4A3012) * under, under) * (1 - a);
+}
+
+/// 一格草坪：从远到近一根一根地叠，近的挡着远的；上下、左右都接得上。`a` 里是草有多高（根上 0，梢上 1），叶子先埋住矮的。
+constant int BLADES = 2600;
+struct Sprout { float4 position [[position]]; float along, across; float tone [[flat]], pale [[flat]]; };
+vertex Sprout lawn(uint corner [[vertex_id]], uint id [[instance_id]], constant float &tile [[buffer(0)]]) {
+    // 先画靠上的；上下各多画一格，左右出了边的从另一边再画一根。
+    int lap = id / (BLADES * 2), k = (id / 2) % BLADES;
+    float2 dice = hash22(float2(k * 0.91f, 29)), more = hash22(float2(k * 1.37f, 57));
+    float x = hash11(k * 0.613f + 5) + (id % 2 ? (hash11(k * 0.613f + 5) < 0.5f ? 1 : -1) : 0), y = (k + 0.5f) / BLADES + lap - 1;
+    float tall = mix(13.0f, 25.0f, dice.x * dice.x), lean = (dice.y - 0.5f) * 1.5f, wide = mix(1.0f, 1.9f, more.x);
+    // 三段，越往上越细，弯向一边。
+    int row = corner >> 1;
+    float t = row / 3.0f, side = (corner & 1) ? 1 : -1;
+    float2 at = float2(x * tile + lean * tall * 0.55f * t * t + side * wide * (1 - 0.92f * t * t), y * tile - tall * TILT.y * t * (1 - 0.18f * abs(lean) * t));
+    Sprout out = { float4(at.x / tile * 2 - 1, 1 - at.y / tile * 2, 0, 1), t, side, more.y, dice.x };
+    return out;
+}
+fragment float4 sprout(Sprout in [[stage_in]]) {
+    float3 low = mix(hex(0x3F6A2C), hex(0x55803A), in.tone), high = mix(hex(0x8DB853), hex(0xC6DA78), in.tone * 0.6f + 0.4f * in.pale);
+    float3 c = mix(low, high, smoothstep(0.0f, 0.95f, in.along)) * (1 + 0.10f * in.across);
+    return float4(c, in.along * mix(0.6f, 1.0f, in.pale));
+}
+
+// MARK: 地
+
+constant float MESH = 12, TILE = 360, LAWN = 170;
+struct Ground { float4 position [[position]]; float2 page; float dusk, calm; };
+vertex Ground carpet(uint id [[vertex_id]], uint row [[instance_id]], constant Field &f [[buffer(0)]]) {
+    float2 page = (floor(f.scroll / MESH) + float2(id >> 1, row + (id & 1))) * MESH, at = page - f.scroll;
+    return { placed(at, f), page, duskAt(at, f), quiet(page, f) };
+}
+/// 一地叶子平均起来的颜色。
+constant uint MEAN = 0xE9BE4E;
+/// 影子落在叶子上。
+static float3 shaded(float3 c, float mark, float night) { return c * mix(float3(1), mix(float3(0.52f, 0.44f, 0.42f), float3(0.44f, 0.46f, 0.56f), night), mark); }
+/// 照在地上的光：树冠漏下来的一块一块，慢慢地晃。
+static float3 sunned(float dapple, float dusk, float night) {
+    float3 day = mix(float3(0.98f, 1.00f, 1.04f), float3(1.24f, 1.19f, 1.08f), dapple), dark = mix(float3(0.085f, 0.105f, 0.175f), float3(0.17f, 0.20f, 0.30f), dapple);
+    return mix(day * mix(float3(1), float3(0.80f, 0.70f, 0.80f), dusk), dark * mix(1.0f, 0.62f, dusk), night);
+}
+static float soft(texture2d<float> marks, float2 uv) {
+    float2 one = 0.9f / float2(marks.get_width(), marks.get_height());
+    return 0.25f * (marks.sample(flat_, uv + one * float2(1, 0.5f)).r + marks.sample(flat_, uv + one * float2(-0.5f, 1)).r + marks.sample(flat_, uv - one * float2(1, 0.5f)).r + marks.sample(flat_, uv - one * float2(-0.5f, 1)).r);
+}
+fragment float4 floor_(Ground in [[stage_in]], constant Field &f [[buffer(0)]], texture2d<float> marks [[texture(0)]], texture2d<float> grain [[texture(1)]], texture2d<float> litter [[texture(2)]], texture2d<float> turf [[texture(3)]]) {
+    float2 page = in.page, uv = in.position.xy / (float2(marks.get_width(), marks.get_height()) * (f.bare > 0 ? 1 : 2));
+    // 同一张取两处，东一块西一块地换着用，看不出一格一格重复。
+    float4 broad = grain.sample(tiled, page / 1100 + 0.13f);
+    float patch = smoothstep(0.485f, 0.515f, grain.sample(tiled, page / 420 + 0.61f).r);
+    float3 a = litter.sample(tiled, page / TILE).rgb, b = litter.sample(tiled, page / TILE + float2(0.37f, 0.61f)).rgb, c = mix(a, b, patch);
+    c *= 0.90f + 0.22f * broad.b;
+    // 今天那一页最上面是草坪，叶子越往上越稀。
+    if (page.y + f.lift < 120) {
+        float tuft = grain.sample(tiled, page / float2(210, 130) + 0.2f).b;
+        float4 grass = turf.sample(tiled, page / LAWN);
+        // 叶子先盖住草根，草梢从缝里钻出来；底下一道影子。
+        float deep = (page.y + f.lift) / 118 + 0.75f * (tuft - 0.5f) - 0.42f * grass.a;
+        c = mix(grass.rgb * (0.90f + 0.24f * broad.r) * mix(1.0f, 0.72f, smoothstep(0.18f, 0.46f, deep)), c, smoothstep(0.44f, 0.50f, deep));
+    }
+    c = mix(c, hex(MEAN), 0.62f * in.calm);
+    float2 sway = float2(sin(f.time * 0.31f), cos(f.time * 0.23f)) * 0.012f;
+    float dapple = smoothstep(0.40f, 0.62f, grain.sample(tiled, page / float2(520, 400) + sway, level(2)).b);
+    c = misty(moonlit(c, f.night) * sunned(mix(dapple, 0.5f, 0.7f * in.calm), in.dusk, f.night), in.dusk, f.night);
+    return float4(plain(shaded(c, soft(marks, uv), f.night)) + dither(in.position.xy), 1);
+}
+
+/// 照片用：底下透明，影子换成盖上去的一层深褐。
+fragment float4 stain(Whole in [[stage_in]], constant Field &f [[buffer(0)]], texture2d<float> marks [[texture(0)]]) {
+    float3 c = moonlit(hex(MEAN), f.night) * sunned(0.5f, 0, f.night), flat = plain(c), dark = plain(shaded(c, marks.sample(flat_, in.uv).r, f.night));
+    const float3 ink = float3(0.24f, 0.15f, 0.08f);
+    float a = saturate((flat.g - dark.g) / (flat.g - ink.g)) * smoothstep(1.0f, 0.80f, in.uv.x);
+    return float4(ink * a, a);
+}

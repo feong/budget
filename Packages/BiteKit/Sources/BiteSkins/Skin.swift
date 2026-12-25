@@ -9,7 +9,7 @@ public protocol Skin: Sendable {
     var id: SkinID { get }
     var palette: Palette { get }
     var store: StoreKind { get }
-    /// 没有容器，整块屏幕是一片活的地方，今天的几份和存下的都在里面自己动：锦鲤的水、小羊的草地、热气球的天、企鹅的雪地、水母的海。App 里它们在哪、点中了谁都归 `Habitat` 管，
+    /// 没有容器，整块屏幕是一片活的地方，今天的几份和存下的都在里面自己动：锦鲤的水、小羊的草地、热气球的天、企鹅的雪地、水母的海、螃蟹的沙滩、水豚的温泉、刺猬的落叶地。App 里它们在哪、点中了谁都归 `Habitat` 管，
     /// 下面这些固定的位置只给不会动的地方用：小组件、换样子的卡片。nil 就是有容器。
     var wild: Wild.Kind? { get }
     /// 夜里自己从里面亮起来（热气球、水母）：深色模式下的一份是另外拍的，照片名字后面带 `-dark`，见 `Cell.lit`。别的都是同一张照片照着月光。
@@ -33,7 +33,7 @@ public protocol Skin: Sendable {
 
     /// 一份，连同它落在下面的影子。
     func piece(_ index: Int, of count: Int) -> Photo
-    /// 还没轮到的那天，这一份是什么样子：羊趴着睡，热气球埋在云里，企鹅头上落着雪，水母没亮。nil 就是和平时一样。
+    /// 还没轮到的那天，这一份是什么样子：羊趴着睡，热气球埋在云里，企鹅头上落着雪，水母没亮，螃蟹埋在沙里，水豚只露着头顶，刺猬盖着叶子。nil 就是和平时一样。
     func asleep(_ index: Int, of count: Int) -> Photo?
     /// 垫在所有份下面、不能花的部分，比如橘子皮。花掉后露出的空位也拍在里面。没有容器的（`wild`）是 nil。
     func back(count: Int, scheme: ColorScheme) -> Photo?
@@ -170,7 +170,7 @@ public struct Cover: Sendable {
     }
 }
 
-/// 存下的放在哪：水果进玻璃罐，钞票进保险柜；鱼就在水里；羊在草地上、热气球在谷地里、企鹅在雪地上、水母在海里，都敞着，没有装它们的东西。
+/// 存下的放在哪：水果进玻璃罐，钞票进保险柜；鱼就在水里；别的动物、热气球各在各的地方，都敞着，没有装它们的东西。
 public enum StoreKind: CaseIterable, Sendable {
     case jar, water, open, safe
 
@@ -187,13 +187,16 @@ public struct Palette: Sendable {
     var night: UInt32
     /// 次要的小字写多实，0 到 1。字底下不是一块纯色的（`wild`）要写实一点才读得清。
     public var quiet: Double
+    /// 白天给按钮、卡片垫什么颜色。平时没有，垫淡淡一层墨；底下花花绿绿的（落叶）墨看不出来，要垫亮的。
+    var pad: Color?
 
-    public init(backdrop: UInt32, dark: UInt32, accent: UInt32, night: UInt32 = 0xFFFFFF, quiet: Double = 0.55) {
+    public init(backdrop: UInt32, dark: UInt32, accent: UInt32, night: UInt32 = 0xFFFFFF, quiet: Double = 0.55, pad: UInt32? = nil) {
         backdropLight = Color(hex: backdrop)
         backdropDark = Color(hex: dark)
         self.accent = Color(hex: accent)
         self.night = night
         self.quiet = quiet
+        self.pad = pad.map { Color(hex: $0) }
     }
 
     public func light(_ scheme: ColorScheme) -> Color { Color(hex: scheme == .dark ? night : 0xFFFFFF) }
@@ -205,6 +208,20 @@ public struct Palette: Sendable {
 
     public func backdrop(_ scheme: ColorScheme) -> Color { scheme == .dark ? backdropDark : backdropLight }
     public func ink(_ scheme: ColorScheme) -> Color { Color(hex: scheme == .dark ? 0xF4EFE8 : 0x2E2A27) }
+    /// 按钮、卡片底下垫的一层。`deep` 是用墨的话有多实。
+    public func plate(_ scheme: ColorScheme, _ deep: Double = 0.07) -> Color {
+        guard let pad, scheme != .dark else { return ink(scheme).opacity(deep) }
+        return pad.opacity(min(7 * deep, 1))
+    }
+    /// 圈出今天的那一块：淡淡一层点缀的颜色，和地的颜色太近就实一点。底下花花绿绿的，白天垫亮的。
+    public func spot(_ scheme: ColorScheme) -> Color {
+        if pad != nil, scheme != .dark { return plate(scheme, 0.1) }
+        let mark = accent.resolve(in: EnvironmentValues()), ground = backdrop(scheme).resolve(in: EnvironmentValues())
+        let apart = hypot(hypot(mark.red - ground.red, mark.green - ground.green), mark.blue - ground.blue)
+        return accent.opacity(Double(min(max(0.2, 0.13 / apart), 0.5)))
+    }
+    /// 字直接写在花花绿绿的地上时，底下垫一团和地一样颜色的光。别的皮肤不用。
+    public func glow(_ scheme: ColorScheme) -> Color? { pad == nil ? nil : backdrop(scheme).opacity(0.72) }
 }
 
 extension Color {
@@ -228,6 +245,9 @@ public enum Skins {
         case .balloon: return BalloonSkin()
         case .penguin: return PenguinSkin()
         case .jellyfish: return JellyfishSkin()
+        case .crab: return CrabSkin()
+        case .capybara: return CapybaraSkin()
+        case .hedgehog: return HedgehogSkin()
         }
     }
 }

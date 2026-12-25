@@ -5,7 +5,7 @@ import Metal
 import simd
 
 /// 没有容器的皮肤：整块屏幕是一片活的地方，今天的几份、存下的几份都是里面自己动的小动物。锦鲤是一片水（`Lagoon`），小羊是一片草地（`Meadow`），
-/// 热气球是一片天（`Sky`），企鹅是一片雪地（`Snow`），水母是一片海（`Sea`）。
+/// 热气球是一片天（`Sky`），企鹅是一片雪地（`Snow`），水母是一片海（`Sea`），螃蟹是一片沙滩（`Beach`），水豚是一池温泉（`Onsen`），刺猬是一地落叶（`Grove`）。
 ///
 /// 今天和存放处是同一片地方的上下两段：往上拖，镜头往下走，存下的就在那里。往后翻一天，镜头往右走。
 /// 每一天的几只只待在那天的一段里，这样正看着的总是能花的；存下的都在存放处那一段。
@@ -14,7 +14,7 @@ import simd
 public enum Wild {
     /// 哪一种。
     public enum Kind: Hashable, CaseIterable, Sendable {
-        case water, meadow, sky, snow, sea
+        case water, meadow, sky, snow, sea, beach, onsen, grove
 
         /// 只编译一遍着色器，让系统记住：换成这种皮肤、轮到它的那天，马上就出来。慢，放在后台做；打开一次 App 做一遍就够。
         public func prepare() {
@@ -24,6 +24,9 @@ public enum Wild {
             case .sky: SkyPaint.prepare()
             case .snow: SnowPaint.prepare()
             case .sea: SeaPaint.prepare()
+            case .beach: BeachPaint.prepare()
+            case .onsen: OnsenPaint.prepare()
+            case .grove: GrovePaint.prepare()
             }
         }
 
@@ -34,6 +37,9 @@ public enum Wild {
             case .sky: Sky()
             case .snow: Snow()
             case .sea: Sea()
+            case .beach: Beach()
+            case .onsen: Onsen()
+            case .grove: Grove()
             }
         }
     }
@@ -45,7 +51,7 @@ public enum Wild {
             public var count: Int
             /// 花掉的几份。
             public var gone: Set<Int>
-            /// 还没轮到：鱼躲在荷叶底下，看不见；羊那边天还没亮，都趴着睡；热气球埋在云里，只露出顶；企鹅站在大雪里睡；水母没亮。
+            /// 还没轮到：鱼躲在荷叶底下，看不见；羊那边天还没亮，都趴着睡；热气球埋在云里，只露出顶；企鹅站在大雪里睡；水母没亮；螃蟹埋在沙里，只露着眼睛；水豚闭着眼睡，头上没有橘子；刺猬盖着叶子睡。
             public var closed: Bool
             /// 剩下的已经存下了。
             public var stowed: Bool
