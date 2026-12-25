@@ -6,7 +6,7 @@ import simd
 
 /// 存放处里的东西跟着手机动。
 ///
-/// 玻璃罐：斜过来，里面的东西往低处滚；倒过来，落到罐口那头；摇一摇，在罐子里撞来撞去。停稳了就不再算。
+/// 玻璃罐、玻璃小猪：斜过来，里面的东西往低处滚；倒过来，落到罐口那头；摇一摇，在罐子里撞来撞去。停稳了就不再算。
 /// 一开始就是码好的那一堆（`Heap.places`）。竖着拿手机时它本来就停得稳，打开存放处那一下什么都不会动。
 /// 装的东西变了（新一天收进来几份、换了皮肤），下次打开存放处时重新码好；没变就接着上次停下的样子。
 ///
@@ -68,17 +68,17 @@ public final class Jostle {
 
     /// 装上这种皮肤的 `count` 份（装满了就只装得下那么多），打开存放处时叫。
     /// 和现在装的一样就接着刚才的样子；停着的话，这会儿手机差不多竖着拿就不用醒（见 `step`）。
-    /// 只有玻璃罐里的东西会滚。
+    /// 只有玻璃罐、玻璃小猪里的东西会滚。
     public func fill(_ skin: any Skin, count: Int) {
-        guard skin.store == .jar else { return }
-        let count = min(max(count, 0), Heap.capacity(.jar))
+        guard skin.store.rolls else { return }
+        let count = min(max(count, 0), Heap.capacity(skin.store))
         let next = Contents(skin: skin.id, count: count)
         guard next != contents else {
             // 上次是竖着停下的，那这会儿差不多竖着拿也停得住。
             if settled { calm = nil }
             return
         }
-        let room = Room.jar(for: skin)
+        let room = Room.inside(skin)
         let places = Heap.places(count, of: skin)
         tumble = Tumble(beads: places.map { Tumble.Bead(at: SIMD2(Double($0.rest.x), Double($0.rest.y)), angle: $0.turn * .pi / 180) },
                         room: room, radius: Double(Heap.gap) / 2, feel: skin.feel)
@@ -399,6 +399,17 @@ struct Room {
     static let shoulder = (center: SIMD2(92.5, 139.0), radius: 83.0, glass: 6.0)
     /// 木塞的下沿。
     static let cork = 80.0
+
+    /// 这种皮肤的一份在它的罐子、小猪里，中心能到哪。
+    @MainActor static func inside(_ skin: any Skin) -> Room { skin.store == .pig ? pig : jar(for: skin) }
+
+    /// 小猪的肚子是一个球：下半边是罐底的圆角，上半边是肩膀，同一个圆心、同一个半径。和码放时（`Heap.tumbled`）一样，不用放宽。
+    @MainActor static let pig: Room = {
+        let belly = Heap.belly, center = SIMD2(Double(belly.center.x), Double(belly.center.y)), far = Double(belly.radius)
+        // 肩膀的圆心要分得出左右，各偏一点点。
+        return Room(left: center.x - far, right: center.x + far, top: center.y - far, floor: center.y + far, bend: far,
+                    shoulders: [-0.01, 0.01].map { (center + SIMD2($0, 0), far) })
+    }()
 
     /// 这种皮肤的一份在罐子里，中心能到哪。一份看上去的半径约是 0.4 个 `size`，碰到玻璃里面就停。
     /// 装满时码好的每一份都要在里面，不然打开存放处时会有几份被推开；码好的有几份已经挤到肩膀、木塞后面去了，就放宽到那里。

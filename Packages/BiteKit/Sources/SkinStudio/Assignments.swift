@@ -42,7 +42,7 @@ private extension Skin {
         (self.stage, self.care, self.paint) = (stage, care, paint)
     }
 
-    var all: [Assignment] { orange + blueberry + strawberry + pomegranate + sheep + cash + flower + koi + chocolate + balloon + penguin + jellyfish + crab + capybara + hedgehog + jar + safe }
+    var all: [Assignment] { orange + blueberry + strawberry + pomegranate + sheep + cash + flower + koi + chocolate + balloon + penguin + jellyfish + crab + capybara + hedgehog + piggy + jar + safe + pig }
 
     // MARK: 怎么拍
 
@@ -230,6 +230,25 @@ private extension Skin {
             return shot
         }
         return holders(skin, "strawberry", shot) + covers(skin, "strawberry", shot) + [fruits(skin, "strawberry"), tokens(skin, "strawberry", reach: 31) { index in
+            var shot = Shot()
+            shot.count = 1
+            shot.variant = Int32(index)
+            shot.g = 1
+            return shot
+        }]
+    }
+
+    // MARK: 猪猪储蓄罐
+
+    /// 碟子是一张猪脸，原点在画布正中，耳朵让碟子的方框高出一截，所以圆心按底边量。金币几种份数共用一张，和蓝莓一样。
+    private var piggy: [Assignment] {
+        let skin = Skins.skin(.piggy)
+        func shot(_ dish: CGRect) -> Shot {
+            var shot = slab(CGRect(x: dish.minX, y: dish.maxY - dish.width, width: dish.width, height: dish.width), corner: dish.width / 2)
+            shot.f = 1
+            return shot
+        }
+        return holders(skin, "piggy", shot) + covers(skin, "piggy", shot) + [fruits(skin, "piggy"), tokens(skin, "piggy", reach: 27) { index in
             var shot = Shot()
             shot.count = 1
             shot.variant = Int32(index)
@@ -784,6 +803,35 @@ private extension Skin {
             }]),
             Assignment(file: photos[1].cell.file, cells: [{ try half(1)(photos[1]) }]),
             Assignment(file: photos[2].cell.file, cells: [{ [self] in .solid(try take("jar", photos[2].frame, 2, shot, samples: 256)) }]),
+        ]
+    }
+
+    /// 玻璃小猪：身子和罐子一样前后两半分开拍，前一半上接着瓷鼻子、瓷脚和投币口。耳朵、眼睛会动，单拍。
+    private var pig: [Assignment] {
+        let photos = StoreKind.pig.photos.map(store)
+        let china: UInt32 = 2, ears: UInt32 = 8, open: UInt32 = 16, smile: UInt32 = 32
+        var shot = Shot()
+        shot.elevation = Self.level
+        func half(_ variant: Int32, _ photo: Photo) throws -> Print {
+            var dark = shot
+            dark.variant = variant
+            dark.backdrop = 0
+            var light = dark
+            light.backdrop = 1 / Develop.exposure
+            return Print.tinted(black: try take("pig", photo.frame, 1, dark, samples: 400), white: try take("pig", photo.frame, 1, light, samples: 400))
+        }
+        func solid(_ flag: UInt32, _ photo: Photo) -> () throws -> Print {
+            { [self] in .solid(try take("pig", photo.frame, flag, shot, samples: 256)) }
+        }
+        return [
+            Assignment(file: photos[0].cell.file, cells: [{ [self] in
+                let film = try take("pig", photos[0].frame, 1 | china | Part.desk, shot)
+                return Print.shadow(film, open: try desk(shot.elevation), strength: 0.5, fade: 120).under(try half(2, photos[0]))
+            }]),
+            Assignment(file: photos[1].cell.file, cells: [{ try half(1, photos[1]).under(try solid(china, photos[1])()) }]),
+            Assignment(file: photos[2].cell.file, cells: [solid(ears, photos[2]), solid(ears, photos[3])]),
+            Assignment(file: photos[4].cell.file, cells: [solid(open, photos[4])]),
+            Assignment(file: photos[5].cell.file, cells: [solid(smile, photos[5])]),
         ]
     }
 

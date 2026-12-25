@@ -1,6 +1,6 @@
 """App 图标：每种皮肤一款，各有浅色、深色、着色三版，1024 × 1024，不带透明。橘子是默认那款，别的在设置里换。
 画在 `Packages/BiteKit/Sources/SkinStudio/Icons.swift`；这里转出着色版，摆进 Assets.xcassets，再给挑图标那一页各存一张小图。
-用法：在仓库根目录跑 python3 Design/AppIcon/make_icon.py [皮肤…]（需要 Pillow），不写皮肤就全部重画。巧克力、草莓、钞票是现拍的，一共要几分钟，别的几秒。
+用法：在仓库根目录跑 python3 Design/AppIcon/make_icon.py [皮肤…]（需要 Pillow），不写皮肤就全部重画。巧克力、草莓、钞票、猪猪储蓄罐是现拍的，一共要几分钟，别的几秒。
 """
 import io, json, os, struct, subprocess, sys, tempfile
 from PIL import Image, ImageCms, ImageFilter, ImageOps
@@ -24,6 +24,7 @@ TINTS = {
     "penguin": ((0.3, 0.6, 0.1), (0, 1), 0.8),
     "pomegranate": ((1, -0.6, -0.4), (1, 1), 1),
     "jellyfish": ((0.5, 0.2, 0.3), (0, 0.5), 0.8),
+    "piggy": ((0.4, 0.5, 0.1), (1, 1), 1.5),
     "hedgehog": ((0.35, 0.55, 0.1), (0, 1), 1),
 }
 SRGB = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB"))

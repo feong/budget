@@ -421,7 +421,7 @@ public extension Skins {
         guard store else { return }
         let variants = 0..<skin.token(0).count
         switch skin.store {
-        case .jar:
+        case .jar, .pig:
             // 罐子里的东西本身和影子分开画，从刚读好的照片分出来；靠后的几份比照片暗，再从分出来的画。
             let parts = variants.flatMap { [skin.token($0, part: .bare), skin.token($0, part: skin.shade.part)] }
             DispatchQueue.concurrentPerform(iterations: parts.count) { _ = Darkroom.photo(parts[$0]) }

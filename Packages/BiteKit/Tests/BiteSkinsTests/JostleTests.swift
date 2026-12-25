@@ -5,9 +5,9 @@ import simd
 import Testing
 @testable import BiteSkins
 
-/// 玻璃罐里的东西跟着手机滚：码好的一堆竖着拿不会动；斜过去、倒过来往低处走；怎么摇都不会跑出罐子、不会陷进别的里面；停稳了就不再算。
+/// 玻璃罐、玻璃小猪里的东西跟着手机滚：码好的一堆竖着拿不会动；斜过去、倒过来往低处走；怎么摇都不会跑出罐子、不会陷进别的里面；停稳了就不再算。
 @MainActor @Suite struct JostleTests {
-    nonisolated static let jars = SkinID.allCases.filter { Skins.skin($0).store == .jar }
+    nonisolated static let jars = SkinID.allCases.filter { Skins.skin($0).store.rolls }
     nonisolated static let frame = 1.0 / 120
 
     /// 一直这样拿着手机，算 `seconds` 秒。返回算到的时刻。
@@ -30,7 +30,7 @@ import Testing
 
     /// 每一份都在罐子里，没有两份陷进对方里面（推开时允许差一点点）。
     private func expectSettledInside(_ jostle: Jostle, _ skin: any Skin, _ count: Int, _ note: String) {
-        let room = Room.jar(for: skin), places = Heap.places(count, of: skin)
+        let room = Room.inside(skin), places = Heap.places(count, of: skin)
         let centers = zip(poses(jostle, skin, count), places).map { pose, place in
             SIMD2(Double(pose.center.x), Double(pose.center.y - place.lift))
         }
@@ -50,8 +50,8 @@ import Testing
 
     /// 码好的每一份都在罐子能到的地方里，打开存放处时不会有哪一份被推开。
     @Test(arguments: jars) func everyPlaceFitsInTheJar(id: SkinID) {
-        let skin = Skins.skin(id), room = Room.jar(for: skin)
-        for place in Heap.places(Heap.capacity(.jar), of: skin) {
+        let skin = Skins.skin(id), room = Room.inside(skin)
+        for place in Heap.places(Heap.capacity(skin.store), of: skin) {
             #expect(room.edge(SIMD2(Double(place.rest.x), Double(place.rest.y))).distance <= 0.001, "\(place.rest)")
         }
     }
@@ -59,7 +59,7 @@ import Testing
     /// 刚码好的一堆，竖着拿手机时本来就停得稳：打开存放处那一下一份都不动，很快就停下不再算。
     @Test(arguments: jars) func aFreshPileStaysPut(id: SkinID) {
         let skin = Skins.skin(id)
-        for count in [1, 2, 7, 23, Heap.capacity(.jar)] {
+        for count in [1, 2, 7, 23, Heap.capacity(skin.store)] {
             let jostle = Jostle()
             jostle.fill(skin, count: count)
             let before = poses(jostle, skin, count)
@@ -98,7 +98,7 @@ import Testing
     /// 使劲摇：撞来撞去，但哪一份都不会跑出罐子，也不会陷进别的里面。摇完竖着放好，停下来。
     @Test(arguments: jars) func shakingKeepsEverythingInside(id: SkinID) {
         let skin = Skins.skin(id)
-        for count in [5, Heap.capacity(.jar)] {
+        for count in [5, Heap.capacity(skin.store)] {
             let jostle = Jostle()
             jostle.fill(skin, count: count)
             let time = hold(jostle, for: 4) { time in

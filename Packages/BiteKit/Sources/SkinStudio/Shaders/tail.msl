@@ -15,6 +15,10 @@
 #define ECHOES 48
 #endif
 #define SKIN 0.03f
+/// 拍玻璃时，斜着看的边比正对着看深多少、偏什么颜色。平时的玻璃发青。
+#ifndef RIM
+#define RIM float3(0.50f, 0.58f, 0.58f)
+#endif
 /// 整个影棚（灯和四周的亮光）绕着镜头转过多少弧度，逆时针为正。平时不转；拍标本时转着圈各拍一张（`koi.msl`）。
 #ifndef LAMP_TURN
 #define LAMP_TURN 0.0f
@@ -333,7 +337,7 @@ static float3 follow(float3 o, float3 d, thread uint &seed, thread int &layer, E
 
         if (m.kind == CLEAR) {
             // 玻璃越斜着看越厚，边上自然深一圈。
-            if (bounce == 0 && s.backdrop >= 0) power *= mix(float3(1), float3(0.50f, 0.58f, 0.58f), pow(1 - c, 3.0f));
+            if (bounce == 0 && s.backdrop >= 0) power *= mix(float3(1), RIM, pow(1 - c, 3.0f));
             float a = max(m.rough * m.rough, 0.0005f);
             float3 h = m.rough > 0.02f ? facet(-d, n, a, seed) : n;
             float ch = saturate(-dot(d, h));

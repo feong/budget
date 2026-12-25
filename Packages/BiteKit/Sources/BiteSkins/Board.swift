@@ -487,10 +487,22 @@ private struct Departure: ViewModifier {
                     content.colorMultiply(.black).blur(radius: 8).offset(x: 4, y: 11).opacity(0.3).transition(.opacity)
                 }
             }
+            .tumbling(exit.flips, progress: gone ? 1 : 0, anchor: anchor)
             .scaleEffect(gone ? exit.scale : held ? 1.06 : 1, anchor: anchor)
             .rotationEffect(gone ? exit.turn : .zero, anchor: anchor)
             .offset(gone ? exit.offset : held ? lift : .zero)
             .opacity(gone ? 0 : 1)
+    }
+}
+
+extension View {
+    /// 走掉的路上翻跟头（`Exit.flips`），`progress` 是走了几成。不翻的皮肤什么都不加，和原来一模一样。
+    @ViewBuilder func tumbling(_ flips: Double, progress: Double, anchor: UnitPoint) -> some View {
+        if flips == 0 {
+            self
+        } else {
+            rotation3DEffect(.degrees(360 * flips * progress), axis: (x: 0.5, y: 0.87, z: 0), anchor: anchor, perspective: 0.2)
+        }
     }
 }
 

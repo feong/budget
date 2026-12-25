@@ -119,13 +119,14 @@ struct Heap: View, Equatable {
     /// 罐底两边圆角的半径，按一份的中心能到的地方量。
     static let bend: CGFloat = 46
 
-    /// 最多装几份：一份 `size` 那么大时装得下几份。玻璃罐 61 份，保险柜 28 捆。
+    /// 最多装几份：一份 `size` 那么大时装得下几份。玻璃罐 61 份，保险柜 28 捆，玻璃小猪 46 枚。
     /// 水里、敞着的一群只画在架子上，12 条、12 只，再多就密成一团了。
     static func capacity(_ kind: StoreKind) -> Int {
         switch kind {
         case .jar: Int(jar.width * jar.height / (size * size * 0.36) * 0.83)
         case .water, .open: school.columns * school.rows
         case .safe: shelf.columns * shelf.layers
+        case .pig: 46
         }
     }
 
@@ -133,7 +134,7 @@ struct Heap: View, Equatable {
     /// 水里、敞着的一群没有东西围着，在架子上小小一团，画大些才看得清。
     static func size(of skin: any Skin) -> CGFloat {
         switch skin.store {
-        case .jar: size * 0.6 / skin.snug
+        case .jar, .pig: size * 0.6 / skin.snug
         case .water, .open: size * 1.5
         case .safe: size
         }
@@ -161,7 +162,7 @@ struct Heap: View, Equatable {
                 let place = places[index]
                 Group {
                     let token = Group {
-                        if skin.store == .jar || skin.store == .water {
+                        if skin.store.rolls || skin.store == .water {
                             Bead(skin: skin, place: place, index: index, jostle: jostle, contents: contents)
                         } else {
                             TokenView(skin: skin, size: place.size, variant: index, dim: place.dim).rotationEffect(.degrees(place.turn))
@@ -172,8 +173,8 @@ struct Heap: View, Equatable {
                         let height = arrival.falls ? max(place.center.y - Self.mouth(skin.store), 0) : 0
                         token
                             .modifier(Fall(progress: arrival.down ? 1 : 0, height: height,
-                                           aside: skin.store == .jar ? Self.mouth(for: place) - place.center.x : 0,
-                                           spin: Self.noise(index, 7) * (skin.store == .jar ? 1.4 : 0.35), size: place.size))
+                                           aside: skin.store.rolls ? Self.mouth(for: place, in: skin.store) - place.center.x : 0,
+                                           spin: Self.noise(index, 7) * (skin.store.rolls ? 1.4 : 0.35), size: place.size))
                             // 一份接一份隔多久按收进来的份数算，和抛过来的接得上；装不下的那几份只抛不落。
                             .animation(arrival.motion(index - resting, of: arrival.count), value: arrival.down)
                     } else {
@@ -186,18 +187,19 @@ struct Heap: View, Equatable {
         }
     }
 
-    /// 从哪里落进去，存放处自己坐标里的高度：罐口、保险柜门的上沿。水里、敞着的没有入口。
+    /// 从哪里落进去，存放处自己坐标里的高度：罐口、保险柜门的上沿、小猪脑门上的投币口。水里、敞着的没有入口。
     static func mouth(_ kind: StoreKind) -> CGFloat {
         switch kind {
         case .jar: 70
         case .water, .open: 0
         case .safe: 96
+        case .pig: 60
         }
     }
 
-    /// 罐口比罐身窄：要落到边上去的，先从罐口里面进来。
-    private static func mouth(for place: Place) -> CGFloat {
-        let reach = 92 - place.size / 2
+    /// 罐口比罐身窄：要落到边上去的，先从罐口里面进来。投币口更窄，刚好过得去一枚。
+    private static func mouth(for place: Place, in kind: StoreKind) -> CGFloat {
+        let reach = (kind == .pig ? 30 : 92) - place.size / 2
         return min(max(place.center.x, jar.midX - reach), jar.midX + reach)
     }
 
@@ -220,6 +222,11 @@ struct Heap: View, Equatable {
     static let jar = CGRect(x: 14, y: 84, width: 252, height: 224)
     static let safe = CGRect(x: 41, y: 104, width: 198, height: 166)
     static let open = CGRect(x: 30, y: 40, width: 220, height: 250)
+    /// 小猪的肚子里，一枚金币的中心能到的地方：一个圆，照玻璃小猪的照片量的（玻璃里面的半径减掉一枚看上去的半径）。
+    static let belly = (center: CGPoint(x: 140, y: 177), radius: CGFloat(108))
+    /// 换成和罐子一样的写法：`tumbled` 按一份的大小往里收，收完正好是 `belly` 的左右两边和底。
+    static let pig = CGRect(x: belly.center.x - belly.radius - size * 0.40, y: belly.center.y - belly.radius,
+                            width: belly.radius * 2 + size * 0.80, height: belly.radius * 2 + size * 0.42)
 
     /// 码法算过一次就记住，每种皮肤、每个份数各记一份：存放处架子上以前月份的小罐子份数各不一样，
     /// 跟这个月的罐子、`Jostle` 量的满罐子轮流来算，只记一个就要来回重算。一种皮肤最多记 `capacity` 加一种。
@@ -230,7 +237,8 @@ struct Heap: View, Equatable {
         let count = min(max(count, 0), capacity(skin.store))
         if let ready = known[skin.id]?[count] { return ready }
         let places = switch skin.store {
-        case .jar: tumbled(count, size: size(of: skin))
+        case .jar: tumbled(count, size: size(of: skin), in: jar, bend: bend)
+        case .pig: tumbled(count, size: size(of: skin), in: pig, bend: belly.radius, under: belly)
         case .water: around(count, size: size(of: skin), turning: true)
         case .open: around(count, size: size(of: skin), turning: false)
         case .safe: stacked(count)
@@ -245,9 +253,11 @@ struct Heap: View, Equatable {
         return (value - value.rounded(.down)) * 2 - 1
     }
 
-    // MARK: 罐子里：一份份落下去，滚到不能再低为止
+    // MARK: 罐子里、小猪里：一份份落下去，滚到不能再低为止
 
-    private static func tumbled(_ count: Int, size: CGFloat) -> [Place] {
+    /// `jar` 是里面多宽、底在哪，`bend` 是底两边圆角的半径。每一份找三处，落在最低的那处。
+    /// `dome`：顶上也是圆的（小猪的肚子），堆到上半截时，伸到圆外面去的不算。
+    private static func tumbled(_ count: Int, size: CGFloat, in jar: CGRect, bend: CGFloat, under dome: (center: CGPoint, radius: CGFloat)? = nil) -> [Place] {
         // 前后好几层叠在一起看，所以画面上挨得比真的碰到还近。圆的、瘦长的隔开一样的距离，瘦长的画得大一点（`size(of:)`）。
         let half = (jar.width - size * 0.80) / 2
         var xs: [CGFloat] = [], ys: [CGFloat] = []
@@ -264,18 +274,25 @@ struct Heap: View, Equatable {
             return y
         }
 
-        let places = (0..<count).map { index in
-            var x = jar.midX, y = -CGFloat.infinity
-            for attempt in 0..<3 {
-                var here = jar.midX + noise(index, Double(attempt) + 3) * half, low = rest(here), step = gap * 0.4
-                // 一直找到两颗中间的窝底。差一点没到底的，罐子跟着手机滚起来时会自己滑进去，一打开存放处就动一下。
-                while step > 0.01 {
-                    let left = max(here - step, jar.midX - half), right = min(here + step, jar.midX + half)
-                    let a = rest(left), b = rest(right)
-                    if max(a, b) > low + 1e-4 { (here, low) = a > b ? (left, a) : (right, b) } else { step /= 2 }
-                }
-                if low > y { (x, y) = (here, low) }
+        /// 从 `start` 滚到窝底，停在哪。滚到圆外面去了就不算。
+        func roll(from start: CGFloat) -> CGPoint? {
+            var here = start, low = rest(here), step = gap * 0.4
+            // 一直找到两颗中间的窝底。差一点没到底的，罐子跟着手机滚起来时会自己滑进去，一打开存放处就动一下。
+            while step > 0.01 {
+                let left = max(here - step, jar.midX - half), right = min(here + step, jar.midX + half)
+                let a = rest(left), b = rest(right)
+                if max(a, b) > low + 1e-4 { (here, low) = a > b ? (left, a) : (right, b) } else { step /= 2 }
             }
+            if let dome, hypot(here - dome.center.x, low - dome.center.y) > dome.radius { return nil }
+            return CGPoint(x: here, y: low)
+        }
+
+        let places = (0..<count).map { index in
+            var found = (0..<3).compactMap { roll(from: jar.midX + noise(index, Double($0) + 3) * half) }
+            // 快满了，随便挑的三处都滚到圆外面去了：从左到右挨个找。
+            if found.isEmpty { found = (0...24).compactMap { roll(from: jar.midX + half * (CGFloat($0) / 12 - 1)) } }
+            var x = jar.midX, y = -CGFloat.infinity
+            for spot in found where spot.y > y { (x, y) = (spot.x, spot.y) }
             xs.append(x)
             ys.append(y)
             // 光都从左上来，所以只轻轻转一点，样子靠换照片（跟着手机滚起来以后转多少都行，影子是另画的）。

@@ -136,11 +136,14 @@ public struct Exit: Sendable {
     public var offset: CGSize
     public var turn: Angle
     public var scale: CGFloat
+    /// 一路上翻几个跟头（金币）。绕着从左上到右下的那条斜线翻：影子就在这条线上，怎么翻都还在右下方。
+    public var flips: Double
 
-    public init(offset: CGSize, turn: Angle = .zero, scale: CGFloat = 1) {
+    public init(offset: CGSize, turn: Angle = .zero, scale: CGFloat = 1, flips: Double = 0) {
         self.offset = offset
         self.turn = turn
         self.scale = scale
+        self.flips = flips
     }
 }
 
@@ -170,11 +173,13 @@ public struct Cover: Sendable {
     }
 }
 
-/// 存下的放在哪：水果进玻璃罐，钞票进保险柜；鱼就在水里；别的动物、热气球各在各的地方，都敞着，没有装它们的东西。
+/// 存下的放在哪：水果进玻璃罐，钞票进保险柜，金币进玻璃小猪；鱼就在水里；别的动物、热气球各在各的地方，都敞着，没有装它们的东西。
 public enum StoreKind: CaseIterable, Sendable {
-    case jar, water, open, safe
+    case jar, water, open, safe, pig
 
-    /// 里面的东西跟着手机动：玻璃罐里的滚（`Jostle`），水里的鱼游，草地上的羊跑，别的也各有各的动法（`Habitat`）。保险柜里一捆捆码好的钞票不动。
+    /// 玻璃做的，看得见里面一份份堆着，跟着手机滚（`Jostle`）：玻璃罐、玻璃小猪。
+    var rolls: Bool { self == .jar || self == .pig }
+    /// 里面的东西跟着手机动：玻璃罐、玻璃小猪里的滚（`Jostle`），水里的鱼游，草地上的羊跑，别的也各有各的动法（`Habitat`）。保险柜里一捆捆码好的钞票不动。
     public var moves: Bool { self != .safe }
 }
 
@@ -248,6 +253,7 @@ public enum Skins {
         case .crab: return CrabSkin()
         case .capybara: return CapybaraSkin()
         case .hedgehog: return HedgehogSkin()
+        case .piggy: return PiggySkin()
         }
     }
 }

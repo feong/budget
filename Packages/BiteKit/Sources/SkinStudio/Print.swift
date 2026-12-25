@@ -95,6 +95,21 @@ struct Print {
         }
     }
 
+    /// 有颜色的玻璃：三种颜色透过去的不一样多，可照片只有一个不透明度。按透得最少的那种颜色定，
+    /// 别的颜色多透过去的，当后面有 `behind` 那么亮补上。`glass` 那样取平均，粉玻璃会灰掉。
+    static func tinted(black: Negative, white: Negative, behind: Float = 0.80) -> Print {
+        Print(black) { index in
+            let night = black.portion[index], day = white.portion[index]
+            guard night.w > 0.0005, day.w > 0.0005 else { return .zero }
+            // 和 `glass` 一样，正对着看时发灰的那一点去掉。
+            let shine = Develop.color(night), zero = SIMD3<Float>.zero, one = SIMD3<Float>.one
+            let pass = ((Develop.color(day) - shine).clamped(lowerBound: zero, upperBound: one) / 0.90).clamped(lowerBound: zero, upperBound: one)
+            let least = pass.min(), light = (shine - 0.05).clamped(lowerBound: zero, upperBound: one) / 0.95
+            let color = (light + (pass - least) * behind).clamped(lowerBound: zero, upperBound: one)
+            return SIMD4(color, max(1 - least, color.max())) * night.w
+        }
+    }
+
     /// 只要本色（着色器里标志位 512 拍的），不打灯，也不洗：App 里自己打光的标本用。
     static func coat(_ negative: Negative) -> Print {
         Print(negative) { index in

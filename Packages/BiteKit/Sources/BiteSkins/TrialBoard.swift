@@ -218,6 +218,7 @@ private struct Away: ViewModifier, Animatable {
 
     func body(content: Content) -> some View {
         content
+            .tumbling(exit.flips, progress: progress, anchor: anchor)
             .scaleEffect(1 + (exit.scale - 1) * progress, anchor: anchor)
             .rotationEffect(exit.turn * progress, anchor: anchor)
             .offset(x: exit.offset.width * progress, y: exit.offset.height * progress)
