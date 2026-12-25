@@ -57,6 +57,9 @@ public struct Ledger: Equatable, Codable, Sendable {
     /// 最近一次回退的时刻。回退按钮退过一步以后再留一会儿，好接着往回退（见 `undoEnds(today:)`）。
     /// 旧账本里没有这一项，所以是可选的。
     public private(set) var lastUndo: Date?
+    /// 回退按钮管的这一件是从哪一刻开始的，比它早的按钮退不到（见 `lastStep(today:)`）。花掉一份、提前存下时记。
+    /// 旧账本里没有这一项，所以是可选的。
+    public private(set) var undoFrom: Date?
     /// 哪个月（那个月的 1 号）的月初回顾已经点掉了，那个月不再出现（见 `recap(today:in:)`）。只影响画面，不影响账。
     /// 旧账本里没有这一项，所以是可选的。
     public internal(set) var recapSeen: Day?
@@ -160,7 +163,9 @@ public struct Ledger: Equatable, Codable, Sendable {
               (0..<portions(on: slot.day)).contains(slot.index),
               spent[slot.day]?[slot.index] == nil
         else { return false }
-        spent[slot.day, default: [:]][slot.index] = moment(now, today: today)
+        let at = moment(now, today: today)
+        if !joinsLast(at, today: today, now: now) { undoFrom = at }
+        spent[slot.day, default: [:]][slot.index] = at
         return true
     }
 
@@ -259,15 +264,33 @@ public struct Ledger: Equatable, Codable, Sendable {
     }
 
     /// 回退按钮下一下会退的那一步：最近花掉的一份，或者今天提前存下，看哪个更晚。都没有就是 nil。
+    ///
+    /// 只管刚做的这一件：接连花掉的几份，或者提前存下的那一下。退完了就是 nil，再往前的不归它管（12-25 Feong：原来能一直点，
+    /// 把之前的消费也退掉了）。怎样算接连花的，见 `joinsLast`。小组件上的按钮不看还在不在就叫 `undo`，所以拦在这里。
     public func lastStep(today: Day) -> Step? {
-        let slot = lastSpent(today: today)
-        guard let closed = closedEarly?[today] else { return slot.map(Step.spend) }
-        if let slot, let at = spent[slot.day]?[slot.index], at > closed { return .spend(slot) }
-        return .close(today)
+        newest(today: today)?.step
+    }
+
+    /// `lastStep`，和它是什么时候做的。
+    private func newest(today: Day) -> (step: Step, at: Date)? {
+        var last: (step: Step, at: Date)?
+        if let slot = lastSpent(today: today), let at = spent[slot.day]?[slot.index] { last = (.spend(slot), at) }
+        if let closed = closedEarly?[today], last.map({ $0.at <= closed }) ?? true { last = (.close(today), closed) }
+        return last.flatMap { $0.at >= undoFrom ?? .distantPast ? $0 : nil }
+    }
+
+    /// `at` 这一刻又花一份：和前面的一起退，还是前面的到此为止、只退得到这一份。
+    ///
+    /// 回退按钮还在，才接得上：十秒到了、它收起来过，前面的就定了，不能因为又花了一份，又变得能退。
+    /// 还得算同一次（`group`）：记过标签的那一次已经记完了；提前存下是另一件事。
+    private func joinsLast(_ at: Date, today: Day, now: Date) -> Bool {
+        guard canUndo(today: today, now: now), let last = newest(today: today), case .spend = last.step,
+              at.timeIntervalSince(last.at) < Self.purchaseGap else { return false }
+        return marks?.from(last.at).first.map { $0.start > last.at } ?? true
     }
 
     /// 回退一步：把最近花掉的那份放回去，或者把今天提前存进去的取回来。返回退了哪一步，没有可退的返回 nil。
-    /// 给了 `now` 就记下这一刻，回退按钮从这时起再留 `undoWindow` 秒，连着点几下能一路退回去。
+    /// 给了 `now` 就记下这一刻，回退按钮从这时起再留 `undoWindow` 秒，连着点几下能把这一件退完。
     @discardableResult
     public mutating func undo(today: Day, at now: Date? = nil) -> Step? {
         let step: Step? = switch lastStep(today: today) {
@@ -275,8 +298,15 @@ public struct Ledger: Equatable, Codable, Sendable {
         case .close(let day)?: reopen(today: day) ? Step.close(day) : nil
         case nil: nil
         }
-        if step != nil, let now { lastUndo = now }
+        // 和花掉的时刻一样只到毫秒：存下再读回来还是同一刻，App 才认得出按钮是不是提早收起来过（`Budget.putUndoAway`）。
+        if step != nil, let now { lastUndo = Date(timeIntervalSince1970: (now.timeIntervalSince1970 * 1000).rounded() / 1000) }
         return step
+    }
+
+    /// 前面的就定了，回退按钮再也退不到。十秒到了收起来的不用叫它，`joinsLast` 自己看得出来；
+    /// App 里按钮还会提早收起来（离开过今天这一页），接着又花一份时先叫它。
+    public mutating func settle(today: Day, at now: Date) {
+        undoFrom = moment(now, today: today)
     }
 
     /// 回退按钮只在刚动过账的一小会儿里出现：刚花掉一份、刚提前存下，或者刚退过一步，过了这么多秒就收起来。
@@ -284,15 +314,9 @@ public struct Ledger: Equatable, Codable, Sendable {
     public static let undoWindow: TimeInterval = 10
 
     /// 回退按钮到什么时候收起来：最近一步（花掉一份或提前存下）的时刻和最近一次回退，取晚的那个，再加 `undoWindow`。
-    /// 没有可退的是 nil。
+    /// 没有可退的、这一件已经退完了是 nil。
     public func undoEnds(today: Day) -> Date? {
-        let at: Date? = switch lastStep(today: today) {
-        case .spend(let slot)?: spent[slot.day]?[slot.index]
-        case .close(let day)?: closedEarly?[day]
-        case nil: nil
-        }
-        guard let at else { return nil }
-        return max(at, lastUndo ?? at).addingTimeInterval(Self.undoWindow)
+        newest(today: today).map { max($0.at, lastUndo ?? $0.at).addingTimeInterval(Self.undoWindow) }
     }
 
     /// 现在回退按钮在不在。
@@ -313,16 +337,17 @@ public struct Ledger: Equatable, Codable, Sendable {
     }
 
     /// 今天不再花了：剩下的几份马上算存下，今天就不能再花，接着轮到明天。返回存下几份，存不了返回 0。
-    /// 回退按钮能把它取回来，和放回一份一样，按先后来。只能动今天的，过去的锁定，以后的还没轮到。
+    /// 刚存下时回退按钮能把它取回来；接着又用了明天的，就取不回来了。只能动今天的，过去的锁定，以后的还没轮到。
     @discardableResult
     public mutating func closeEarly(today: Day, at now: Date) -> Int {
         guard canCloseEarly(today: today) else { return 0 }
         let at = moment(now, today: today)
         closedEarly = (closedEarly ?? [:]).merging([today: at]) { $1 }
+        undoFrom = at
         return left(on: today)
     }
 
-    /// 把今天提前存进去的取回来，今天又能花了。以后的日子已经提前用了的，要先回退那些。
+    /// 把今天提前存进去的取回来，今天又能花了。以后的日子已经提前用了的不能取：今天又能花了，后面的就成了跳着花的。
     @discardableResult
     public mutating func reopen(today: Day) -> Bool {
         guard isClosedEarly(today), spent.keys.allSatisfy({ $0 <= today || spentIndexes(on: $0).isEmpty }) else { return false }
@@ -459,6 +484,7 @@ public struct Ledger: Equatable, Codable, Sendable {
         copy.spent = spent.filter { $0.key < today }
         copy.closedEarly = closedEarly?.filter { $0.key < today }
         copy.lastUndo = nil
+        copy.undoFrom = nil
         return copy
     }
 

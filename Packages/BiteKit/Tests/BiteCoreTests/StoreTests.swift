@@ -46,6 +46,32 @@ import Testing
         }
     }
 
+    /// 只退刚花的这几份，存下再读出来也一样：App 和小组件是两个进程，每点一下都是从文件里重新读的。
+    @Test func undoStopsAtTheSamePlaceAfterSaving() throws {
+        try store.update { ledger in
+            ledger.adopt(makePlan(), today: today)
+            ledger.spend(2, today: today, at: now)
+        }
+        let later = now.addingTimeInterval(3600.4567)
+        for second in 0..<2 { try store.update { $0.spend(1, today: today, at: later.addingTimeInterval(Double(second))) } }
+        for index in [3, 2] {
+            #expect(try store.update { $0.undo(today: today, at: later.addingTimeInterval(3)) }.result == .spend(Slot(today, index)))
+        }
+        #expect(try store.update { $0.undo(today: today, at: later.addingTimeInterval(4)) }.result == nil)
+        #expect(try store.read().left(on: today) == 7)
+    }
+
+    /// 退一步的时刻存下再读出来还是同一刻：App 靠它认出回退按钮是不是已经提早收起来了（`Budget.putUndoAway`）。
+    @Test func theTimeOfAnUndoSurvivesSaving() throws {
+        let saved = try store.update { ledger in
+            ledger.adopt(makePlan(), today: today)
+            ledger.spend(2, today: today, at: now.addingTimeInterval(0.1234567))
+            ledger.undo(today: today, at: now.addingTimeInterval(1.7654321))
+        }.ledger
+        #expect(try store.read() == saved)
+        #expect(try store.read().undoEnds(today: today) == saved.undoEnds(today: today))
+    }
+
     /// 提前存下的那天存下再读出来还是存下的；没有这一项的旧账本照样读。
     @Test func closingEarlySurvivesSaving() throws {
         let saved = try store.update { ledger in

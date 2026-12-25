@@ -81,6 +81,33 @@ final class WidgetTests: XCTestCase {
         expect(board, "9 份，¥189")
     }
 
+    /// 角上的按钮也只退刚花的（12-25 Feong）：前一份的按钮已经收起来了，再花一份，手快连点两下，退的还是这一份。
+    func testTheCornerOnlyTakesBackWhatWasJustSpent() throws {
+        app.launchArguments = ["-ledger", "shared", "-seed", "1", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        expect(board, "9 份，¥189")
+        XCUIDevice.shared.press(.home)
+        if smallWidget() == nil { addSmallWidget() }
+        let widget = try XCTUnwrap(smallWidget(), "桌面上没加上小组件")
+        show(widget)
+        let spend = widget.buttons["花一份"], back = widget.buttons["回退一份"]
+        expect(spend, "9 份，¥189")
+        spend.tap()
+        expect(spend, "8 份，¥168")
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        XCTAssertTrue(back.waitForNonExistence(timeout: 20), "过了十秒收起来")
+        spend.tap()
+        expect(spend, "7 份，¥147")
+        XCTAssertTrue(back.waitForExistence(timeout: 5), "又花了一份，按钮又出来")
+        back.tap(withNumberOfTaps: 2, numberOfTouches: 1)
+        expect(spend, "8 份，¥168")
+        XCTAssertTrue(back.waitForNonExistence(timeout: 3), "刚花的退完了就收起来")
+        Thread.sleep(forTimeInterval: 2)
+        expect(spend, "8 份，¥168", "第二下没有退到前面那份")
+        app.activate()
+        expect(board, "8 份，¥168")
+    }
+
     /// 点板子以外的地方打开 App，总是到今天那一页：上次停在设置里也一样（12-25）。
     func testTappingBesideTheBoardOpensToday() throws {
         app.launchArguments = ["-ledger", "shared", "-seed", "1", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]

@@ -49,8 +49,8 @@ struct CanvasView: View {
     /// 标签那一排放不下、能左右滑：从它上面左右拖不翻页。
     @State private var tagsSlide = false
     @State private var naming: TagNaming.Request?
-    /// 离开今天这一页、或者退到后台时，回退按钮那一刻的收起时间。再花一份或退一步，收起时间就换了，按钮照样出来。
-    @State private var undoPutAway: Date?
+    /// 回退按钮刚收起来，它的地方还占着接手指（见 `undoButton`）：从什么时候算起。不占了是 nil。
+    @State private var undoResting: Date?
     /// 引导最后一步，剩下的都存进去了：底下摆出「开始用」。
     @State private var guideDone = false
     /// 设置的最后一步正在试的分法。今天的橘子先按它来画，点"开始"后还是同一个橘子。
@@ -441,7 +441,7 @@ struct CanvasView: View {
         .environment(\.quiet, skin.palette.quiet)
         .onChange(of: phase) { _, phase in
             guard phase == .active else {
-                if phase == .background { backgrounded = budget.today; putUndoAway() }
+                if phase == .background { backgrounded = budget.today; budget.putUndoAway() }
                 return budget.sendWidgets()
             }
             budget.refresh()
@@ -484,7 +484,7 @@ struct CanvasView: View {
                 beginNewDay()
                 leaveOldDay()
             } else {
-                putUndoAway()
+                budget.putUndoAway()
             }
         }
         .onChange(of: guideReady, initial: true) { _, ready in if ready { beginGuide() } }
@@ -1737,17 +1737,11 @@ struct CanvasView: View {
         _ = undoCheck
         // 引导教放回的那一步一直留着，别的时候都不要。
         if guided { return budget.lesson == .putBack }
-        guard ceremony == nil, budget.canUndo, let ends = budget.undoEnds else { return false }
-        return ends != undoPutAway
+        return ceremony == nil && budget.canUndo
     }
 
-    /// 离开今天这一页或者退到后台：回退按钮收起来，回来也不再出现，直到又花了一份或者存下。
-    private func putUndoAway() {
-        undoPutAway = budget.undoEnds
-    }
-
-    /// 数字旁边的回退按钮：点一下，最近花掉的那份放回去，再点再退一份。只在刚花完的一小会儿里出现（`undoShown`），
-    /// 不出现时地方照样留着。
+    /// 数字旁边的回退按钮：点一下，最近花掉的那份放回去，再点再退一份，把刚花的这几份退完就收起来，更早的不归它管
+    /// （`Ledger.lastStep`，12-25 Feong）。只在刚花完的一小会儿里出现（`undoShown`），不出现时地方照样留着。
     private func undoButton(_ ink: Color) -> some View {
         let step = budget.lastStep, shown = undoShown
         let reopen: Bool = if case .close? = step { true } else { false }
@@ -1768,10 +1762,22 @@ struct CanvasView: View {
                     .accessibilityLabel(reopen ? "undo.reopen" : "undo")
                     .accessibilityIdentifier("undo")
                     .transition(.opacity.combined(with: .scale(scale: 0.6)))
+            } else if undoResting != nil {
+                // 退完了按钮马上就没了，手常常还在接着点：那几下不能穿过去，点到底下正游过的鱼，又花掉一份。手停了一秒才让开。
+                Color.clear
+                    .contentShape(Circle())
+                    .onTapGesture { undoResting = .now }
+                    .accessibilityHidden(true)
             }
         }
         .frame(width: 48, height: 48)
         .animation(Motion.portion, value: shown)
+        .onChange(of: shown) { _, shown in undoResting = shown ? nil : .now }
+        .task(id: undoResting) {
+            guard undoResting != nil else { return }
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { undoResting = nil }
+        }
     }
 
     @ViewBuilder private func caption(purchase: String?) -> some View {

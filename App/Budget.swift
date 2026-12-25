@@ -53,8 +53,10 @@ final class Budget {
 
     @discardableResult
     func spend(_ slots: [Slot]) -> Int {
-        change { [today, now = clock.now] ledger in
-            slots.count { ledger.spend($0, today: today, at: now) }
+        change { [today, now = clock.now, undoPutAway] ledger in
+            // 回退按钮提早收起来过，前面花的就定了：就算还没到十秒，再花一份也只退得到这一份。
+            if let undoPutAway, undoPutAway == ledger.undoEnds(today: today) { ledger.settle(today: today, at: now) }
+            return slots.count { ledger.spend($0, today: today, at: now) }
         } ?? 0
     }
 
@@ -228,14 +230,20 @@ final class Budget {
     /// 离 `date` 还有几秒，按这里的钟（调试时可能调过）。
     func seconds(until date: Date) -> TimeInterval { date.timeIntervalSince(clock.now) }
 
-    /// 回退按钮下一下退的那一步：放回最近花掉的一份，或者取回今天提前存进去的。没有可退的就是 nil。
+    /// 回退按钮下一下退的那一步：放回最近花掉的一份，或者取回今天提前存进去的。没有可退的、刚做的这一件已经退完了是 nil。
     var lastStep: Ledger.Step? { ledger.lastStep(today: today) }
 
-    /// 回退按钮到什么时候收起来（`Ledger.undoEnds`）。没有可退的是 nil。跟着时间变的那一下要画布自己到点再看一次。
+    /// 回退按钮到什么时候收起来（`Ledger.undoEnds`）。没有可退的、退完了是 nil。跟着时间变的那一下要画布自己到点再看一次。
     var undoEnds: Date? { ledger.undoEnds(today: today) }
 
-    /// 现在回退按钮在不在：刚花完、刚存下或刚退过一步的 `Ledger.undoWindow` 秒里。
-    var canUndo: Bool { ledger.canUndo(today: today, now: clock.now) }
+    /// 回退按钮提早收起来时，它本来到什么时候收。再花一份或退一步，收起时间就换了，按钮照样出来。
+    private var undoPutAway: Date?
+
+    /// 现在回退按钮在不在：刚花完、刚存下或刚退过一步的 `Ledger.undoWindow` 秒里，还没提早收起来。
+    var canUndo: Bool { ledger.canUndo(today: today, now: clock.now) && undoEnds != undoPutAway }
+
+    /// 离开今天这一页或者退到后台：回退按钮提早收起来，回来也不再出现，直到又花了一份或者存下。
+    func putUndoAway() { undoPutAway = undoEnds }
 
     /// 回退一步：把最近花掉的那份放回去，或者把今天提前存进去的取回来。记下这一刻，按钮再留一会儿好接着退。
     func undo() {

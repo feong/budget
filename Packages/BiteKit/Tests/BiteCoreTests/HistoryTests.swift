@@ -51,7 +51,9 @@ import Testing
         #expect(made(ledger) == ["2 meal"])
         ledger.refund(ledger.purchases(madeOn: today, in: utc)[0], count: 1, today: today, in: utc)
         #expect(made(ledger) == ["1 meal"])
-        ledger.undo(today: today)
+        // 后来又花过一份，回退按钮就退不到这一次了，剩下的点空位放回。
+        #expect(ledger.undo(today: today) == nil)
+        ledger.putBack(Slot(today, 2), today: today)
         #expect(ledger.marks == nil)
         ledger.spend(1, today: today, at: noon)
         #expect(made(ledger) == ["1 -"])
