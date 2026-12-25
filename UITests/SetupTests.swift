@@ -38,6 +38,13 @@ final class SetupTests: XCTestCase {
         // 最后一步挑皮肤：点了就预览，份数不变。
         XCTAssertTrue(app.buttons["skin-sheep"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["skin-orange"].isSelected)
+        // 往右一划退回上一步，选好的份数还在。
+        app.swipeRight()
+        XCTAssertTrue(app.buttons["count-9"].comesUp())
+        XCTAssertTrue(app.buttons["count-9"].isSelected)
+        Thread.sleep(forTimeInterval: 0.6)
+        app.buttons["next"].tap()
+        XCTAssertTrue(app.buttons["skin-sheep"].comesUp())
         app.buttons["skin-sheep"].tap()
         XCTAssertTrue(app.buttons["skin-sheep"].isSelected)
         snapshot("skin")
@@ -76,6 +83,17 @@ final class SetupTests: XCTestCase {
         XCTAssertTrue(app.buttons["currency-CNY"].isSelected, "默认是手机地区的货币")
         snapshot("currency")
         app.buttons["currency-HKD"].tap()
+        XCTAssertTrue(currency.comesUp())
+        XCTAssertTrue(currency.label.contains("港元"), currency.label)
+        // 再点进去，往右一划就回来，还是刚才选的。
+        currency.tap()
+        let row = app.buttons["currency-HKD"]
+        XCTAssertTrue(row.comesUp())
+        let place = row.frame.minY
+        app.swipeUp()
+        XCTAssertTrue(!row.exists || row.frame.minY < place - 100, "上下滑是滚列表，不返回")
+        XCTAssertTrue(app.buttons["currency-close"].exists)
+        app.swipeRight()
         XCTAssertTrue(currency.comesUp())
         XCTAssertTrue(currency.label.contains("港元"), currency.label)
 

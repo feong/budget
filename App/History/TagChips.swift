@@ -132,6 +132,17 @@ struct TagNaming: ViewModifier {
 
     private var renaming: Bool { if case .rename? = request { true } else { false } }
 
+    /// 名字能不能用：空的、已经有别的标签在用的不行。原来照样能点「加上」「改好了」，点了却什么都没变（12-25）。
+    private func fits(_ request: Request) -> Bool {
+        guard let name = Budget.tagName(text) else { return false }
+        return switch request {
+        // 给刚花的这一次加的，和已经有的同名也行，就是记上那一个。
+        case .new(.some): true
+        case .new: !budget.ledger.tagChoices.contains { $0.title == name }
+        case .rename(let tag): !budget.ledger.tagChoices.contains { $0.title == name && $0.id != tag.id }
+        }
+    }
+
     func body(content: Content) -> some View {
         content
             .alert(renaming ? "tag.rename" : "tag.new", isPresented: Binding { request != nil } set: { if !$0 { request = nil } }, presenting: request) { request in
@@ -139,6 +150,10 @@ struct TagNaming: ViewModifier {
                     .accessibilityIdentifier("tag-name")
                 Button("tag.cancel", role: .cancel) {}
                 Button(renaming ? "settings.save" : "tag.add") { finish(request) }
+                    .disabled(!fits(request))
+            } message: { request in
+                // 按钮为什么是灰的，一开始就写明：弹出来以后这行字就不会再变了。
+                if case .new(.some) = request { Text("tag.length") } else { Text("tag.rules") }
             }
             .onChange(of: request) { _, request in
                 guard let request else { return }

@@ -533,7 +533,9 @@ public struct Ledger: Equatable, Codable, Sendable {
         plan.from = nextPlanStart(today: today)
         if let currency { plan.currency = currency }
         plans.removeAll { $0.from >= plan.from }
-        plans.append(plan)
+        // 和正在用的一样（点进去什么都没改，或者改了又改回来）：接着用原来的。另起一段的话，这个月攒的零头
+        // 会提前落在原来那段的最后一天，什么都没改，今天的钱、存下的钱却变了（12-25）。
+        if plans.last.map({ $0.splits(like: plan) }) != true { plans.append(plan) }
         if settledBefore == nil { settledBefore = today }
     }
 

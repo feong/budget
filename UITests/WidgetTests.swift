@@ -1,6 +1,6 @@
 import XCTest
 
-/// 桌面上的小组件：点板子花一份，点角上的按钮放回；App 回到前台时读到小组件记下的账。
+/// 桌面上的小组件：点板子花一份，点角上的按钮放回，点别的地方打开今天；App 回到前台时读到小组件记下的账。
 /// 小组件只读得到 App Group 里那本真的账，所以这里从示例数据开始，会清掉这台模拟器上原来记的账。
 /// 桌面上还没有留一口的小号小组件时先加一个，加上的留在桌面上。系统界面的字按简体中文找。
 @MainActor
@@ -79,5 +79,27 @@ final class WidgetTests: XCTestCase {
         expect(spend, "9 份，¥189", "角上的按钮没放回")
         app.activate()
         expect(board, "9 份，¥189")
+    }
+
+    /// 点板子以外的地方打开 App，总是到今天那一页：上次停在设置里也一样（12-25）。
+    func testTappingBesideTheBoardOpensToday() throws {
+        app.launchArguments = ["-ledger", "shared", "-seed", "1", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        expect(board, "9 份，¥189")
+        app.buttons["store"].tap()
+        XCTAssertTrue(app.buttons["settings"].comesUp())
+        app.buttons["settings"].tap()
+        XCTAssertTrue(app.buttons["settings-count"].comesUp())
+        XCUIDevice.shared.press(.home)
+        if smallWidget() == nil { addSmallWidget() }
+        let widget = try XCTUnwrap(smallWidget(), "桌面上没加上小组件")
+        show(widget)
+        expect(widget.buttons["花一份"], "9 份，¥189")
+        // 板子底下那个数。
+        widget.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)).tap()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
+        XCTAssertTrue(board.comesUp(), "从设置退回了今天")
+        XCTAssertFalse(app.buttons["settings-count"].isHittable)
+        expect(board, "9 份，¥189", "只是打开，没花")
     }
 }

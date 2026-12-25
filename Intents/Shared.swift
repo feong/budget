@@ -25,3 +25,16 @@ extension LedgerStore {
         Evening.plan(fresh, now: now)
     }
 }
+
+/// 从桌面小组件点进 App 时去哪一页：今天（最近还能花的那天），还是存放处。`CanvasView.enter` 收。
+/// 小组件的链接系统只会交给自己的 App，不用在 Info.plist 里登记。
+enum Doorway: String {
+    case today, store
+
+    var url: URL { URL(string: "leaveabite://\(rawValue)")! }
+
+    init?(_ url: URL) {
+        guard url.scheme == "leaveabite", let page = url.host() else { return nil }
+        self.init(rawValue: page)
+    }
+}

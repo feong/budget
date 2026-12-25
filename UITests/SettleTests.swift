@@ -116,6 +116,35 @@ final class SettleTests: XCTestCase {
         XCTAssertEqual(board.value as? String, "9 份，¥189")
     }
 
+    /// 从设置里打开换样子，锁了屏，过了零点再打开：一页页自己退回今天，看着昨天剩下的存进去（12-25）。
+    /// 同一天里回来的，原来在哪一页还在哪一页。
+    func testComingBackTheNextDayReturnsToToday() {
+        launch(now: Self.beforeMidnight(28), seed: true)
+        XCTAssertTrue(board.waitForExistence(timeout: 10))
+        let opened = Date()
+        app.buttons["store"].tap()
+        XCTAssertTrue(app.buttons["settings"].comesUp())
+        app.buttons["settings"].tap()
+        XCTAssertTrue(app.buttons["settings-skin"].comesUp())
+        app.buttons["settings-skin"].tap()
+        XCTAssertTrue(app.buttons["picker-back"].comesUp())
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(app.buttons["picker-back"].comesUp(), "还是同一天，换样子还开着")
+        XCTAssertLessThan(Date().timeIntervalSince(opened), 26, "太慢了，已经过了零点，上面那一步不算数")
+
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: max(30 - Date().timeIntervalSince(opened), 0))
+        app.activate()
+        XCTAssertTrue(settlement.waitForExistence(timeout: 10))
+        XCTAssertEqual(settlement.label, "昨天存下 9 份")
+        expectGone(settlement, within: Self.hold + 5)
+        XCTAssertTrue(board.comesUp())
+        XCTAssertFalse(app.buttons["picker-back"].exists)
+        XCTAssertEqual(board.value as? String, "9 份，¥189")
+        XCTAssertEqual(board.label, "今天还剩")
+    }
+
     /// 开着 App 过零点，旧的那天没剩（提前存下了）：不播存钱，旧的那天淡掉，新的一天打开。
     func testAtMidnightADayWithNothingLeftJustMakesWayForTheNewOne() {
         launch(now: Self.beforeMidnight(15), seed: true)

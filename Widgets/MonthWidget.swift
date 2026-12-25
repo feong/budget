@@ -5,7 +5,8 @@ import WidgetKit
 
 /// 桌面上的这个月（中号）：左边和小号小组件一样，点板子花一份、角上回退、底下写提前用了几天和哪天能花；
 /// 右边一个月的日子排成小圆点，一眼看出每天还剩多少、哪几天已经提前用掉、下一次能花是哪天（12-21 Feong 要的，
-/// 先做成大号，Feong 说不用这么大、做成长方形，又要左边能点）。点右边的日历打开 App。
+/// 先做成大号，Feong 说不用这么大、做成长方形，又要左边能点）。点右边的日历打开 App 的存放处，曲线正停在今天；
+/// 点左边板子以外的地方打开今天那一页（12-25）。
 /// 时间线和今天的小组件同一条（`Days`），零点换日、改账马上重画。
 struct MonthWidget: Widget {
     var body: some WidgetConfiguration {
@@ -24,12 +25,15 @@ struct MonthView: View {
     var entry: DayEntry
 
     var body: some View {
-        if let ledger = entry.ledger {
-            let glance = Glance(ledger, at: entry.date)
-            if glance.needsSetup { Notice(text: "widget.setup") } else { MonthDots(glance: glance) }
-        } else {
-            Notice(text: "widget.unreadable")
+        Group {
+            if let ledger = entry.ledger {
+                let glance = Glance(ledger, at: entry.date)
+                if glance.needsSetup { Notice(text: "widget.setup") } else { MonthDots(glance: glance) }
+            } else {
+                Notice(text: "widget.unreadable")
+            }
         }
+        .widgetURL(Doorway.today.url)
     }
 }
 
@@ -82,6 +86,11 @@ private struct MonthDots: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // 盖一层透明的，不包着日历：包着的话，旁白把一个月的日子并成一句念。
+                .overlay {
+                    Link(destination: Doorway.store.url) { Color.clear.contentShape(Rectangle()) }
+                        .accessibilityLabel("store.open")
+                }
                 .padding(.trailing, margin)
             }
         }

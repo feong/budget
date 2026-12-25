@@ -91,6 +91,11 @@ public struct Plan: Hashable, Codable, Sendable {
         dailyAmount(on: day) - Decimal(portions(on: day)) * portion(on: day)
     }
 
+    /// 每天的钱、几份、一份多少都和 `other` 一样。从哪天起、分开记的收入和先留出来的各是多少，不管。
+    func splits(like other: Plan) -> Bool {
+        spendable == other.spendable && payday == other.payday && split == other.split
+    }
+
     /// 这些钱够不够分：哪怕是 31 天的月份、分得最细，一份也不会是零。
     public static func canSplit(spendable: Decimal) -> Bool {
         (spendable / 31 / Decimal(portionRange.upperBound)).roundedDown(to: 2) > 0

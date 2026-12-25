@@ -6,11 +6,16 @@ import WidgetKit
 
 /// 小组件的画面：和 App 里今天的画面一样，板子、还剩多少钱、还剩几份。
 /// 点板子花一份（`SpendOne`），角上的按钮放回（`PutBack`）。小组件里只有按钮，没有滑动，也不能长按。
+/// 点别的地方打开 App，总是到今天那一页（12-25：原来停在上次离开的地方，可能是设置）。
 struct TodayView: View {
     var entry: DayEntry
     @Environment(\.widgetFamily) private var family
 
     var body: some View {
+        content.widgetURL(Doorway.today.url)
+    }
+
+    @ViewBuilder private var content: some View {
         if let ledger = entry.ledger {
             let glance = Glance(ledger, at: entry.date)
             if glance.needsSetup {

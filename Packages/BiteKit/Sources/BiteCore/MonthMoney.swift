@@ -32,6 +32,8 @@ public struct DayMoney: Hashable, Sendable {
 ///
 /// 竖着看，零总在里面：曲线在零线上面多高就是累计存下多少，在下面多深就是累计多花了多少。原来最上面只取累计最多的那天，
 /// 第一天就花超、天天都是负的时候，零落在图外面，被夹到顶边上画，第一天也正好在顶边上，看着像那天一分没多花（12-24 Feong）。
+/// 从上到下至少有四天能花的钱那么高（`least`，12-25）：原来总是撑满，刚开始用的头一天、每个月的头两天，
+/// 线从底直冲到顶，像根针；一个月只剩下几块钱，也画得像存了很多。
 public struct MonthCurve: Hashable, Sendable {
     /// 第一个数是几号过完时的：0 是这个月刚开始；月中才开始记账的，是开始的前一天。
     public let start: Int
@@ -49,9 +51,15 @@ public struct MonthCurve: Hashable, Sendable {
         start = (days.first?.day.parts.day ?? 1) - 1
         // 月中才开始记账的，开始以前一直是零：前面垫一个零，曲线就顺着零线离开。
         slopes = start > 0 ? Array(Self.slopes(values.prefix(1) + values).dropFirst()) : Self.slopes(values)
-        low = min(values.min() ?? 0, 0)
-        high = max(values.max() ?? 0, 0, low + 0.01)
+        let bottom = min(values.min() ?? 0, 0), top = max(values.max() ?? 0, 0)
+        let daily = NSDecimalNumber(decimal: days.reduce(0) { $0 + $1.allowance }).doubleValue / Double(max(days.count, 1))
+        let room = max(top - bottom, daily * Self.least, 0.01)
+        // 多出来的地方留在上面；天天都是负的，零在最上面，就留在下面。
+        (low, high) = bottom < 0 && top == 0 ? (-room, 0) : (bottom, bottom + room)
     }
+
+    /// 从上到下至少画几天能花的钱。
+    private static let least = 4.0
 
     /// 从下往上在几成高：最低的是 0，最高的是 1。
     public func height(of value: Double) -> Double {

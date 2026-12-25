@@ -44,6 +44,13 @@ enum Evening {
         let today = Day(now)
         // 今天已经存下或花完了：已经推出来的那条「还剩 ¥30」也收掉，免得点了没反应。
         if ledger.usable(on: today) == 0 { center.removeDeliveredNotifications(withIdentifiers: [identifier(today)]) }
+        // 前几天推出来、没理它的也收掉（12-25）：那天剩下的早就自己存下了，不然通知中心里攒着一排「今天还剩 ¥30」，点「存下」都没反应。
+        center.getDeliveredNotifications { shown in
+            let old = shown.map(\.request).filter {
+                $0.content.categoryIdentifier == category && $0.content.userInfo[dayKey] as? String != today.description
+            }
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: old.map(\.identifier))
+        }
         guard isOn, let currency = ledger.currency else { return clear(center) }
         let at = Self.minutes, calendar = Calendar.current
         let left = ledger.leftovers(from: today, count: days)
@@ -53,21 +60,26 @@ enum Evening {
             let when = DateComponents(calendar: calendar, year: parts.year, month: parts.month, day: parts.day,
                                       hour: at / 60, minute: at % 60)
             guard let date = calendar.date(from: when), date > now else { continue }
-            let content = UNMutableNotificationContent()
-            content.body = String(localized: "evening.body \(amount.money(currency))")
-            content.categoryIdentifier = category
-            content.threadIdentifier = category
-            content.userInfo = [dayKey: day.description]
-            content.sound = .default
             let id = identifier(day)
             keep.insert(id)
             // 同一个名字再排一次就是换掉原来那条。
-            center.add(UNNotificationRequest(identifier: id, content: content,
+            center.add(UNNotificationRequest(identifier: id, content: content(day, left: amount.money(currency)),
                                              trigger: UNCalendarNotificationTrigger(dateMatching: when, repeats: false)))
         }
         // 不再剩钱的日子（花完了、存下了、被提前用了）撤掉。
         let gone = (-1...days).map { identifier(today + $0) }.filter { !keep.contains($0) }
         center.removePendingNotificationRequests(withIdentifiers: gone)
+    }
+
+    /// `day` 那天推的一条：「今天还剩 ¥30，存下来吗？」。
+    static func content(_ day: Day, left money: String) -> UNNotificationContent {
+        let content = UNMutableNotificationContent()
+        content.body = String(localized: "evening.body \(money)")
+        content.categoryIdentifier = category
+        content.threadIdentifier = category
+        content.userInfo = [dayKey: day.description]
+        content.sound = .default
+        return content
     }
 
     private static func clear(_ center: UNUserNotificationCenter) {
@@ -120,4 +132,6 @@ enum Evening {
 extension Notification.Name {
     /// 从通知上存下了。画布收到就重读账本。
     static let savedFromReminder = Notification.Name("savedFromReminder")
+    /// 点了通知本身。画布收到就回到今天：上次停在存放处、设置里的话，「存下来吗」问的那一页不在眼前。
+    static let openedReminder = Notification.Name("openedReminder")
 }

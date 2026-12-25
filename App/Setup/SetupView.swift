@@ -95,6 +95,21 @@ struct SetupView: View {
                 stepsView.transition(push(from: .leading))
             }
         }
+        // 第一次设置时也能往右一划返回、旁白两根手指画 Z 返回，和别的页一样（12-25）。从设置里进来的由画布管（`diveBack`、`present`）。
+        .contentShape(Rectangle())
+        // 和里面的手势同时认：选货币那一页上下滑照样是滚列表。
+        .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { value in
+            let dx = value.translation.width
+            if dx > 60, dx > abs(value.translation.height) * 2 { back() }
+        }, isEnabled: editing == nil)
+        .accessibilityElement(children: .contain)
+        .accessibilityAction(.escape, back)
+    }
+
+    /// 退一步：选货币的回到填钱数，后面几步的回到前一步，从设置里进来的回设置。第一步没处可退。
+    private func back() {
+        if pickingCurrency { return pickCurrency(false) }
+        if let before = steps.last(where: { $0.rawValue < current.rawValue }) { go(to: before) } else { close?() }
     }
 
     private var stepsView: some View {
@@ -110,9 +125,7 @@ struct SetupView: View {
             .transition(slide)
 
             if current != steps[0] || editing != nil {
-                Button {
-                    if let before = steps.last(where: { $0.rawValue < current.rawValue }) { go(to: before) } else { close?() }
-                } label: {
+                Button(action: back) {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 18, weight: .semibold))
                         .frame(width: 48, height: 48)
@@ -189,7 +202,7 @@ struct SetupView: View {
                     }
                 } else {
                     // 占住位置，填数的时候下面的按钮不跳。
-                    Text(verbatim: " ").font(editing != nil ? .subheadline : .title3)
+                    Text(verbatim: " ").font(editing != nil ? .subheadline : .title3).accessibilityHidden(true)
                 }
                 if editing != nil {
                     effective
@@ -222,7 +235,7 @@ struct SetupView: View {
 
     private func amountField(size: CGFloat) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Text(verbatim: symbol).font(.system(size: size * 0.6, weight: .semibold, design: .rounded)).opacity(0.5)
+            Text(verbatim: symbol).font(.system(size: size * 0.6, weight: .semibold, design: .rounded)).opacity(0.5).accessibilityHidden(true)
             TextField("", text: $amount, prompt: Text(verbatim: "0").foregroundStyle(ink.opacity(0.25)))
                 .font(.system(size: size, weight: .semibold, design: .rounded))
                 .keyboardType(.numberPad)
@@ -383,12 +396,8 @@ struct SetupView: View {
     private func choices(_ plan: Plan, roomy: Bool) -> some View {
         let chosen = skinDraft ?? budget.ledger.skin
         return VStack(spacing: roomy ? 14 : 9) {
-            // 一排八个，屏幕多宽就画多大：Pro Max 44，多数手机 40，iPhone SE 36，SE 开了放大显示 32。
-            ViewThatFits(in: .horizontal) {
-                chips(chosen, size: 44, apart: roomy ? 10 : 6)
-                chips(chosen, size: 40, apart: roomy ? 10 : 6)
-                chips(chosen, size: 36, apart: roomy ? 10 : 6)
-                chips(chosen, size: 32, apart: roomy ? 10 : 6)
+            SkinChips(palette: skin.palette, chosen: chosen, apart: roomy ? 10 : 6, id: "skin") { choice in
+                withAnimation(Motion.portion) { skinDraft = choice }
             }
             Text(chosen.name)
                 .font(.subheadline.weight(.medium))
@@ -408,38 +417,6 @@ struct SetupView: View {
             .padding(.top, roomy ? 6 : 3)
         }
         .padding(.top, roomy ? 24 : 14)
-    }
-
-    /// 一排放不下全部，分两排，一排八个。画得比 44 小的，手指点在空隙上也算。
-    private func chips(_ chosen: SkinChoice, size: CGFloat, apart: CGFloat) -> some View {
-        let row = (SkinPicker.choices.count + 1) / 2
-        return VStack(spacing: apart) {
-            ForEach([0, row], id: \.self) { first in
-                HStack(spacing: 5) {
-                    ForEach(SkinPicker.choices[first..<min(first + row, SkinPicker.choices.count)], id: \.self) { choice in
-                        Button { withAnimation(Motion.portion) { skinDraft = choice } } label: {
-                            chip(choice, size: size)
-                                .frame(width: size, height: size)
-                                .background { Circle().fill(skin.palette.plate(scheme, chosen == choice ? 0.14 : 0.05)) }
-                                .overlay { Circle().strokeBorder(ink, lineWidth: chosen == choice ? 2 : 0) }
-                                .contentShape(Rectangle().inset(by: -2.5))
-                        }
-                        .buttonStyle(.steady)
-                        .accessibilityLabel(choice.name)
-                        .accessibilityAddTraits(chosen == choice ? .isSelected : [])
-                        .accessibilityIdentifier("skin-\(choice.tag)")
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, 12)
-    }
-
-    @ViewBuilder private func chip(_ choice: SkinChoice, size: CGFloat) -> some View {
-        switch choice {
-        case .fixed(let id): TokenView(skin: Skins.skin(id), size: size * 0.68)
-        case .daily: Image(systemName: "shuffle").font(.system(size: size * 0.36, weight: .semibold))
-        }
     }
 
     // MARK: 共用

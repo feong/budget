@@ -291,10 +291,13 @@ final class TodayTests: XCTestCase {
         expect("8 份，¥168")
         undo.tap()
         expect("9 份，¥189", "先退明天的那份")
-        expect("0 份，¥0", "又回到今天")
+        // 本来就看着明天点的，停在明天，不自己回今天（12-25）：今天已经不能花了，接着要花的就是明天的。
+        Thread.sleep(forTimeInterval: 2.5)
+        XCTAssertEqual(board.label, "明天还剩", "还停在明天")
         XCTAssertEqual(undo.label, "取回今天提前存下的")
         undo.tap()
         expect("8 份，¥168", "存下的取回来了")
+        XCTAssertEqual(board.label, "今天还剩", "取回的是今天的，镜头回到今天")
         XCTAssertTrue(closeEarly.waitForExistence(timeout: 2), "又能提前存下")
         XCTAssertEqual(undo.label, "回退一份")
         wedge(5).tap()
@@ -306,7 +309,14 @@ final class TodayTests: XCTestCase {
         XCTAssertFalse(todayButton.exists, "看着今天时没有回到今天的按钮")
         app.buttons["next-day"].tap()
         XCTAssertTrue(todayButton.waitForExistence(timeout: 2), "今天没花完也能去看明天")
+        XCTAssertEqual(board.label, "明天还剩")
+        // 明天还没轮到，点了也不花，底下写两三秒为什么。
+        let wait = app.staticTexts["wait"]
+        XCTAssertFalse(wait.exists)
         wedge(4).tap()
+        XCTAssertTrue(wait.waitForExistence(timeout: 2))
+        XCTAssertEqual(wait.label, "先花完前面的，才轮到这天")
+        XCTAssertTrue(wait.waitForNonExistence(timeout: 5), "说一会儿就收起来")
         expect("9 份，¥189", "明天还没轮到，点了也不花")
         todayButton.tap()
         let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: todayButton)
@@ -363,6 +373,16 @@ final class TodayTests: XCTestCase {
     func testOpeningLandsOnTheDayThatCanStillBeSpent() {
         launch()
         XCTAssertFalse(openDayButton.exists, "今天还能花，没有去能花的那天的按钮")
+        // 今天还能花，翻到后天看一眼就走开了：再打开停在今天，不停在盖着的后天（12-25）。
+        app.buttons["next-day"].tap()
+        XCTAssertTrue(todayButton.waitForExistence(timeout: 2))
+        app.buttons["next-day"].tap()
+        let after = expectation(for: NSPredicate(format: "label == %@", "12月18日还剩"), evaluatedWith: board)
+        XCTAssertEqual(XCTWaiter().wait(for: [after], timeout: 4), .completed, board.label)
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(todayButton.waitForNonExistence(timeout: 4), "停在今天")
+        XCTAssertEqual(board.label, "今天还剩")
         for index in 0..<9 { wedge(index).tap() }
         expect("0 份，¥0")
         app.buttons["next-day"].tap()

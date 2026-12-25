@@ -5,12 +5,13 @@ import SwiftUI
 /// 换皮肤：长按今天的画面，今天缩成一排卡片，左右滑着挑，像换表盘一样，停在中间的那张就是换上的样子，不用再点。
 /// 点旁边露出的那张，它会挪到中间换上。最后一张是「每天随机」。
 /// 每张卡片画的都是今天真实的份数和缺口，换了以后份数和金额不变。
+/// 卡片一次只看得到一张多一点，十几种要滑很久才知道都有什么：底下把全部的样子排成两排小圆按钮，点哪个，卡片就挪到哪张（12-25）。
 ///
 /// 和设置、改钱数那几页一样是一页：换上以后页面不关，可以接着滑几种比一比。
 /// 左上角返回、往右拖返回，回到打开它的地方（今天或设置）。进出、跟手由画布的 `stage` 管，和改钱数那一页一样，
 /// 拖动时打开它的那一页跟着从后面出来。换过以后底下出现「撤销」，回到进来时的样子。
 struct SkinPicker: View {
-    /// 全部可选的样子，按这个顺序排。设置里的小圆按钮也用它。
+    /// 全部可选的样子，按这个顺序排。小圆按钮（`SkinChips`）也用它。
     static let choices: [SkinChoice] = SkinID.allCases.map { .fixed($0) } + [.daily]
     /// 卡片上离 `current` 那张从近到远的皮肤，不算它自己。一打开看得到的先是挨着的，照片也从它们读起。
     static func nearest(to current: SkinChoice) -> [SkinID] {
@@ -37,6 +38,7 @@ struct SkinPicker: View {
     var broken: () -> Void
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var position: Int?
     /// 进来时用的样子，撤销回到它。每次打开都是新的一页，所以记的总是这一次进来时的。
     @State private var original: SkinChoice
@@ -105,9 +107,13 @@ struct SkinPicker: View {
                 .onAppear { position = Self.choices.firstIndex(of: current) }
                 .frame(height: cardWidth * 1.06 + 44)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { strip = $0 }
+                // 圈跟着停在中间的卡片走，滑的时候看得出滑到第几种了。
+                SkinChips(palette: palette, chosen: position.map { Self.choices[$0] } ?? current, id: "chip") { pick($0) }
                 Text("picker.hint")
                     .font(.footnote.weight(.medium))
                     .opacity(0.55)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 32)
                 // 没换过时不画，位置先留着，换了以后出现时上面的卡片不会跟着挪。
                 // 不用透明藏着（12-19）：藏着的按钮在 iOS 27 上测试还找得到，和今天画面上的回退按钮一样不画。
                 ZStack {
@@ -129,6 +135,8 @@ struct SkinPicker: View {
             }
             .foregroundStyle(ink)
             .fontDesign(.rounded)
+            // 字再大，卡片底下的名字就放不下了（12-25：原来只有这一页没管，最大的字号时名字被切掉）。
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         }
         // 返回放在左上角，和设置页的同一个位置、同一个样子。
         .overlay(alignment: .topLeading) {
@@ -159,10 +167,11 @@ struct SkinPicker: View {
     }
 
     /// 点一张（旁白也靠它）：马上换上，页面不关。点的是旁边露出的那张，就把它挪到中间来。
+    /// 点底下的小圆按钮可能要一口气滑过十几张，减弱动态效果时直接换到那张。
     private func pick(_ choice: SkinChoice) {
         choose(choice)
         if let index = Self.choices.firstIndex(of: choice), index != position {
-            withAnimation(Motion.camera) { position = index }
+            withAnimation(reduceMotion ? nil : Motion.camera) { position = index }
         }
     }
 

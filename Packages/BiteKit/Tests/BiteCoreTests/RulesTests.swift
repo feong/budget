@@ -281,8 +281,9 @@ let now = Date(timeIntervalSince1970: 1_797_000_000)
         #expect(ledger.left(on: today + 1) == 2)
         #expect(ledger.portions(on: today + 2) == 9)
         // 再改一次，替换掉还没生效的那个。
-        ledger.adopt(makePlan(count: 3), today: today)
+        ledger.adopt(makePlan(count: 4), today: today)
         #expect(ledger.plans.count == 2)
+        #expect(ledger.portions(on: today + 2) == 4)
     }
 
     @Test func nothingWorksBeforeSetup() {
@@ -647,6 +648,27 @@ private extension Ledger {
         #expect(near(ledger.change(on: today - 1), Decimal(15) * old))
         #expect(near(ledger.change(on: last), Decimal(16) * new))
         #expect(ledger.change(on: today) == 0)
+    }
+
+    /// 点进去什么都没改就点「改好了」，或者改了又改回来：接着用原来的分法，今天的钱、存下的钱都不变。
+    /// 原来会另起一段，这个月攒的零头提前落在它管的最后一天，今天平白多出几十块（12-25）。
+    @Test(arguments: [false, true]) func savingTheSamePlanChangesNothing(touched: Bool) {
+        var ledger = makeLedger(today: first)
+        let today = Day(2026, 12, 16)
+        ledger.spend(4, today: today - 1, at: (today - 1).start().addingTimeInterval(3600 * 12))
+        if touched { ledger.spend(2, today: today, at: today.start().addingTimeInterval(3600 * 12)) }
+        let before = ledger
+        // 设置页存的都是一个数：先留出来的已经减掉了。
+        let same = Plan(from: today, income: 6000, reserved: 0, payday: 1, split: .count(9), currency: "CNY")
+        ledger.adopt(same, today: today)
+        #expect(ledger == before)
+
+        ledger.adopt(makePlan(count: 4), today: today)
+        #expect(ledger.plans.count == 2)
+        ledger.adopt(same, today: today)
+        #expect(ledger == before)
+        #expect(ledger.leftAmount(on: today) == Decimal(touched ? 7 : 9) * 21)
+        #expect(ledger.saved(before: today).amount == before.saved(before: today).amount)
     }
 }
 

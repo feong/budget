@@ -89,6 +89,14 @@ struct CurrencyPicker: View {
                         ForEach(top, id: \.self, content: row)
                         header("currency.all").padding(.top, 12)
                         ForEach(rest, id: \.self, content: row)
+                    } else if matches.isEmpty {
+                        Text("currency.none \(text)")
+                            .font(.subheadline.weight(.medium))
+                            .opacity(0.6)
+                            .frame(maxWidth: .infinity)
+                            .multilineTextAlignment(.center)
+                            .padding(.top, 32)
+                            .accessibilityIdentifier("currency-none")
                     } else {
                         ForEach(matches, id: \.self, content: row)
                     }
@@ -97,6 +105,7 @@ struct CurrencyPicker: View {
                 .padding(.top, 16)
                 .padding(.bottom, 32)
             }
+            .modifier(SoftTop())
             .scrollDismissesKeyboard(.immediately)
         }
         .foregroundStyle(ink)
@@ -106,13 +115,14 @@ struct CurrencyPicker: View {
 
     private var search: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .semibold)).opacity(0.4)
+            Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .semibold)).opacity(0.4).accessibilityHidden(true)
             TextField("", text: $query, prompt: Text("currency.search").foregroundStyle(ink.opacity(0.35)))
                 .focused($searching)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
                 .submitLabel(.search)
                 .tint(skin.palette.accent)
+                .accessibilityLabel("currency.search")
                 .accessibilityIdentifier("currency-search")
             if !query.isEmpty {
                 Button { query = "" } label: {
@@ -149,7 +159,10 @@ struct CurrencyPicker: View {
                     Text(verbatim: code).font(.footnote.weight(.medium)).opacity(0.5)
                 }
                 Spacer()
-                Text(verbatim: Self.symbol(code)).font(.subheadline.weight(.semibold)).opacity(0.6)
+                // 没有自己的符号、写的就是代码的（MOP、AED……），左边已经有了。
+                if Self.symbol(code) != code {
+                    Text(verbatim: Self.symbol(code)).font(.subheadline.weight(.semibold)).opacity(0.6)
+                }
                 Image(systemName: "checkmark")
                     .font(.system(size: 14, weight: .bold))
                     .opacity(code == selected ? 1 : 0)

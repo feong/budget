@@ -114,6 +114,13 @@ struct StoreScreen: View, Equatable {
                         .padding(.top, 2)
                         .padding(.horizontal, 24)
                         .accessibilityIdentifier("forecast")
+                    } else if total.portions == 0 {
+                        // 头一天进来，一个空罐子写着 0：说一声怎么才会有（12-25）。
+                        Text("guide.save.title")
+                            .font(.system(size: 15, weight: .medium, design: .rounded))
+                            .opacity(quiet)
+                            .padding(.top, 2)
+                            .accessibilityIdentifier("saved-none")
                     }
                 }
                 // 只量高度，空位在哪自己算。直接量空位的位置的话，整页挪动时每一帧量出来都不一样，罐子会跟着上下抖。

@@ -190,8 +190,29 @@ final class HistoryTests: XCTestCase {
         // 新加的在最后，拖到最前面。
         let handle = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "挪动「看病」")).firstMatch
         handle.press(forDuration: 0.1, thenDragTo: any("tags-move-meal"), withVelocity: .slow, thenHoldForDuration: 0.3)
+        // 叉就在三道杠旁边，碰错了能撤销，还在原来的位置。
+        app.buttons["tags-delete-shopping"].tap()
+        XCTAssertTrue(any("tags-shopping").waitForNonExistence(timeout: 3))
+        XCTAssertEqual(any("tag-note").label, "删掉了「网购」")
+        snapshot("tags-undo")
+        app.buttons["tag-undo"].tap()
+        XCTAssertTrue(any("tags-shopping").comesUp())
+        XCTAssertTrue(any("tag-note").waitForNonExistence(timeout: 3))
+        XCTAssertGreaterThan(any("tags-shopping").frame.minY, any("tags-grocery").frame.minY)
+        XCTAssertLessThan(any("tags-shopping").frame.minY, any("tags-transport").frame.minY)
         app.buttons["tags-delete-fun"].tap()
         XCTAssertTrue(any("tags-fun").waitForNonExistence(timeout: 3))
+        // 和已有的重名，点不了「加上」。
+        any("tags-new").tap()
+        let field = app.alerts.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.alerts.buttons["加上"].isEnabled, "还没写")
+        field.typeText("买菜")
+        XCTAssertFalse(app.alerts.buttons["加上"].isEnabled, "已经有「买菜」了")
+        let cancel = app.alerts.buttons["取消"]
+        waitToStop(cancel)
+        cancel.tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 5))
         any("tags-shopping").tap()
         type("淘宝", then: "改好了", clearing: 2)
         expect(any("tags-shopping"), "label == %@", "淘宝")

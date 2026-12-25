@@ -24,7 +24,7 @@ struct DayBoard: View, Equatable {
     var stow: Stow? = nil
     /// 整块屏幕的水、草地、天、雪地、海（`Skin.wild`）：几份不在板子上，在里面到处走，整块屏幕都点得到。这里只画锦鲤盖着的荷叶。
     var wild: (any Habitat)? = nil
-    /// 按住不动一会儿能不能换皮肤：只有今天的画面能，跟着引导练的时候不能。
+    /// 按住不动一会儿能不能换皮肤：正看着的那天都能，跟着引导练的时候不能。
     var holds = false
     var longPressed: () -> Void
     var spent: () -> Void
@@ -62,6 +62,8 @@ struct DayBoard: View, Equatable {
         let count = (ledger.plan(on: day) ?? draft)?.portions(on: day) ?? 0, gone = ledger.spentIndexes(on: day)
         GeometryReader { proxy in
             board(count: count, gone: gone)
+                // 去存放处、换样子时整页跟着变淡：当成一整张来淡，不然盖子和底下切开的那面各自半透明，盖着的橘子里透出一瓣瓣（12-25）。
+                .compositingGroup()
                 .contentShape(.interaction, Rectangle().inset(by: active && wild != nil ? -2000 : 0))
                 .gesture(touch(count: count, gone: gone, in: proxy), isEnabled: active)
         }
@@ -75,7 +77,7 @@ struct DayBoard: View, Equatable {
         // 水里、草地上点得到的是整块屏幕，旁白框住的还是板子那一块。
         .contentShape(.accessibility, Rectangle())
         .accessibilityElement()
-        .accessibilityLabel("board.label")
+        .accessibilityLabel(name)
         // 提前存下了的一天，剩下的已经抛进存放处，读 0 份。
         .accessibilityValue(reading(left: stow?.gone == true ? 0 : count - gone.count))
         .accessibilityAdjustableAction(adjust)
@@ -84,7 +86,9 @@ struct DayBoard: View, Equatable {
             if holds { Button("board.action.skin", action: longPressed) }
         }
         .accessibilityIdentifier(active ? "board" : "board-\(day)")
-        .accessibilityHidden(!active)
+        // 只读正看着的那天；第一次设置时板子只是个样子，也不读。外面不要再套一层 `accessibilityHidden`：外面写的会盖掉这里的，
+        // 原来就是这样，旁边的、屏幕外面的那几天一直读得到（12-25）。
+        .accessibilityHidden(!active || settling)
     }
 
     private func board(count: Int, gone: Set<Int>) -> some View {
@@ -112,6 +116,15 @@ struct DayBoard: View, Equatable {
     /// 整块换掉：旧的等新的盖上来再退，中间不会变淡。
     private static let swap = AnyTransition.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2)),
                                                        removal: .opacity.animation(.easeOut(duration: 0.12).delay(0.16)))
+
+    /// 旁白怎么叫这块板：今天还剩、明天还剩、12月18日还剩。
+    private var name: Text {
+        switch day - budget.today {
+        case ...0: Text("board.label")
+        case 1: Text("board.label.tomorrow")
+        default: Text("board.label.day \(Text(day.utcDate, format: Date.FormatStyle(timeZone: .gmt).month().day()))")
+        }
+    }
 
     private func reading(left: Int) -> Text {
         let ledger = budget.ledger

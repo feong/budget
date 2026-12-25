@@ -147,11 +147,14 @@ extension View {
     /// 藏的是整页这个容器，不直接藏里面的东西：按钮藏着的时候更新过（比如今天花了一份），再露出来旁白还当它藏着，就点不到了。
     ///
     /// `hushed`：不在镜头里时，账本或皮肤变了就直接变过去，不播动画。今天花一份时，画面外的月历不用陪着一帧一帧地动。
-    func present(_ here: Bool, hushed: Bool = false) -> some View {
-        transaction { if hushed && !here { $0.animation = nil } }
+    ///
+    /// `back`：从这一页回去。旁白开着时两根手指画个 Z 就叫它，和系统里的返回一样，不用先找到左上角的按钮。
+    @ViewBuilder func present(_ here: Bool, hushed: Bool = false, back: (() -> Void)? = nil) -> some View {
+        let page = transaction { if hushed && !here { $0.animation = nil } }
             .allowsHitTesting(here)
             .accessibilityElement(children: .contain)
             .accessibilityHidden(!here)
+        if let back { page.accessibilityAction(.escape, back) } else { page }
     }
 }
 

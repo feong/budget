@@ -3,6 +3,7 @@ import BiteSkins
 import SwiftUI
 
 /// 设置里点进来的标签一页（12-23 Feong：预置几个，但可以自己定）：点一个改名，右边的叉删掉，按住三道杠上下拖换先后，最下面加新的。
+/// 删掉以后底下出来一条，十秒里能撤销（12-25）。
 /// 今天的画面上那一排照这里的先后摆，常用的挪到前面。
 struct TagsView: View {
     var skin: any Skin
@@ -60,7 +61,16 @@ struct TagsView: View {
                         .padding(.top, 12)
                 }
                 .padding(.horizontal, 20)
-                .padding(.bottom, 32)
+                // 删掉以后底下那一条不挡住最后一行。
+                .padding(.bottom, 110)
+            }
+            .modifier(SoftTop())
+        }
+        .overlay(alignment: .bottom) {
+            UndoNote(skin: skin, id: "tag") {
+                $0.removedTag.map { UndoNote.Words(title: String(localized: "tag.deleted \($0.done)"), ends: $0.ends) }
+            } undo: {
+                withAnimation(Motion.portion) { budget.undoRemoveTag() }
             }
         }
         .foregroundStyle(ink)
@@ -83,7 +93,7 @@ struct TagsView: View {
                 .accessibilityHint("tag.rename")
                 .accessibilityAction(.default) { naming = .rename(tag) }
                 .accessibilityIdentifier("tags-\(tag.id)")
-            Button { withAnimation(Motion.portion) { budget.removeTag(tag.id) } } label: {
+            Button { withAnimation(Motion.portion) { budget.removeTag(tag) } } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 13, weight: .bold))
                     .opacity(0.4)

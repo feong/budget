@@ -1,7 +1,7 @@
 import XCTest
 
 /// 换皮肤：长按今天的画面打开，左右滑，停在中间的那张就换上（点旁边那张也行），页面不关，左上角返回或往右拖返回。
-/// 换过以后能撤销回进来时的样子。
+/// 卡片底下两排小圆按钮是全部的样子，点哪个卡片就挪到哪张。换过以后能撤销回进来时的样子。
 /// 只换样子，份数和金额不变；长按本身什么都不花。
 @MainActor
 final class SkinTests: XCTestCase {
@@ -94,6 +94,45 @@ final class SkinTests: XCTestCase {
         app.buttons["picker-back"].tap()
         XCTAssertTrue(board.comesUp())
         XCTAssertEqual(board.value as? String, "9 份，¥189")
+    }
+
+    /// 卡片底下的小圆按钮（12-25）：点一个，离得再远卡片也挪到那张、换上；滑卡片，圈跟着走。
+    func testTheChipsReachEveryLookInOneTap() {
+        launch(seed: true)
+        board.press(forDuration: 1)
+        let orange = app.buttons["chip-orange"], penguin = app.buttons["chip-penguin"], daily = app.buttons["chip-daily"]
+        XCTAssertTrue(orange.waitForExistence(timeout: 5))
+        XCTAssertTrue(orange.isSelected)
+        penguin.tap()
+        XCTAssertTrue(app.buttons["skin-penguin"].comesUp())
+        XCTAssertTrue(app.buttons["skin-penguin"].isSelected)
+        XCTAssertEqual(app.buttons["skin-penguin"].frame.midX, app.frame.midX, accuracy: 40, "卡片在正中间")
+        XCTAssertTrue(penguin.isSelected)
+        XCTAssertFalse(orange.isSelected)
+        // 企鹅后面一张是石榴。
+        app.swipeLeft(velocity: .slow)
+        let ringed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: app.buttons["chip-pomegranate"])
+        XCTAssertEqual(XCTWaiter().wait(for: [ringed], timeout: 5), .completed, "圈跟着卡片走")
+        daily.tap()
+        XCTAssertTrue(app.buttons["skin-daily"].comesUp())
+        app.buttons["picker-undo"].tap()
+        XCTAssertTrue(app.buttons["skin-orange"].comesUp())
+        XCTAssertTrue(orange.isSelected)
+    }
+
+    /// 正看着明天，按住也能换样子，回来还是明天（12-25：原来只有今天能按，一打开还先换回今天）。
+    func testThePickerOpensFromAnyDayAndComesBackToIt() {
+        launch(seed: true)
+        app.buttons["next-day"].tap()
+        XCTAssertTrue(app.buttons["today"].waitForExistence(timeout: 3))
+        board.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["picker-back"].comesUp())
+        app.buttons["chip-koi"].tap()
+        XCTAssertTrue(app.buttons["skin-koi"].comesUp())
+        app.buttons["picker-back"].tap()
+        XCTAssertTrue(app.buttons["today"].comesUp(), "还在明天")
+        XCTAssertEqual(board.label, "明天还剩")
+        XCTAssertEqual(board.value as? String, "9 份，¥189", "按住什么都不花")
     }
 
     func testSwipingRightGoesBack() {

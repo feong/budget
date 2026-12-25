@@ -1,6 +1,7 @@
 import BiteCore
 import Foundation
 import Observation
+import UserNotifications
 import WidgetKit
 
 /// 界面看到的账本。所有改动都经过文件，再把文件里的结果拿回来显示。
@@ -146,50 +147,81 @@ final class Budget {
         change { $0.renameTag(tag.id, to: name) }
     }
 
-    func removeTag(_ id: String) { change { $0.removeTag(id) } }
+    /// 删掉一个标签，十秒里能撤销：叉就在拖动的三道杠旁边，容易碰到，删了再加一个也回不到原来的位置（12-25）。
+    func removeTag(_ tag: SpendTag) {
+        let title = tag.title
+        lastRemoved = undoable { ledger in
+            ledger.removeTag(tag.id)
+            return title
+        }
+    }
+
+    private var lastRemoved: Undoable<String>?
+
+    /// 刚删掉、还能撤销的那个标签叫什么。
+    var removedTag: Undoable<String>? { fresh(lastRemoved) }
+
+    func undoRemoveTag() {
+        takeBack(removedTag)
+        lastRemoved = nil
+    }
 
     func moveTag(_ id: String, to place: Int) { change { $0.moveTag(id, to: place) } }
 
     /// 标签的名字去掉两头的空格，太长的截掉：一排要放得下好几个。空的是 nil。
-    private static func tagName(_ text: String) -> String? {
+    static func tagName(_ text: String) -> String? {
         let name = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(12))
         return name.isEmpty ? nil : name
     }
 
-    // MARK: 退款
+    // MARK: 做完还能撤销的
 
-    /// 刚退过的一次：退回来的去了哪里，到什么时候还能撤销。
-    struct Refunded {
-        var refund: Refund
+    /// 刚做完、还能撤销的一步（退款、删标签）：做了什么，到什么时候为止。只记在内存里。
+    struct Undoable<Done> {
+        var done: Done
         var ends: Date
         fileprivate var before: Ledger
         fileprivate var after: Ledger
     }
 
-    private var lastRefund: Refunded?
-
-    /// 刚退过、还能撤销的那一次。过了 `Ledger.undoWindow` 秒，或者后来账又动过，是 nil。
-    /// 跟着时间变的那一下要画面自己到点再看一次。
-    var refunded: Refunded? {
-        lastRefund.flatMap { $0.after == ledger && clock.now < $0.ends ? $0 : nil }
+    /// 改账，记下改之前、改之后的样子。`body` 返回做了什么；什么都没做成、没存成是 nil。
+    private func undoable<Done>(_ body: (inout Ledger) -> Done?) -> Undoable<Done>? {
+        let made = change { ledger in
+            let before = ledger
+            return body(&ledger).map { (done: $0, before: before) }
+        } ?? nil
+        return made.map { Undoable(done: $0.done, ends: clock.now.addingTimeInterval(Ledger.undoWindow), before: $0.before, after: ledger) }
     }
+
+    /// 还能撤销的才算。过了 `Ledger.undoWindow` 秒，或者后来账又动过，是 nil。跟着时间变的那一下要画面自己到点再看一次（`UndoNote`）。
+    private func fresh<Done>(_ last: Undoable<Done>?) -> Undoable<Done>? {
+        last.flatMap { $0.after == ledger && clock.now < $0.ends ? $0 : nil }
+    }
+
+    /// 账本回到那一步之前的样子。文件里的账要是后来又动过（在小组件上花了一份），就不动它。
+    private func takeBack<Done>(_ last: Undoable<Done>?) {
+        guard let last else { return }
+        change { if $0 == last.after { $0 = last.before } }
+    }
+
+    // MARK: 退款
+
+    private var lastRefund: Undoable<Refund>?
+
+    /// 刚退过、还能撤销的那一次。
+    var refunded: Undoable<Refund>? { fresh(lastRefund) }
 
     /// 退掉一次花钱里的几份，见 `Ledger.refund`。账上已经没有这一次、或者没存成是 nil。
     @discardableResult
     func refund(_ purchase: Purchase, count: Int) -> Refund? {
-        let done = change { [today] ledger in
-            let before = ledger
-            return ledger.refund(purchase, count: count, today: today).map { (refund: $0, before: before) }
-        } ?? nil
-        guard let done else { return nil }
-        lastRefund = Refunded(refund: done.refund, ends: clock.now.addingTimeInterval(Ledger.undoWindow), before: done.before, after: ledger)
-        return done.refund
+        guard let made = undoable({ [today] in $0.refund(purchase, count: count, today: today) }) else { return nil }
+        lastRefund = made
+        return made.done
     }
 
-    /// 撤销刚才的退款：账本回到退之前的样子。文件里的账要是后来又动过（在小组件上花了一份），就不动它。
+    /// 撤销刚才的退款。
     func undoRefund() {
-        guard let last = refunded else { return }
-        change { if $0 == last.after { $0 = last.before } }
+        takeBack(refunded)
         lastRefund = nil
     }
 
@@ -334,6 +366,7 @@ struct Clock: Sendable {
 /// `-skin cash` 让示例数据用这种皮肤。
 /// 示例数据默认已经看过这个月的月初回顾；加 `-recap 1` 就还没看过，`-now` 在下个月时打开就有上个月的那张卡片。
 /// 示例数据默认不走引导；加 `-guide 1` 一打开就是引导的第一步。
+/// `-remind 12` 过 12 秒推一条晚上提醒，不用等到晚上。通知上的「存下」只认 `shared` 那本账。
 enum DebugLaunch {
     static var clock: Clock {
         guard let text = UserDefaults.standard.string(forKey: "now"), let date = try? Date(text, strategy: .iso8601) else { return Clock() }
@@ -351,6 +384,18 @@ enum DebugLaunch {
 
     /// 模拟器里没有手机的动静：存放处的玻璃罐照着一段写好的动作来回斜、倒过来、摇一摇（见 `Tilt`）。
     static var tilt: Bool { UserDefaults.standard.bool(forKey: "tilt") }
+
+    /// 几秒后推一条晚上提醒，和到点推的一模一样，数是假的。没让发通知的先问。
+    static func remind() {
+        let seconds = UserDefaults.standard.double(forKey: "remind")
+        guard seconds > 0 else { return }
+        Task {
+            guard await Evening.ask() else { return }
+            try? await UNUserNotificationCenter.current().add(UNNotificationRequest(
+                identifier: "debug-reminder", content: Evening.content(Day(clock.now), left: "¥189"),
+                trigger: UNTimeIntervalNotificationTrigger(timeInterval: seconds, repeats: false)))
+        }
+    }
 
     /// `-ledger shared` 用 App Group 里真的那本：小组件只读得到它，小组件的测试用。加上 `-seed`、`-reset` 会把它清掉。
     static var store: LedgerStore? {

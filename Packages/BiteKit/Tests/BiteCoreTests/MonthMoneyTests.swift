@@ -209,6 +209,24 @@ import Testing
         #expect(later.values.isEmpty && later.slopes.isEmpty && later.height(of: 0) == 0)
     }
 
+    /// 刚开始用的头一天、每个月的头两天：线不再从底直冲到顶。从上到下至少有四天能花的钱那么高（12-25）。
+    @Test func aDayOrTwoDoesNotFillTheChart() {
+        let fresh = MonthCurve(month(makeLedger()))
+        #expect(fresh.values == [0, 189])
+        #expect(fresh.height(of: 0) == 0, "零线在最下面")
+        #expect(abs(fresh.height(of: 189) - 189 / (4 * 6000.0 / 31)) < 0.0001)
+        // 头一天就多花了一点：零线在最上面，线只往下探一点。
+        var over = makeLedger()
+        over.spend(11, today: today, at: noon(today))
+        let dip = MonthCurve(month(over))
+        #expect(dip.values == [0, -42])
+        #expect(dip.height(of: 0) == 1)
+        #expect(dip.height(of: -42) > 0.9 && dip.height(of: -42) < 1)
+        // 存够了四天的，照旧撑满。
+        let full = MonthCurve(month(fromFirst()))
+        #expect(full.height(of: full.values.max() ?? 0) == 1)
+    }
+
     /// 曲线圆滑但不冲过头：两天之间的控制点都在这两天的数之间，曲线就出不去，不会画出账上没有的数。
     @Test(arguments: 1...12) func theCurveNeverGoesPastTheDays(seed: UInt64) {
         var state = seed &* 0x9E37_79B9_7F4A_7C15

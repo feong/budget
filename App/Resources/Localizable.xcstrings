@@ -19,6 +19,40 @@
         }
       }
     },
+    "day.next": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Next day"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后一天"
+          }
+        }
+      }
+    },
+    "day.previous": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Previous day"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前一天"
+          }
+        }
+      }
+    },
     "hint.next": {
       "extractionState": "manual",
       "localizations": {
@@ -36,6 +70,23 @@
         }
       }
     },
+    "hint.wait": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use up the earlier days first"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先花完前面的，才轮到这天"
+          }
+        }
+      }
+    },
     "board.label": {
       "extractionState": "manual",
       "localizations": {
@@ -49,6 +100,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "今天还剩"
+          }
+        }
+      }
+    },
+    "board.label.tomorrow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Left tomorrow"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "明天还剩"
+          }
+        }
+      }
+    },
+    "board.label.day %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Left on %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@还剩"
           }
         }
       }
@@ -78,40 +163,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld 份，%@"
-          }
-        }
-      }
-    },
-    "board.next": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Use a later day"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "用后面一天的"
-          }
-        }
-      }
-    },
-    "board.back": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Back"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "回前一天"
           }
         }
       }
@@ -732,9 +783,21 @@
       "extractionState": "manual",
       "localizations": {
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%2$@ saved in all, %1$lld portions"
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%2$@ saved in all, %1$lld portion"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%2$@ saved in all, %1$lld portions"
+                }
+              }
+            }
           }
         },
         "zh-Hans": {
@@ -749,9 +812,21 @@
       "extractionState": "manual",
       "localizations": {
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld portions saved in all"
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld portion saved in all"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld portions saved in all"
+                }
+              }
+            }
           }
         },
         "zh-Hans": {
@@ -1000,6 +1075,23 @@
         }
       }
     },
+    "currency.none %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No currency matches “%@”"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有找到「%@」"
+          }
+        }
+      }
+    },
     "currency.clear": {
       "extractionState": "manual",
       "localizations": {
@@ -1023,30 +1115,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Only the symbol changes. Amounts aren't converted, and past days switch too."
+            "value": "Only the symbol changes. Amounts aren’t converted, and past days switch too."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "只换显示的符号，金额不换算，以前的日子也跟着换。"
-          }
-        }
-      }
-    },
-    "settings.footnote": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A new plan starts on the first day you haven't touched. Days you've already used stay as they were."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "新的分法从第一个还没动过的日子起用，动过的日子照旧。"
           }
         }
       }
@@ -1091,7 +1166,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Days you've already used stay the same. This starts %@."
+            "value": "Days you’ve already used stay the same. This starts %@."
           }
         },
         "zh-Hans": {
@@ -2246,7 +2321,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "If money's left today, ask whether to save it"
+            "value": "Asks to save what’s left"
           }
         },
         "zh-Hans": {
@@ -2558,6 +2633,57 @@
         }
       }
     },
+    "tag.deleted %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deleted “%@”"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删掉了「%@」"
+          }
+        }
+      }
+    },
+    "tag.length": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Up to 12 characters"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最多 12 个字"
+          }
+        }
+      }
+    },
+    "tag.rules": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Up to 12 characters, and not one you already have"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最多 12 个字，不和已有的重名"
+          }
+        }
+      }
+    },
     "tag.move %@": {
       "extractionState": "manual",
       "localizations": {
@@ -2615,7 +2741,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pick one after you spend, so you can tell purchases apart. A deleted tag can't be picked any more, but past spending keeps it."
+            "value": "Pick one after you spend, so you can tell purchases apart. A deleted tag can’t be picked any more, but past spending keeps it."
           }
         },
         "zh-Hans": {

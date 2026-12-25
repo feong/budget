@@ -102,6 +102,7 @@ private struct HistoryPage: View {
                         .padding(.bottom, 110)
                         .background { Grip(pages: pages) }
                     }
+                    .modifier(SoftTop())
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pages.height = $0 }
                     .onAppear {
                         self.unfolded = unfolded
@@ -117,7 +118,9 @@ private struct HistoryPage: View {
         }
         .foregroundStyle(skin.palette.ink(scheme))
         .overlay(alignment: .bottom) {
-            RefundNote(skin: skin) {
+            UndoNote(skin: skin, id: "refund") {
+                $0.refunded.map { UndoNote.Words(title: $0.done.title(currency), detail: $0.done.places, ends: $0.ends) }
+            } undo: {
                 withAnimation(Motion.portion) { budget.undoRefund() }
                 done += 1
                 refunded()
@@ -574,79 +577,18 @@ private struct SpendingRow: View {
     }
 }
 
-/// 退款以后底下的一条：退了多少、去了哪里，右边撤销。十秒后收起来。
-private struct RefundNote: View {
-    var skin: any Skin
-    var undo: () -> Void
-
-    @Environment(Budget.self) private var budget
-    @Environment(\.colorScheme) private var scheme
-    /// 到点了再看一次。账没变，画面不会自己重算。
-    @State private var check = 0
-
-    var body: some View {
-        let _ = check
-        // 反过来的颜色：底下的行从它后面滑过去，一眼分得开。
-        let ink = skin.palette.ink(scheme), paper = skin.palette.backdrop(scheme), now = budget.refunded, ends = now?.ends
-        ZStack {
-            if let refund = now?.refund {
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(verbatim: title(refund)).font(.headline)
-                        Text(verbatim: Self.places(refund)).font(.subheadline.weight(.medium)).opacity(0.65)
-                    }
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.8)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("refund-note")
-                    Spacer(minLength: 0)
-                    Button(action: undo) {
-                        Text("picker.undo")
-                            .font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 16)
-                            .frame(height: 38)
-                            .background { Capsule().fill(paper.opacity(0.18)) }
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.steady)
-                    .accessibilityIdentifier("refund-undo")
-                }
-                .padding(.leading, 20)
-                .padding(.trailing, 14)
-                .padding(.vertical, 14)
-                .foregroundStyle(paper)
-                .background {
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .fill(ink)
-                        .shadow(color: .black.opacity(0.18), radius: 16, y: 6)
-                }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 12)
-                .transition(.opacity.combined(with: .move(edge: .bottom)))
-            }
-        }
-        .animation(Motion.portion, value: ends)
-        // 十秒就收起来，旁白不会自己走到这里，念一遍。
-        .onChange(of: ends) {
-            if let refund = now?.refund { AccessibilityNotification.Announcement(title(refund) + String(localized: "refund.join") + Self.places(refund)).post() }
-        }
-        .task(id: ends) {
-            guard let ends else { return }
-            try? await Task.sleep(for: .seconds(max(0, budget.seconds(until: ends)) + 0.05))
-            if !Task.isCancelled { withAnimation(Motion.portion) { check += 1 } }
-        }
+extension Refund {
+    /// 「退了 20 份，¥420」
+    fileprivate func title(_ currency: String) -> String {
+        String(localized: "refund.done \(portions) \(amount.money(currency))")
     }
 
     /// 「还回提前用的 5 份，今天多出 9 份，存下 6 份」，没有的不写。
-    private static func places(_ refund: Refund) -> String {
+    fileprivate var places: String {
         var parts: [String] = []
-        if refund.later > 0 { parts.append(String(localized: "refund.later \(refund.later)")) }
-        if refund.today > 0 { parts.append(String(localized: "refund.today \(refund.today)")) }
-        if refund.saved > 0 { parts.append(String(localized: "refund.saved \(refund.saved)")) }
+        if later > 0 { parts.append(String(localized: "refund.later \(later)")) }
+        if today > 0 { parts.append(String(localized: "refund.today \(today)")) }
+        if saved > 0 { parts.append(String(localized: "refund.saved \(saved)")) }
         return parts.joined(separator: String(localized: "refund.join"))
-    }
-
-    private func title(_ refund: Refund) -> String {
-        String(localized: "refund.done \(refund.portions) \(refund.amount.money(budget.ledger.currency ?? "CNY"))")
     }
 }

@@ -274,6 +274,28 @@ final class StoreTests: XCTestCase {
         expect("9 份，¥1,935")
     }
 
+    /// 点进去看一眼，什么都没改就点「改好了」：什么都不变（12-25）。原来会从明天起另起一段一样的分法，
+    /// 前半个月除不尽的零头都落到今天，今天平白多出几十块。
+    func testSavingWithoutChangingAnythingChangesNothing() {
+        launch()
+        openSettings()
+        for row in ["settings-count", "settings-money"] {
+            app.buttons[row].tap()
+            let save = app.buttons["next"]
+            XCTAssertTrue(save.comesUp())
+            save.tap()
+            XCTAssertTrue(app.buttons[row].comesUp())
+        }
+        app.buttons["settings-close"].tap()
+        XCTAssertTrue(app.buttons["store-close"].comesUp())
+        app.buttons["store-close"].tap()
+        XCTAssertTrue(board.comesUp())
+        for index in 0..<8 { wedge(index).tap() }
+        expect("1 份，¥21")
+        app.buttons["next-day"].tap()
+        expect("9 份，¥189")
+    }
+
     /// 设置最后一行是晚上提醒：默认关着，关着时不显示几点。打开要系统同意发通知，测试里不去点。
     func testTheEveningReminderStartsOff() {
         launch()
@@ -304,6 +326,14 @@ final class StoreTests: XCTestCase {
         row.tap()
         XCTAssertTrue(app.buttons["currency-close"].comesUp())
         XCTAssertTrue(app.buttons["currency-USD"].isSelected)
+        // 搜不到的说一声，不是一片空白。
+        app.textFields["currency-search"].tap()
+        app.textFields["currency-search"].typeText("zzz")
+        XCTAssertEqual(app.staticTexts["currency-none"].label, "没有找到「zzz」")
+        app.buttons["清除"].tap()
+        XCTAssertFalse(app.staticTexts["currency-none"].exists)
+        app.swipeUp(velocity: .slow)
+        app.swipeDown(velocity: .fast)
         let hongKong = app.buttons["currency-HKD"]
         XCTAssertTrue(hongKong.isHittable)
         hongKong.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5))
