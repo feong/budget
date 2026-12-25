@@ -179,7 +179,8 @@ import simd
     // MARK: 照片
 
     /// 一只螃蟹连影子，底下透明：小组件、换样子的卡片用的照片（`SkinStudio`）。正中踩着的地方是原点，`frame` 是取景，一单位画 `size` 点。
-    package func portrait(_ stance: CrabSkin.Stance, asleep: Bool, order: Int, in frame: CGRect, size: Double, scale: Double) -> CGImage? {
+    /// 给了 `night`（天有多黑，0 到 1）就连沙滩一起拍：App 图标用。
+    package func portrait(_ stance: CrabSkin.Stance, asleep: Bool = false, order: Int, in frame: CGRect, size: Double, scale: Double, night: Double? = nil) -> CGImage? {
         var one = Shape(at: SIMD2(Float(-frame.minX), Float(-frame.minY)), size: Float(size), heading: Float(stance.heading)), mounds: [Print] = []
         (one.odd, one.big, one.look) = ((Float(order) + 0.5) / 10, Float(stance.big), Float(stance.look))
         if asleep {
@@ -192,13 +193,13 @@ import simd
             (one.roll, one.up) = (Float(stance.roll), Float(stance.up))
             if let stride = stance.stride { (one.stride, one.going) = (Float(stride), 1) }
         }
-        let shot = Shot(stage: .init(size: frame.size, bare: true), crabs: [one], prints: mounds)
-        return Easel.picture(frame.size, scale: scale, clear: true, kit.device) { draw(shot, to: $0) }
+        let shot = Shot(stage: .still(frame.size, night: night), crabs: [one], prints: mounds)
+        return Easel.picture(frame.size, scale: scale, clear: night == nil, kit.device) { draw(shot, to: $0) }
     }
 
     /// 一片没有螃蟹的沙滩，停在一刻。
     package func field(_ size: CGSize, night: Bool, scale: Double) -> CGImage? {
-        let shot = Shot(stage: .init(size: size, scroll: SIMD2(0, 1200), clear: -4000...9000, time: 7, night: night ? 1 : 0), crabs: [])
+        let shot = Shot(stage: .still(size, night: night ? 1 : 0), crabs: [])
         return Easel.picture(size, scale: scale, kit.device) { draw(shot, to: $0) }
     }
 

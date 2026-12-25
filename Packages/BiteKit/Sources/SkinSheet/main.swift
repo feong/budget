@@ -4,7 +4,7 @@ import BiteSkins
 import Metal
 import SwiftUI
 
-/// 把皮肤导出成图片：`swift run SkinSheet <输出文件夹> [放大几倍] [只要哪几种皮肤…]`；`swift run SkinSheet icon <输出文件夹>` 画 App 图标；
+/// 把皮肤导出成图片：`swift run SkinSheet <输出文件夹> [放大几倍] [只要哪几种皮肤…]`；
 /// `swift run SkinSheet open <输出文件夹> <皮肤> [几份] [从百分之几] [到百分之几]` 画盖子从盖着到打开的十二步；
 /// `swift run SkinSheet lagoon <输出文件夹> [几份] [存了几条] [动几秒]` 画锦鲤那片水，`meadow` 画小羊那片草地，`sky` 画热气球那片天，`snow` 画企鹅那片雪地，`sea` 画水母那片海，`beach` 画螃蟹那片沙滩，`onsen` 画水豚那池温泉，`grove` 画刺猬那地落叶。
 struct Sheet: View {
@@ -92,21 +92,6 @@ struct Opening: View {
     }
 }
 
-/// App 图标：照片的橘子切成 8 瓣、吃掉一瓣，摆在今天画面的底色正中，1024 × 1024（12-19 换掉原来 Pillow 画的平面橘子）。
-/// 深色那版是晚上的样子（底色深，橘子照着月光）。着色那版由 `Design/AppIcon/make_icon.py` 把深色那版转成灰的。
-struct Icon: View {
-    var scheme: ColorScheme
-
-    var body: some View {
-        let skin = Skins.skin(.orange)
-        Board(skin: skin, count: 8, spent: [1], size: 930)
-            .offset(y: 4)
-            .frame(width: 1024, height: 1024)
-            .background(skin.palette.backdrop(scheme))
-            .environment(\.colorScheme, scheme)
-    }
-}
-
 /// 画成图，写成 PNG。
 @MainActor func write(_ view: some View, scale: Double, to url: URL) throws {
     let renderer = ImageRenderer(content: view)
@@ -152,15 +137,6 @@ func save(_ image: CGImage, to url: URL) throws {
 }
 
 var words = CommandLine.arguments.dropFirst()
-// `swift run SkinSheet icon <输出文件夹>`：只画 App 图标的浅色、深色两版。
-if words.first == "icon" {
-    words = words.dropFirst()
-    let folder = URL(fileURLWithPath: words.first ?? "icon", isDirectory: true)
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    try write(Icon(scheme: .light), scale: 1, to: folder.appending(path: "AppIcon.png"))
-    try write(Icon(scheme: .dark), scale: 1, to: folder.appending(path: "AppIcon-Dark.png"))
-    exit(0)
-}
 // `swift run SkinSheet open <输出文件夹> <皮肤> [几份] [从百分之几] [到百分之几]`：盖子打开的十二步，浅色、深色各一张。
 if words.first == "open" {
     words = words.dropFirst()

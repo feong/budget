@@ -10,7 +10,18 @@ struct CanvasView: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private enum Screen { case today, store, settings, history, editMoney, editCount, currency, tags }
+    private enum Screen {
+        case today, store, settings, history
+        /// 设置里点进去的几页。
+        case editMoney, editCount, currency, tags, icon
+
+        var underSettings: Bool {
+            switch self {
+            case .editMoney, .editCount, .currency, .tags, .icon: true
+            case .today, .store, .settings, .history: false
+            }
+        }
+    }
 
     /// 镜头对着今天往后第几天。
     @State private var focus = 0
@@ -64,7 +75,7 @@ struct CanvasView: View {
     @State private var stage = Track()
     /// 这次在换样子页上的拖动不算返回。
     @State private var stageIgnored = false
-    /// 镜头停在哪：今天、存放处、设置、消费历史、改每月能花多少、改分成几份、选货币、标签。
+    /// 镜头停在哪：今天、存放处、设置、消费历史、设置里点进去的几页。
     @State private var screen = Screen.today
     /// 新一天第一次打开时正在播的那一段，见 `beginNewDay`。
     @State private var ceremony: Ceremony?
@@ -103,16 +114,14 @@ struct CanvasView: View {
     @State private var storeSlot: CGRect?
     /// 这次在设置页的拖动先往别的方向走了，不算返回，一直到松手都不管它。
     @State private var swipeIgnored = false
-    /// 镜头在设置（0）和设置里点进去的那一页（1，改每月能花多少、份数或选货币）之间的位置。和进设置一样像镜头往右移。
+    /// 镜头在设置（0）和设置里点进去的那一页（1，改每月能花多少、份数，或者货币、标签、图标）之间的位置。和进设置一样像镜头往右移。
     @State private var deep = Track()
     /// 设置里点进去的是哪一页。滑回设置的路上 `screen` 已经是设置了，这一页还得画着，走完才收掉。
     @State private var editPart: SetupView.Editing.Part?
     /// 设置里「分成几份」那一页正在试的分法。还没点过是 nil，照现在的来。
     @State private var trying: Plan?
-    /// 设置里点进去的是选货币那一页。和 `editPart` 一样，滑回设置走完才收掉。
-    @State private var choosingCurrency = false
-    /// 设置里点进去的是标签那一页。同上。
-    @State private var editingTags = false
+    /// 设置里点进去的是货币、标签、图标里的哪一页。和 `editPart` 一样，滑回设置走完才收掉。
+    @State private var listed: Screen?
     /// 每点进去一次加一，换一页新的，上次没存的不会留下来。
     @State private var editID = 0
     /// 这次在点进去那一页的拖动先往别的方向走了，不算返回。
@@ -217,12 +226,12 @@ struct CanvasView: View {
                             .present(screen == .store, hushed: true) { go(.today) }
                             .zIndex(1)
                     }
-                    // 设置页也一直等在存放处右边，点齿轮或往右拖返回时两页一起走。点进改钱数、改份数、选货币时往左走开，
+                    // 设置页也一直等在存放处右边，点齿轮或往右拖返回时两页一起走。点进里面的一页时往左走开，
                     // 往右拖返回时从左边跟出来。换样子也一样，那时 `stage` 管它。
                     if settingsReady {
                         let fromSettings = screen == .settings
                         SettingsView(skin: skin) { go(.editMoney) } editCount: { go(.editCount) } pickCurrency: { go(.currency) }
-                            pickSkin: { pickSkin() } editTags: { go(.tags) } guide: { replayGuide() } close: { go(.store) }
+                            pickSkin: { pickSkin() } pickIcon: { go(.icon) } editTags: { go(.tags) } guide: { replayGuide() } close: { go(.store) }
                             .equatable()
                             // 点得到的范围和返回手势要放在位移和 present 里面：放在外面时，
                             // 按的是没挪开的整屏，等在画面外的设置页会把存放处（连齿轮）整个挡住。
@@ -244,7 +253,7 @@ struct CanvasView: View {
                                 return (away: CGSize(width: -stage * size.width, height: 0), fade: 1 - stage)
                             })
                             .present(screen == .settings && !picking, hushed: true) { go(.store) }
-                            // 进出存放处靠 `side`，进出改钱数、改份数、选货币靠 `deep`，进出换样子靠 `stage`。
+                            // 进出存放处靠 `side`，进出里面的几页靠 `deep`，进出换样子靠 `stage`。
                             .zIndex(1)
                     }
                     // 消费历史也在存放处右边，进出和设置一模一样。每次打开都是新的一页，滑回去走完就收掉。
@@ -370,12 +379,9 @@ struct CanvasView: View {
                                 .zIndex(1.6)
                         }
                     }
-                    // 选货币也是设置里点进去的一页，进出和上面的一样。点一种就换上，滑回设置。
-                    if choosingCurrency {
-                        CurrencyPicker(skin: skin, selected: budget.ledger.currency ?? CurrencyPicker.regional, note: "currency.note") { code in
-                            withAnimation(Motion.touch) { budget.useCurrency(code) }
-                            go(.settings)
-                        } close: { go(.settings) }
+                    // 货币、标签、图标也是设置里点进去的，进出和上面的一样。
+                    if let listed {
+                        list(listed)
                             .id(editID)
                             .contentShape(Rectangle())
                             .modifier(Dragging(space: .global) { diveBack($0, width: size.width) } ended: { endDive($0) } broken: {
@@ -384,22 +390,7 @@ struct CanvasView: View {
                             })
                             .modifier(Shift(track: deep) { deep in (CGSize(width: (1 - deep) * size.width, height: 0), deep) })
                             .present(diving) { go(.settings) }
-                            .onChange(of: deep.moving) { _, moving in if !moving && deep.end == 0 { choosingCurrency = false } }
-                            .transition(.identity)
-                            .zIndex(1.6)
-                    }
-                    // 标签也是，进出一样。
-                    if editingTags {
-                        TagsView(skin: skin) { go(.settings) }
-                            .id(editID)
-                            .contentShape(Rectangle())
-                            .modifier(Dragging(space: .global) { diveBack($0, width: size.width) } ended: { endDive($0) } broken: {
-                                diveIgnored = false
-                                if deep.held { deep.go(to: 1) }
-                            })
-                            .modifier(Shift(track: deep) { deep in (CGSize(width: (1 - deep) * size.width, height: 0), deep) })
-                            .present(diving) { go(.settings) }
-                            .onChange(of: deep.moving) { _, moving in if !moving && deep.end == 0 { editingTags = false } }
+                            .onChange(of: deep.moving) { _, moving in if !moving && deep.end == 0 { self.listed = nil } }
                             .transition(.identity)
                             .zIndex(1.6)
                     }
@@ -407,7 +398,8 @@ struct CanvasView: View {
                 if let ceremony, ceremony.dropped > 0, !budget.unreadable {
                     // 在罐子后面飞，进罐口时像是掉了进去。
                     strays(ceremony, in: size).zIndex(1.4)
-                    catcher(ceremony).zIndex(3)
+                    // 播完马上拿掉，不跟着别的淡出：还盖着的那 0.3 秒里，点罐子、点今天的都被它接走。
+                    catcher(ceremony).transition(.identity).zIndex(3)
                 }
                 #if DEBUG
                 if DebugLaunch.calm, let wild { WildMarks(place: wild, day: screen == .editCount ? Wild.trial : focusDay) }
@@ -866,7 +858,7 @@ struct CanvasView: View {
             return start.y < center - side / 2 || start.y > center + side / 2
         case .store:
             return true
-        case .settings, .history, .editMoney, .editCount, .currency, .tags:
+        case .settings, .history, .editMoney, .editCount, .currency, .tags, .icon:
             return false
         }
     }
@@ -932,7 +924,7 @@ struct CanvasView: View {
         if (screen == .store && next == .settings) || ((screen == .settings || screen == .history) && next == .store) {
             return turn(to: next)
         }
-        if screen == .settings && (next == .editMoney || next == .editCount || next == .currency || next == .tags) { return dive(to: next) }
+        if screen == .settings && next.underSettings { return dive(to: next) }
         if diving && next == .settings { return surface() }
         goHome?.cancel()
         withAnimation(Motion.camera) { screen = next }
@@ -1018,17 +1010,31 @@ struct CanvasView: View {
 
     // MARK: 设置和点进去的那一页之间
 
-    /// 镜头在设置里点进去的那一页：改钱数、改份数、选货币或标签。
-    private var diving: Bool { screen == .editMoney || screen == .editCount || screen == .currency || screen == .tags }
+    /// 镜头在设置里点进去的那一页。
+    private var diving: Bool { screen.underSettings }
 
-    /// 从设置点进改钱数、改份数、选货币或标签：设置往左走开，那一页从右边进来。每次都是新的一页。
+    /// 货币、标签、图标那几页。货币点一种就换上，滑回设置；图标点了页面不关。
+    @ViewBuilder private func list(_ page: Screen) -> some View {
+        switch page {
+        case .currency:
+            CurrencyPicker(skin: skin, selected: budget.ledger.currency ?? CurrencyPicker.regional, note: "currency.note") { code in
+                withAnimation(Motion.touch) { budget.useCurrency(code) }
+                go(.settings)
+            } close: { go(.settings) }
+        case .tags:
+            TagsView(skin: skin) { go(.settings) }
+        default:
+            IconPicker(skin: skin) { go(.settings) }
+        }
+    }
+
+    /// 从设置点进去：设置往左走开，那一页从右边进来。每次都是新的一页。
     private func dive(to next: Screen) {
         goHome?.cancel()
         editID += 1
         editPart = next == .editMoney ? .money : next == .editCount ? .count : nil
         trying = nil
-        choosingCurrency = next == .currency
-        editingTags = next == .tags
+        listed = editPart == nil ? next : nil
         screen = next
         deep.go(to: 1)
     }
@@ -1927,7 +1933,7 @@ struct CanvasView: View {
     /// 正在改每月能花多少、分成几份：可能有填好还没存的，隔了夜、从外面点进来都不动它。别的几页点了就算，没有没存的。
     private var editing: Bool { screen == .editMoney || screen == .editCount }
 
-    /// 原路退回今天，或者存放处，一次只退一页：换样子、货币、标签先回到打开它的那一页，设置、消费历史回到存放处，再往上。
+    /// 原路退回今天，或者存放处，一次只退一页：换样子、货币、标签、图标先回到打开它的那一页，设置、消费历史回到存放处，再往上。
     private func retreat(to target: Screen) {
         // 已经在退了（隔了夜从通知、小组件点进来：回到前台那一下就开始退）：等眼前这一页走完再接着去那里。
         // 从头再退的话，这一页还没走完就走下一页，两样一起动。

@@ -231,7 +231,8 @@ import simd
     // MARK: 照片
 
     /// 一只水豚连它四周的水纹，底下透明：小组件、换样子的卡片用的照片（`SkinStudio`）。脖子底下的水面是原点，`frame` 是取景，一单位画 `size` 点。
-    package func portrait(_ stance: CapybaraSkin.Stance, asleep: Bool, order: Int, in frame: CGRect, size: Double, scale: Double) -> CGImage? {
+    /// 给了 `night`（天有多黑，0 到 1）就连一池水一起拍：App 图标用。
+    package func portrait(_ stance: CapybaraSkin.Stance, asleep: Bool = false, order: Int, in frame: CGRect, size: Double, scale: Double, night: Double? = nil) -> CGImage? {
         var dice = Dice(state: UInt64(order) &* 77 &+ 5), pose = Capybara.Pose()
         let at = SIMD2(Double(-frame.minX), Double(-frame.minY))
         var one = Capybara(home: .store, at: at, size: size, heading: asleep ? stance.asleep : stance.heading, dice: &dice)
@@ -243,14 +244,14 @@ import simd
         }
         one.hold(pose)
         let shape = one.drawn(at: at, seen: 1, dusk: 0, time: 0)
-        var shot = Shot(stage: .init(size: frame.size, bare: true), capys: [shape], balls: one.fruits(at: at, origin: .zero, seen: 1, dusk: 0, time: 0))
+        var shot = Shot(stage: .still(frame.size, night: night), capys: [shape], balls: one.fruits(at: at, origin: .zero, seen: 1, dusk: 0, time: 0))
         shot.rings = [.init(around: shape.at, half: SIMD2(53, 22) * shape.size, heading: shape.heading, wide: 11 * shape.size, amp: 0.34, beat: Float(order))]
-        return Easel.picture(frame.size, scale: scale, clear: true, kit.device) { draw(shot, to: $0) }
+        return Easel.picture(frame.size, scale: scale, clear: night == nil, kit.device) { draw(shot, to: $0) }
     }
 
     /// 一池没有水豚的水，停在一刻。
     package func field(_ size: CGSize, night: Bool, scale: Double) -> CGImage? {
-        let shot = Shot(stage: .init(size: size, scroll: SIMD2(0, 1200), clear: -4000...9000, time: 7, night: night ? 1 : 0), capys: [])
+        let shot = Shot(stage: .still(size, night: night ? 1 : 0), capys: [])
         return Easel.picture(size, scale: scale, kit.device) { draw(shot, to: $0) }
     }
 

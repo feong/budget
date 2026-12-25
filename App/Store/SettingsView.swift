@@ -2,8 +2,9 @@ import BiteCore
 import BiteSkins
 import SwiftUI
 
-/// 设置：只从存放处的齿轮进来。右上角的问号回到今天，再走一遍新用户的引导（12-24）。六行：每月能花多少（右边写每天约多少）、分成几份、货币、样子、标签（12-23），各改各的；
-/// 最后是晚上提醒，一个开关，开着时旁边能改几点（`Evening`）。
+/// 设置：只从存放处的齿轮进来。右上角的问号回到今天，再走一遍新用户的引导（12-24）。七行：每月能花多少（右边写每天约多少）、分成几份、货币、样子、
+/// 主屏上的图标（12-25）、标签（12-23），各改各的；最后是晚上提醒，一个开关，开着时旁边能改几点（`Evening`）。
+/// 平时一屏放得下，不滚；iPhone SE 上字调大了放不下才滚。
 /// 改分法从第一个还没动过的日子起生效，已经花过的日子不变：从哪天起写在点进去的那一页上，
 /// 原来这里底下也写一遍，挨着的却是晚上提醒，看不出说的是哪一行（12-25 去掉）。
 struct SettingsView: View, Equatable {
@@ -12,6 +13,7 @@ struct SettingsView: View, Equatable {
     var editCount: () -> Void
     var pickCurrency: () -> Void
     var pickSkin: () -> Void
+    var pickIcon: () -> Void
     var editTags: () -> Void
     var guide: () -> Void
     var close: () -> Void
@@ -30,9 +32,6 @@ struct SettingsView: View, Equatable {
     nonisolated static func == (a: SettingsView, b: SettingsView) -> Bool { a.skin.id == b.skin.id }
 
     var body: some View {
-        let ledger = budget.ledger, today = budget.today
-        let start = ledger.nextPlanStart(today: today)
-        let ink = skin.palette.ink(scheme)
         VStack(spacing: 0) {
             HStack {
                 Button(action: close) {
@@ -59,41 +58,54 @@ struct SettingsView: View, Equatable {
             Text("settings.title")
                 .font(.title2.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
-                .padding(.bottom, 28)
+                .padding(.bottom, 16)
 
-            VStack(spacing: 12) {
-                if let plan = ledger.plan(on: start) {
-                    row(title: "settings.money", id: "settings-money", action: editMoney) {
-                        Text("settings.money.value \(plan.spendable.money(plan.currency)) \(plan.dailyAmount(on: start).about(plan.currency))")
-                    }
-                    row(title: "settings.count", id: "settings-count", action: editCount) {
-                        Text("settings.count.value \(plan.portions(on: start)) \(plan.portion(on: start).money(plan.currency))")
-                    }
-                }
-                if let currency = ledger.currency {
-                    row(title: "settings.currency", id: "settings-currency", action: pickCurrency) {
-                        Text(verbatim: "\(CurrencyPicker.name(currency)) · \(CurrencyPicker.symbol(currency))")
-                    }
-                }
-                row(title: "settings.skin", id: "settings-skin", action: pickSkin) {
-                    Text(ledger.skin.name)
-                }
-                // 各个标签挨着写，放不下的省略，字不缩小。
-                row(title: "settings.tags", id: "settings-tags", shrinks: false, action: editTags) {
-                    Text(verbatim: ledger.tagChoices.isEmpty ? "–" : ledger.tagChoices.map(\.title).formatted(.list(type: .and, width: .narrow)))
-                }
-                evening
+            ScrollView {
+                rows.padding(.horizontal, 20).padding(.vertical, 12)
             }
-            .padding(.horizontal, 20)
-            Spacer()
+            .scrollBounceBehavior(.basedOnSize)
+            .modifier(SoftTop())
         }
-        .foregroundStyle(ink)
+        .foregroundStyle(skin.palette.ink(scheme))
         .fontDesign(.rounded)
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .task { await checkNotifications() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in Task { await checkNotifications() } }
         .onChange(of: eveningOn) { budget.planEvening() }
         .onChange(of: eveningMinutes) { budget.planEvening() }
+    }
+
+    private var rows: some View {
+        let ledger = budget.ledger, start = ledger.nextPlanStart(today: budget.today)
+        return VStack(spacing: 12) {
+            if let plan = ledger.plan(on: start) {
+                row(title: "settings.money", id: "settings-money", action: editMoney) {
+                    Text("settings.money.value \(plan.spendable.money(plan.currency)) \(plan.dailyAmount(on: start).about(plan.currency))")
+                }
+                row(title: "settings.count", id: "settings-count", action: editCount) {
+                    Text("settings.count.value \(plan.portions(on: start)) \(plan.portion(on: start).money(plan.currency))")
+                }
+            }
+            if let currency = ledger.currency {
+                row(title: "settings.currency", id: "settings-currency", action: pickCurrency) {
+                    Text(verbatim: "\(CurrencyPicker.name(currency)) · \(CurrencyPicker.symbol(currency))")
+                }
+            }
+            row(title: "settings.skin", id: "settings-skin", action: pickSkin) {
+                Text(ledger.skin.name)
+            }
+            // 图标和样子叫一样的名字，右边摆上它的小图，才不会看成一回事。
+            if AppIcon.changeable {
+                row(title: "settings.icon", id: "settings-icon", icon: AppIcon.shared.current, action: pickIcon) {
+                    Text(SkinChoice.fixed(AppIcon.shared.current).name)
+                }
+            }
+            // 各个标签挨着写，放不下的省略，字不缩小。
+            row(title: "settings.tags", id: "settings-tags", shrinks: false, action: editTags) {
+                Text(verbatim: ledger.tagChoices.isEmpty ? "–" : ledger.tagChoices.map(\.title).formatted(.list(type: .and, width: .narrow)))
+            }
+            evening
+        }
     }
 
     /// 晚上提醒：今天还剩钱时，到点推一条问要不要存下。只有开关和几点。
@@ -167,7 +179,7 @@ struct SettingsView: View, Equatable {
         notificationsDenied = denied
     }
 
-    private func row(title: LocalizedStringKey, id: String, shrinks: Bool = true, action: @escaping () -> Void, @ViewBuilder value: () -> Text) -> some View {
+    private func row(title: LocalizedStringKey, id: String, icon: SkinID? = nil, shrinks: Bool = true, action: @escaping () -> Void, @ViewBuilder value: () -> Text) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -177,6 +189,7 @@ struct SettingsView: View, Equatable {
                         .minimumScaleFactor(shrinks ? 0.75 : 1)
                 }
                 Spacer()
+                if let icon { IconPicture(id: icon, size: 38, ink: skin.palette.ink(scheme)) }
                 Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).opacity(0.35)
             }
             .padding(.horizontal, 18)

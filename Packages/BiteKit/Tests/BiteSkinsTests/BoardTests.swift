@@ -122,6 +122,16 @@ import Testing
         }
     }
 
+    /// 每种皮肤都有一款图标，和设置里挑图标那一页用的小图。加了皮肤要跑一遍 Design/AppIcon/make_icon.py。
+    @Test(arguments: SkinID.allCases) func everySkinHasAnIcon(id: SkinID) {
+        let assets = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../App/Resources/Assets.xcassets").standardized
+        let icon = id == .orange ? "AppIcon" : "AppIcon-\(id.rawValue)"
+        let icons = ["", "-Dark", "-Tinted"].map { "\(icon).appiconset/\(icon)\($0).png" }
+        for file in icons + ["Icons/\(id.rawValue).imageset/\(id.rawValue).jpg"] {
+            #expect(FileManager.default.fileExists(atPath: assets.appending(path: file).path), "\(file)")
+        }
+    }
+
     /// 照片的大小和皮肤里写的对得上。改了摆法、大小，忘了重拍，照片就会被拉长、压扁。
     @Test(arguments: SkinID.allCases, Board.counts) func photosFitTheirPlaces(id: SkinID, count: Int) throws {
         let skin = Skins.skin(id)

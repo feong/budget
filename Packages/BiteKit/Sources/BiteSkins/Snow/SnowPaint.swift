@@ -157,7 +157,8 @@ import simd
     // MARK: 照片
 
     /// 一只企鹅连影子，底下透明：小组件、换样子的卡片用的照片（`SkinStudio`）。脚踩着的地方是原点，`frame` 是取景，一单位画 `size` 点。
-    package func portrait(_ stance: PenguinSkin.Stance, asleep: Bool, order: Int, in frame: CGRect, size: Double, scale: Double) -> CGImage? {
+    /// 给了 `night`（天有多黑，0 到 1）就连雪地一起拍：App 图标用。
+    package func portrait(_ stance: PenguinSkin.Stance, asleep: Bool = false, order: Int, in frame: CGRect, size: Double, scale: Double, night: Double? = nil) -> CGImage? {
         var one = Bird(at: SIMD2(Float(-frame.minX), Float(-frame.minY)), size: Float(size), heading: Float(asleep ? stance.asleep : stance.heading))
         one.odd = Float(order) / 10
         if asleep {
@@ -165,13 +166,13 @@ import simd
         } else {
             (one.look, one.nod, one.roll, one.stride, one.flap) = (Float(stance.look), Float(stance.nod), Float(stance.roll), Float(stance.stride), Float(stance.flap))
         }
-        let shot = Shot(stage: .init(size: frame.size, bare: true), birds: [one])
-        return Easel.picture(frame.size, scale: scale, clear: true, kit.device) { draw(shot, to: $0) }
+        let shot = Shot(stage: .still(frame.size, night: night), birds: [one])
+        return Easel.picture(frame.size, scale: scale, clear: night == nil, kit.device) { draw(shot, to: $0) }
     }
 
     /// 一片没有企鹅的雪地，停在一刻。
     package func field(_ size: CGSize, night: Bool, scale: Double) -> CGImage? {
-        let shot = Shot(stage: .init(size: size, scroll: SIMD2(0, 1200), clear: -4000...9000, time: 7, night: night ? 1 : 0), birds: [])
+        let shot = Shot(stage: .still(size, night: night ? 1 : 0), birds: [])
         return Easel.picture(size, scale: scale, kit.device) { draw(shot, to: $0) }
     }
 

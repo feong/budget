@@ -178,6 +178,17 @@ final class SettleTests: XCTestCase {
         XCTAssertEqual(app.staticTexts["saved-month"].label, "1月存下 ¥0", "新罐子是空的，31 日的没有落进来")
     }
 
+    /// 一播完马上点露出的罐子，点得中：盖在最上面「点哪都是跳过」的那层已经拿掉了，不会还在淡出。
+    func testTheJarCanBeTappedAsSoonAsTheDayHasOpened() {
+        launch(seed: true, unsettled: 1)
+        XCTAssertTrue(settlement.waitForExistence(timeout: 10))
+        let screen = app.windows.firstMatch.frame.size
+        let jar = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: screen.width / 2, dy: screen.height * 0.965))
+        while settlement.exists {}
+        jar.tap()
+        XCTAssertTrue(app.buttons["settings"].comesUp(), "进了存放处")
+    }
+
     /// 1 号没打开、2 号才打开：先换罐子，1 号剩下的落进 1 月的新罐子。
     func testSkippingTheFirstStillStartsANewJar() {
         launch(now: "2027-01-02T09:00:00+08:00", seed: true, unsettled: 2)

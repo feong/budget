@@ -2,6 +2,7 @@ import BiteCore
 import BiteSkins
 import CoreGraphics
 import Foundation
+import Metal
 import SwiftUI
 
 /// 要拍的一个文件：叫什么，里面从左到右每一格怎么拍。名字和取景都从皮肤里来，这里只管布景。
@@ -15,6 +16,16 @@ private extension Skin {
     func holder(count: Int, scheme: ColorScheme) -> Photo { back(count: count, scheme: scheme)! }
 }
 
+/// App 里画水、草地、天、雪地、海、沙滩、温泉、落叶地的那几套，不会动的地方用的照片和图标都拿它们画。标本还没拍过时没有。
+@MainActor struct Painters {
+    let water: LagoonPaint?, grass: MeadowPaint?, sky: SkyPaint?, snow: SnowPaint?, sea: SeaPaint?, sand: BeachPaint?, spring: OnsenPaint?, leaves: GrovePaint?
+
+    init(_ device: MTLDevice) async {
+        (water, grass, sky, snow) = (await LagoonPaint.make(device), await MeadowPaint.make(device), await SkyPaint.make(device), await SnowPaint.make(device))
+        (sea, sand, spring, leaves) = (await SeaPaint.make(device), await BeachPaint.make(device), await OnsenPaint.make(device), await GrovePaint.make(device))
+    }
+}
+
 /// 全部要拍的照片。
 @MainActor final class Assignments {
     private let stage: Stage
@@ -25,20 +36,10 @@ private extension Skin {
     /// 上一个拍好的空橘子（空石榴），同一种份数的每一瓣（每一格）都拿它当底。
     private var empty: (file: String, film: Negative)?
     private var desks: [Float: Float] = [:]
-    /// App 里画水、草地、天、雪地、海、沙滩、温泉、落叶地的那几套，不会动的地方用的拿它们画。标本还没拍过时没有。
-    private let water: LagoonPaint?, grass: MeadowPaint?, sky: SkyPaint?, snow: SnowPaint?, deep: SeaPaint?, sand: BeachPaint?, spring: OnsenPaint?, leaves: GrovePaint?
+    private let paint: Painters
 
-    init(stage: Stage, care: Double, water: LagoonPaint?, grass: MeadowPaint?, sky: SkyPaint?, snow: SnowPaint?, deep: SeaPaint?, sand: BeachPaint?, spring: OnsenPaint?, leaves: GrovePaint?) {
-        self.stage = stage
-        self.care = care
-        self.water = water
-        self.grass = grass
-        self.sky = sky
-        self.snow = snow
-        self.deep = deep
-        self.sand = sand
-        self.spring = spring
-        self.leaves = leaves
+    init(stage: Stage, care: Double, paint: Painters) {
+        (self.stage, self.care, self.paint) = (stage, care, paint)
     }
 
     var all: [Assignment] { orange + blueberry + strawberry + pomegranate + sheep + cash + flower + koi + chocolate + balloon + penguin + jellyfish + crab + capybara + hedgehog + jar + safe }
@@ -305,7 +306,7 @@ private extension Skin {
         func one(_ index: Int, _ photo: Photo, _ scheme: ColorScheme, cloud: Bool = false, size: Double, scale: Double) -> () throws -> Print {
             { [self] in
                 let frame = photo.frame.offsetBy(dx: -photo.subject.midX, dy: -photo.subject.midY)
-                guard let picture = sky?.portrait(BalloonSkin.stances[index], night: scheme == .dark, cloud: cloud, in: frame, size: size, scale: scale) else { throw Trouble("热气球画不出来") }
+                guard let picture = paint.sky?.portrait(BalloonSkin.stances[index], night: scheme == .dark, cloud: cloud, in: frame, size: size, scale: scale) else { throw Trouble("热气球画不出来") }
                 return try Print(picture)
             }
         }
@@ -321,7 +322,7 @@ private extension Skin {
                 Assignment(file: token.file, cells: (0..<token.count).map { one($0, Photo(token, of: square, frame: square), scheme, size: 1.10 * 100 / TokenView.margin / 3.19, scale: 1.84) }),
             ] + [skin.scene(scheme)].compactMap { $0 }.map { photo in
                 Assignment(file: photo.cell.file, cells: [{ [self] in
-                    guard let picture = sky?.sky(photo.frame.size, night: scheme == .dark, scale: 1.5) else { throw Trouble("天画不出来") }
+                    guard let picture = paint.sky?.sky(photo.frame.size, night: scheme == .dark, scale: 1.5) else { throw Trouble("天画不出来") }
                     return try Print(picture)
                 }])
             }
@@ -363,27 +364,27 @@ private extension Skin {
     }
 
     private var penguin: [Assignment] {
-        ground(PenguinSkin(), waist: PenguinSkin.waist, shot: PenguinSkin.shot, long: 80) { [snow] in
-            snow?.portrait(PenguinSkin.stances[$0], asleep: $1, order: $0, in: $2, size: $3, scale: $4)
-        } field: { [snow] in snow?.field($0, night: $1, scale: $2) }
+        ground(PenguinSkin(), waist: PenguinSkin.waist, shot: PenguinSkin.shot, long: 80) { [paint] in
+            paint.snow?.portrait(PenguinSkin.stances[$0], asleep: $1, order: $0, in: $2, size: $3, scale: $4)
+        } field: { [paint] in paint.snow?.field($0, night: $1, scale: $2) }
     }
 
     private var crab: [Assignment] {
-        ground(CrabSkin(), waist: CrabSkin.waist, shot: CrabSkin.shot, long: 108) { [sand] in
-            sand?.portrait(CrabSkin.stances[$0], asleep: $1, order: $0, in: $2, size: $3, scale: $4)
-        } field: { [sand] in sand?.field($0, night: $1, scale: $2) }
+        ground(CrabSkin(), waist: CrabSkin.waist, shot: CrabSkin.shot, long: 108) { [paint] in
+            paint.sand?.portrait(CrabSkin.stances[$0], asleep: $1, order: $0, in: $2, size: $3, scale: $4)
+        } field: { [paint] in paint.sand?.field($0, night: $1, scale: $2) }
     }
 
     private var capybara: [Assignment] {
-        ground(CapybaraSkin(), waist: CapybaraSkin.waist, shot: CapybaraSkin.shot, long: 98) { [spring] in
-            spring?.portrait(CapybaraSkin.stances[$0], asleep: $1, order: $0, in: $2, size: $3, scale: $4)
-        } field: { [spring] in spring?.field($0, night: $1, scale: $2) }
+        ground(CapybaraSkin(), waist: CapybaraSkin.waist, shot: CapybaraSkin.shot, long: 98) { [paint] in
+            paint.spring?.portrait(CapybaraSkin.stances[$0], asleep: $1, order: $0, in: $2, size: $3, scale: $4)
+        } field: { [paint] in paint.spring?.field($0, night: $1, scale: $2) }
     }
 
     private var hedgehog: [Assignment] {
-        ground(HedgehogSkin(), waist: HedgehogSkin.waist, shot: HedgehogSkin.shot, long: 86) { [leaves] in
-            leaves?.portrait(HedgehogSkin.stances[$0], asleep: $1, order: $0, in: $2, size: $3, scale: $4)
-        } field: { [leaves] in leaves?.field($0, night: $1, scale: $2) }
+        ground(HedgehogSkin(), waist: HedgehogSkin.waist, shot: HedgehogSkin.shot, long: 86) { [paint] in
+            paint.leaves?.portrait(HedgehogSkin.stances[$0], asleep: $1, order: $0, in: $2, size: $3, scale: $4)
+        } field: { [paint] in paint.leaves?.field($0, night: $1, scale: $2) }
     }
 
     // MARK: 水母
@@ -395,7 +396,7 @@ private extension Skin {
         func one(_ index: Int, _ photo: Photo, _ scheme: ColorScheme, asleep: Bool = false, size: Double, scale: Double) -> () throws -> Print {
             { [self] in
                 let frame = photo.frame.offsetBy(dx: -photo.subject.midX, dy: -photo.subject.midY + Double(JellyfishSkin.mouth / JellyfishSkin.radius) * size)
-                guard let picture = deep?.portrait(JellyfishSkin.stances[index], night: scheme == .dark, asleep: asleep, order: index, in: frame, size: size, scale: scale) else { throw Trouble("水母画不出来") }
+                guard let picture = paint.sea?.portrait(JellyfishSkin.stances[index], night: scheme == .dark, asleep: asleep, order: index, in: frame, size: size, scale: scale) else { throw Trouble("水母画不出来") }
                 return try Print(picture)
             }
         }
@@ -411,7 +412,7 @@ private extension Skin {
                 Assignment(file: token.file, cells: (0..<token.count).map { one($0, Photo(token, of: square, frame: square), scheme, size: 1.10 * 100 / TokenView.margin / 3.5, scale: 1.84) }),
             ] + [skin.scene(scheme)].compactMap { $0 }.map { photo in
                 Assignment(file: photo.cell.file, cells: [{ [self] in
-                    guard let picture = deep?.sea(photo.frame.size, night: scheme == .dark, scale: 1.5) else { throw Trouble("海画不出来") }
+                    guard let picture = paint.sea?.sea(photo.frame.size, night: scheme == .dark, scale: 1.5) else { throw Trouble("海画不出来") }
                     return try Print(picture)
                 }])
             }
@@ -426,7 +427,7 @@ private extension Skin {
         func scene(_ scheme: ColorScheme) -> Assignment? {
             guard let photo = skin.scene(scheme) else { return nil }
             return Assignment(file: photo.cell.file, cells: [{ [self] in
-                guard let picture = grass?.lawn(photo.frame.size, plain: SheepSkin.plain, night: scheme == .dark ? 1 : 0, scale: 1.5) else { throw Trouble("草地画不出来") }
+                guard let picture = paint.grass?.lawn(photo.frame.size, plain: SheepSkin.plain, night: scheme == .dark ? 1 : 0, scale: 1.5) else { throw Trouble("草地画不出来") }
                 return try Print(picture)
             }])
         }
@@ -435,7 +436,7 @@ private extension Skin {
             { [self] in
                 let frame = photo.frame.offsetBy(dx: -photo.subject.midX, dy: -photo.subject.midY)
                 let stance = SheepSkin.stances[index % SheepSkin.stances.count]
-                guard let picture = grass?.portrait(stance, asleep: asleep, order: index, in: frame, size: size, scale: scale)
+                guard let picture = paint.grass?.portrait(stance, asleep: asleep, order: index, in: frame, size: size, scale: scale)
                 else { throw Trouble("羊画不出来") }
                 return try Print(picture)
             }
@@ -660,7 +661,7 @@ private extension Skin {
                 lagoon.fill(.init(pages: [], stored: 0))
                 lagoon.night = scheme == .dark ? 1 : 0
                 for frame in 0...600 { lagoon.advance(to: Double(frame) / 60) }
-                guard let picture = water?.picture(lagoon.shot, scale: 1.5) else { throw Trouble("水画不出来") }
+                guard let picture = paint.water?.picture(lagoon.shot, scale: 1.5) else { throw Trouble("水画不出来") }
                 return try Print(picture)
             }])
         }

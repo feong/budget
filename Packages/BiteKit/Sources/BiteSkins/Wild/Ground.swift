@@ -61,6 +61,12 @@ enum Ground {
         var night = 0.0
         /// 照片：只要动物和影子，不画地，底下透明。
         var bare = false
+
+        /// 停在一刻的照片：`night` 是天有多黑（0 到 1），不给就不要地。没有字，整片都平一点。
+        static func still(_ size: CGSize, night: Double?) -> Stage {
+            guard let night else { return Stage(size: size, bare: true) }
+            return Stage(size: size, scroll: SIMD2(0, 1200), clear: -4000...9000, time: 7, night: night)
+        }
     }
 
     /// 地上的一个印子：正中在屏幕上哪里，前后左右各多宽，点；朝哪边，前头、后头各多深，是不是滑出来的一条里的一截。

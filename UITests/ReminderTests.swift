@@ -90,8 +90,10 @@ final class ReminderTests: XCTestCase {
             if !more.isEmpty, allow.waitForExistence(timeout: 3) { allow.tap() }
             XCTAssertTrue(board.waitForExistence(timeout: 10))
         }
-        /// 从顶上拉下通知中心，看那条在不在，再收回去。
+        /// 从顶上拉下通知中心，看那条在不在，再收回去。先回桌面：头一回问过能不能发通知，马上从 App 里往下拉，拉不开。
         func listed() -> Bool {
+            XCUIDevice.shared.press(.home)
+            Thread.sleep(forTimeInterval: 1)
             springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0))
                 .press(forDuration: 0.05, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.8)))
             Thread.sleep(forTimeInterval: 1.5)

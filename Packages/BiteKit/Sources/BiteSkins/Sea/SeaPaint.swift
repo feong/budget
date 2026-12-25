@@ -158,15 +158,15 @@ import simd
     // MARK: 照片
 
     /// 一只水母，底下透明：小组件、换样子的卡片用的照片（`SkinStudio`）。伞口正中是原点，`frame` 是取景，`size` 是伞的半径。
-    /// `night` 是夜里亮着的，光晕不出取景的边；`asleep` 是还没轮到、没亮的。
-    package func portrait(_ stance: JellyfishSkin.Stance, night: Bool, asleep: Bool, order: Int, in frame: CGRect, size: Double, scale: Double) -> CGImage? {
+    /// `night` 是夜里亮着的，光晕不出取景的边；`asleep` 是还没轮到、没亮的。`whole` 是连海水一起拍：App 图标用。
+    package func portrait(_ stance: JellyfishSkin.Stance, night: Bool, asleep: Bool = false, order: Int, in frame: CGRect, size: Double, scale: Double, whole: Bool = false) -> CGImage? {
         var one = Bell(at: SIMD2(Float(-frame.minX), Float(-frame.minY)), size: Float(size), turn: Float(stance.turn), look: Int32(stance.look),
                        tail: Jelly.hanging(turn: stance.turn, bend: stance.bend, size: size, share: JellyfishSkin.trail))
         (one.pulse, one.lit, one.odd) = (asleep ? 0.1 : Float(stance.pulse), asleep ? 0 : 1, Float(order) * 0.11 + 0.04)
         let up = SIMD2(sin(stance.turn), -cos(stance.turn)) * 0.25 * size
         let room = min(up.x - frame.minX, frame.maxX - up.x, up.y - frame.minY) / size
-        let shot = Shot(size: frame.size, scroll: .zero, time: 0.6 * Double(order), night: night ? 1 : 0, fleet: [one], tall: 900, bare: max(room, 0.01))
-        return Easel.picture(shot.size, scale: scale, clear: true, kit.device) { draw(shot, to: $0) }
+        let shot = Shot(size: frame.size, scroll: .zero, time: 0.6 * Double(order), night: night ? 1 : 0, fleet: [one], tall: whole ? frame.height * 1.1 : 900, bare: whole ? nil : max(room, 0.01))
+        return Easel.picture(shot.size, scale: scale, clear: !whole, kit.device) { draw(shot, to: $0) }
     }
 
     /// 一片没有水母的海，停在一刻。

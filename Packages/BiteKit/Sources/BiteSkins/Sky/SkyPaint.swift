@@ -173,15 +173,15 @@ import simd
     // MARK: 照片
 
     /// 一只球，底下透明：小组件、换样子的卡片用的照片（`SkinStudio`）。连吊篮的正中是原点，`frame` 是取景，`size` 是球伞的半径。
-    /// `night` 是夜里亮着的，光晕不出取景的边；`cloud` 是还没轮到、埋在云里的。
-    package func portrait(_ stance: (look: Int, yaw: Double, sway: Double), night: Bool, cloud: Bool, in frame: CGRect, size: Double, scale: Double) -> CGImage? {
+    /// `night` 是夜里亮着的，光晕不出取景的边；`cloud` 是还没轮到、埋在云里的。`whole` 是连天一起拍：App 图标用。
+    package func portrait(_ stance: (look: Int, yaw: Double, sway: Double), night: Bool, cloud: Bool = false, in frame: CGRect, size: Double, scale: Double, whole: Bool = false) -> CGImage? {
         var one = Basket(at: SIMD2(Float(-frame.minX), Float(-frame.minY - 0.595 * size)), size: Float(size), sway: Float(stance.sway), yaw: Float(stance.yaw), look: Int32(stance.look))
         one.tilt = 0.10
         one.odd = Float(stance.look) / Float(Livery.count)
         (one.cloud, one.lit) = cloud ? (1, 0) : (0, 1)
         let room = min(-frame.minX / size, 0.86 * (-frame.minY / size - 0.595)) - 0.95
-        let shot = Shot(size: frame.size, scroll: .zero, time: 0, night: night ? 1 : 0, fleet: [one], tall: 900, bare: max(room, 0.01))
-        return Easel.picture(shot.size, scale: scale, clear: true, kit.device) { draw(shot, to: $0) }
+        let shot = Shot(size: frame.size, scroll: .zero, time: whole ? 12 : 0, night: night ? 1 : 0, fleet: [one], tall: whole ? frame.height * 1.12 : 900, bare: whole ? nil : max(room, 0.01))
+        return Easel.picture(shot.size, scale: scale, clear: !whole, kit.device) { draw(shot, to: $0) }
     }
 
     /// 一片没有球的天，停在一刻。

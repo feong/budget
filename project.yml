@@ -63,8 +63,10 @@ targets:
         CODE_SIGN_ENTITLEMENTS: App/App.entitlements
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
         ENABLE_PREVIEWS: YES
-        # 图标由 Design/AppIcon/make_icon.py 生成：浅色、深色、着色三版。
+        # 图标由 Design/AppIcon/make_icon.py 生成：每种皮肤一款，各有浅色、深色、着色三版。
+        # AppIcon 是默认那款，别的（AppIcon-koi……）全部带上，在设置里换。
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
   # 桌面小组件。和 App 读写同一个账本（App Group 里的 ledger.json）。
   LeaveABiteWidgets:
     type: app-extension

@@ -185,7 +185,8 @@ import simd
     // MARK: 不会动的地方用的照片
 
     /// 小组件、换样子的卡片用的一只羊，连影子，底下透明。`frame` 是取景，身子正中是原点；一单位画 `size` 点，1 点拍 `scale` 个像素。
-    package func portrait(_ stance: SheepSkin.Stance, asleep: Bool = false, order: Int, in frame: CGRect, size: Double, scale: Double) -> CGImage? {
+    /// 给了 `night`（天有多黑，0 到 1）就连草地一起拍：App 图标用。
+    package func portrait(_ stance: SheepSkin.Stance, asleep: Bool = false, order: Int, in frame: CGRect, size: Double, scale: Double, night: Double? = nil) -> CGImage? {
         var dice = Dice(state: UInt64(order) + 7)
         var ewe = Ewe(home: .store, tag: nil, size: size, at: .zero, heading: stance.heading, dice: &dice)
         // 走着的先走几步，腿才迈开。
@@ -194,9 +195,9 @@ import simd
         ewe.at = .zero
         let at = -SIMD2(Double(frame.minX), Double(frame.minY)) - ewe.middle
         // 每只脚底下的草各不一样。
-        let shot = Shot(size: frame.size, scroll: SIMD2(97, 61) * Double(order), words: .zero, clear: .zero, dusk: .zero, turned: 0, first: 0, time: 0, night: 0,
-                        clump: false, sheep: [ewe.drawn(at: at, seen: 1, time: 0)], rings: [], bare: true)
-        return Easel.picture(shot.size, scale: scale, clear: true, kit.device) { draw(shot, to: $0) }
+        let shot = Shot(size: frame.size, scroll: SIMD2(97, 61) * Double(order), words: .zero, clear: .zero, dusk: .zero, turned: 0, first: 0, time: 0, night: night ?? 0,
+                        clump: false, sheep: [ewe.drawn(at: at, seen: 1, time: 0)], rings: [], bare: night == nil)
+        return Easel.picture(shot.size, scale: scale, clear: night == nil, kit.device) { draw(shot, to: $0) }
     }
 
     /// 一片没有羊的草地，停在一刻。`plain` 这几块不开花，按整张的几成算。

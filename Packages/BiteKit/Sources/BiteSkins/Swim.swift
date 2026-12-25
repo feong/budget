@@ -12,6 +12,10 @@ package struct Swim: Hashable, Sendable {
     /// 顺着身子往前走 1 点，朝向转过多少（弧度）。正的往右拐。
     package var curve: Double
 
+    package init(center: CGPoint, heading: Double, length: CGFloat, curve: Double) {
+        (self.center, self.heading, self.length, self.curve) = (center, heading, length, curve)
+    }
+
     /// 顺着身子的弧从正中往前走 `along` 点到了哪里。负的是往尾巴那边。
     func point(_ along: Double) -> CGPoint {
         guard abs(curve) > 1e-6 else { return CGPoint(x: center.x + cos(heading) * along, y: center.y + sin(heading) * along) }

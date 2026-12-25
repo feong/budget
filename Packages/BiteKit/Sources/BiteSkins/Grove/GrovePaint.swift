@@ -215,7 +215,8 @@ import simd
     // MARK: 照片
 
     /// 一只刺猬连影子，底下透明：小组件、换样子的卡片用的照片（`SkinStudio`）。肚子底下的地是原点，`frame` 是取景，一单位画 `size` 点。
-    package func portrait(_ stance: HedgehogSkin.Stance, asleep: Bool, order: Int, in frame: CGRect, size: Double, scale: Double) -> CGImage? {
+    /// 给了 `night`（天有多黑，0 到 1）就连落叶地一起拍：App 图标用。
+    package func portrait(_ stance: HedgehogSkin.Stance, asleep: Bool = false, order: Int, in frame: CGRect, size: Double, scale: Double, night: Double? = nil) -> CGImage? {
         var dice = Dice(state: UInt64(order) &* 77 &+ 5), pose = Hedgehog.Pose()
         let at = SIMD2(Double(-frame.minX), Double(-frame.minY))
         var one = Hedgehog(home: .store, at: at, size: size, heading: asleep ? stance.asleep : stance.heading, dice: &dice)
@@ -230,8 +231,8 @@ import simd
         var shape = one.drawn(at: at, seen: 1, dusk: 0, time: 0)
         if !asleep, let stride = stance.stride { (shape.stride, shape.going) = (Float(stride), 1) }
         let quilt = asleep ? Grove.quilt(one).map { $0.drawn(at: $0.at, seen: 1, dusk: 0) } : []
-        let shot = Shot(stage: .init(size: frame.size, bare: true), hogs: [shape], leaves: quilt.sorted { $0.at.y < $1.at.y })
-        return Easel.picture(frame.size, scale: scale, clear: true, kit.device) { draw(shot, to: $0) }
+        let shot = Shot(stage: .still(frame.size, night: night), hogs: [shape], leaves: quilt.sorted { $0.at.y < $1.at.y })
+        return Easel.picture(frame.size, scale: scale, clear: night == nil, kit.device) { draw(shot, to: $0) }
     }
 
     /// 一地没有刺猬的落叶，停在一刻。整片都像字底下那样压平一点：垫在小东西、小字底下，太花就看不清了。

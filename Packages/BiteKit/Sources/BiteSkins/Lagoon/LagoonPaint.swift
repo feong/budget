@@ -184,6 +184,19 @@ import simd
         Easel.picture(shot.size, scale: scale, kit.device) { draw(shot, to: $0) }
     }
 
+    /// 几条鱼摆好了的一片水，停在一刻：App 图标用（`SkinStudio`）。`coat` 是第几种花纹。
+    package func portrait(_ school: [(swim: Swim, coat: Int)], in size: CGSize, night: Bool, scale: Double) -> CGImage? {
+        let fish = school.map { one in
+            // 从嘴尖到尾巴尖，顺着身子的弧。
+            let spine = (0..<Fish.nodes).map { node in
+                let at = one.swim.point((0.5 - Double(node) / Double(Fish.nodes - 1)) * one.swim.length)
+                return SIMD2(Double(at.x), Double(at.y))
+            }
+            return Fish(spine: spine, unit: Double(one.swim.length) / 100, deep: 0, seen: 1, coat: one.coat, arms: SIMD2(0.95, 0.80))
+        }
+        return picture(Shot(size: size, scroll: .zero, time: 9.4, night: night ? 1 : 0, fish: fish, rings: []), scale: scale)
+    }
+
     // MARK: 跟着画面大小走的几张
 
     private struct Sheets {
