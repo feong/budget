@@ -1,5 +1,5 @@
 #!/bin/bash
-# 构建 Leave a Bite 并安装到已连接的 iPhone。装的是开了优化的 Release 版，和 Debug 版共用同一个账本。
+# 构建小预算（Leave a Bite）并安装到已连接的 iPhone。装的是开了优化的 Release 版，和 Debug 版共用同一个账本。
 # 用法：
 #   scripts/install-device.sh              # 装到当前唯一一台已连接的 iPhone，并启动
 #   scripts/install-device.sh <UDID>       # 指定设备
@@ -137,7 +137,7 @@ xcrun devicectl device install app --device "$DEVICE" "$APP"
 if [ "$LAUNCH" -eq 1 ]; then
   echo "启动…"
   if ! xcrun devicectl device process launch --device "$DEVICE" com.feong.leaveabite; then
-    echo "已经装上了，但没能启动。如果手机锁屏，解锁后再打开 Leave a Bite。" >&2
+    echo "已经装上了，但没能启动。如果手机锁屏，解锁后再打开小预算。" >&2
     exit 0
   fi
 fi

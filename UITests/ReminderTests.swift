@@ -32,7 +32,7 @@ final class ReminderTests: XCTestCase {
     private func reminder() -> XCUICoordinate {
         let banner = springboard.descendants(matching: .any)["NotificationShortLookView"].firstMatch, started = Date()
         while !banner.exists, Date().timeIntervalSince(started) < 30 {}
-        XCTAssertTrue(banner.exists, "通知没来，是不是这台模拟器不让留一口发通知")
+        XCTAssertTrue(banner.exists, "通知没来，是不是这台模拟器不让小预算发通知")
         return banner.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     }
 

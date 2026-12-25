@@ -2,7 +2,7 @@ import XCTest
 
 /// 桌面上的小组件：点板子花一份，点角上的按钮放回，点别的地方打开今天；App 回到前台时读到小组件记下的账。
 /// 小组件只读得到 App Group 里那本真的账，所以这里从示例数据开始，会清掉这台模拟器上原来记的账。
-/// 桌面上还没有留一口的小号小组件时先加一个，加上的留在桌面上。系统界面的字按简体中文找。
+/// 桌面上还没有小预算的小号小组件时先加一个，加上的留在桌面上。系统界面的字按简体中文找。
 @MainActor
 final class WidgetTests: XCTestCase {
     private let app = XCUIApplication()
@@ -22,9 +22,9 @@ final class WidgetTests: XCTestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [match], timeout: 6), .completed, "\(element.value ?? "") \(message)", line: line)
     }
 
-    /// 桌面上留一口的小号小组件（方的；中号是扁的）。桌面有好几页，它可能不在眼前这一页。
+    /// 桌面上小预算的小号小组件（方的；中号是扁的）。桌面有好几页，它可能不在眼前这一页。
     private func smallWidget() -> XCUIElement? {
-        let widgets = springboard.icons.matching(NSPredicate(format: "identifier == '留一口' AND value BEGINSWITH '小组件'"))
+        let widgets = springboard.icons.matching(NSPredicate(format: "identifier == '小预算' AND value BEGINSWITH '小组件'"))
         for index in 0..<widgets.count {
             let widget = widgets.element(boundBy: index)
             if widget.frame.width < widget.frame.height { return widget }
@@ -44,14 +44,14 @@ final class WidgetTests: XCTestCase {
         element.tap()
     }
 
-    /// 按住桌面的空处进编辑，从小组件库里加一个留一口的小号的（库里先给看的就是小号）。
+    /// 按住桌面的空处进编辑，从小组件库里加一个小预算的小号的（库里先给看的就是小号）。
     private func addSmallWidget() {
         springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)).press(forDuration: 1.6)
         // 按到了图标上是那个图标的菜单。
         if springboard.buttons["编辑主屏幕"].exists { springboard.buttons["编辑主屏幕"].tap() }
         tap(springboard.buttons["编辑"])
         tap(springboard.buttons["添加小组件"])
-        tap(springboard.cells["留一口"])
+        tap(springboard.cells["小预算"])
         // 库里那一页底下的按钮，字前面有个空格。
         tap(springboard.buttons[" 添加小组件"])
         tap(springboard.buttons["完成"])
