@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 
 /// App 图标，每种皮肤一款，橘子的是默认那款。由 `Design/AppIcon/make_icon.py` 调用，它再转成着色版、摆进 Assets.xcassets。
 ///
-/// 和 App 里是同一样东西：一份份的几种，都少了右上角那一份（钞票插在皮夹里，少一张看不出来，就画满的）；整块屏幕会动的几种，是镜头凑近了拍 App 里的那片地方。
+/// 和 App 里是同一样东西：一份份的几种，都少了右上角那一份；钞票是整个皮夹铺满图标，插着三张；整块屏幕会动的几种，是镜头凑近了拍 App 里的那片地方。
 /// 主屏上只有手指头大，所以一款只有一样东西，占满整块。
 @MainActor final class Icons {
     /// 一款画三张：白天、夜里，还有一张只有东西、底下全黑的，转成着色版用。
@@ -41,7 +41,7 @@ import UniformTypeIdentifiers
         case .pomegranate:
             return board(id, 6, gone: 0, size: 1060, down: -18, over: 0xF6DEDD, light)
         case .cash:
-            return board(id, 4, gone: nil, size: 1150, over: 0xDCEBE0, light)
+            return try cash(light)
         case .chocolate:
             return try chocolate(light)
         case .strawberry:
@@ -80,7 +80,7 @@ import UniformTypeIdentifiers
     // MARK: 一份份的
 
     /// App 里那块板子，拿走第 `gone` 份，摆在今天画面的底色上。`over` 是白天另换的底色：东西边上是白的那几款，底色深一点才看得清。
-    private func board(_ id: SkinID, _ count: Int, gone: Int?, size: CGFloat, down: CGFloat = 0, over color: UInt32? = nil, _ light: Light) -> CGImage? {
+    private func board(_ id: SkinID, _ count: Int, gone: Int, size: CGFloat, down: CGFloat = 0, over color: UInt32? = nil, _ light: Light) -> CGImage? {
         let skin = Skins.skin(id), scheme: ColorScheme = light == .day ? .light : .dark
         let tone = color.map { Color(red: Double($0 >> 16 & 255) / 255, green: Double($0 >> 8 & 255) / 255, blue: Double($0 & 255) / 255) }
         return render(ZStack {
@@ -89,7 +89,7 @@ import UniformTypeIdentifiers
             case .night: skin.palette.backdrop(.dark)
             case .alone: Color.black
             }
-            Board(skin: skin, count: count, spent: gone.map { [$0] } ?? [], size: size).offset(y: down)
+            Board(skin: skin, count: count, spent: [gone], size: size).offset(y: down)
         }.environment(\.colorScheme, scheme))
     }
 
@@ -108,6 +108,36 @@ import UniformTypeIdentifiers
             Color.black
             Image(decorative: foil, scale: 1).resizable().colorMultiply(shade)
             Image(decorative: bar, scale: 1).resizable()
+        })
+    }
+
+    /// 铺满整块图标的皮夹：四边的皮一直铺到画外，皮边和线照着图标的圆角拐弯。里面插着三张钞票，和 App 里一样左右错开，越往后越暗一点，小了也分得清是三张。
+    private func cash(_ light: Light) throws -> CGImage? {
+        // 图标边长合 268 点，和 App 里皮夹一样宽；口袋高 120 点；桌面裁掉的圆角半径是边长的 0.2237 倍。
+        let room = 268.0, pocket = 120.0, dot = Self.side / room
+        var shot = Shot()
+        (shot.a, shot.b, shot.g) = (Float(room / 2), Float(pocket / 2), 60)
+        let (wallet, front) = try layers("cash", room, shot, [])
+        guard let note = Darkroom.photo(Cell("cash-note")) else { throw Trouble("没有钞票的照片") }
+        // 照片四边比钞票多出来的是影子，见 `CashSkin.piece`。
+        let photo = CGSize(width: 252, height: 136), shrink = 0.9, middle = 118.0 + 6, over = 8.0
+        // 夜里皮子暗下来，钞票还亮着；着色版里钞票最亮，皮子只留个样子。
+        let leather = light == .day ? Color.white : light == .night ? Color(red: 0.56, green: 0.50, blue: 0.48) : Color(white: 0.55)
+        let paper = light == .night ? 0.94 : 1.0
+        return render(ZStack(alignment: .topLeading) {
+            Color.black
+            Image(decorative: wallet, scale: 1).resizable().colorMultiply(leather)
+            ForEach(0..<3, id: \.self) { index in
+                let back = Double(2 - index), aside = index % 2 == 0 ? -4.0 : 4.0
+                Image(decorative: note, scale: 1).resizable().interpolation(.high)
+                    .frame(width: photo.width * shrink * dot, height: photo.height * shrink * dot)
+                    .colorMultiply(Color(red: paper * (1 - 0.09 * back), green: paper * (1 - 0.05 * back), blue: paper * (1 - 0.07 * back)))
+                    .offset(x: (room / 2 + aside - middle * shrink) * dot, y: (27 + 38 * Double(index) - over * shrink) * dot)
+            }
+            // 口袋沿投在钞票上的一道暗影。
+            LinearGradient(colors: [.clear, .black.opacity(0.3)], startPoint: .top, endPoint: .bottom)
+                .frame(height: 12 * dot).offset(y: (room - pocket - 12) * dot)
+            Image(decorative: front, scale: 1).resizable().colorMultiply(leather)
         })
     }
 
