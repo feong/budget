@@ -42,7 +42,7 @@ struct IconPicker: View {
     }
 }
 
-/// 一行三个，尽量一屏摆满，不用滚就看得全：屏幕矮的图标小一点，字调得很大、一屏放不下时才滚。
+/// 一行四个，尽量一屏摆满，不用滚就看得全：屏幕窄的、矮的图标小一点，字调得很大、一屏放不下时才滚。
 private struct Shelves: View {
     var ink: Color
     var pick: (SkinID) -> Void
@@ -51,19 +51,20 @@ private struct Shelves: View {
     /// 名字一行多高，跟着字号走。
     @ScaledMetric(relativeTo: .footnote) private var line: CGFloat = 18
 
-    private static let across = 3, gap: CGFloat = 16, edge: CGFloat = 12
+    private static let across = 4, gap: CGFloat = 16, edge: CGFloat = 12
 
     var body: some View {
         GeometryReader { proxy in
             let rows = CGFloat((SkinID.allCases.count + Self.across - 1) / Self.across)
             let room = (proxy.size.height - Self.edge * 2 + Self.gap) / rows - Self.gap - line - Self.apart
-            let size = min(max(room, 60), 100)
+            // 横着也要放得下：两个图标中间留得出选中的那圈。
+            let column = (proxy.size.width - Self.edge * 2) / CGFloat(Self.across)
+            let size = min(max(room, 60), column - 14, 100)
             ScrollView {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: Self.across), spacing: Self.gap) {
                     ForEach(SkinID.allCases, id: \.self) { id in cell(id, size: size.rounded(.down)) }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, Self.edge)
+                .padding(Self.edge)
             }
             .scrollBounceBehavior(.basedOnSize)
             .modifier(SoftTop())

@@ -151,7 +151,7 @@ import Testing
     }
 
     /// 一个个分开摆的：每一份都在碟子、木板、金箔里面，谁也不压着谁。没有容器的，都在画布里面就行。
-    @Test(arguments: [SkinID.blueberry, .strawberry, .sheep, .chocolate, .balloon, .penguin, .jellyfish, .crab, .capybara, .hedgehog], Board.counts) func portionsSitApartInsideTheirHolder(id: SkinID, count: Int) throws {
+    @Test(arguments: [SkinID.blueberry, .strawberry, .sheep, .chocolate, .piggy, .balloon, .penguin, .jellyfish, .crab, .capybara, .hedgehog], Board.counts) func portionsSitApartInsideTheirHolder(id: SkinID, count: Int) throws {
         let skin = Skins.skin(id), holder = skin.back(count: count, scheme: .light)?.subject ?? CGRect(x: 0, y: 0, width: Board.side, height: Board.side)
         #expect((skin.wild != nil) == (skin.back(count: count, scheme: .light) == nil))
         let bodies = (0..<count).map { skin.piece($0, of: count).subject }
@@ -160,6 +160,15 @@ import Testing
             if id == .blueberry {
                 // 碟子是圆的，还要给碟沿留一点。
                 #expect(hypot(body.midX - holder.midX, body.midY - holder.midY) + body.width / 2 <= holder.width / 2 - 12, "\(index)")
+            }
+            if id == .piggy {
+                // 圆的是脸，上面多出来的一截是耳朵；正中鼓着鼻子（半宽 38、半高 28），金币不压着它，也不挨着碟沿。
+                let face = CGPoint(x: holder.midX, y: holder.maxY - holder.width / 2), dx = body.midX - face.x, dy = body.midY - face.y, coin = body.width / 2
+                #expect(hypot(dx, dy) + coin <= holder.width / 2 - 9, "\(index)")
+                for step in 0..<72 {
+                    let angle = Double(step) * .pi / 36, x = dx + coin * cos(angle), y = dy + coin * sin(angle)
+                    #expect(hypot(x / 38, y / 28) >= 1, "\(index)")
+                }
             }
             for other in bodies[(index + 1)...] {
                 // 方框的角上是空的，挨着的可以重一点。
@@ -170,7 +179,7 @@ import Testing
     }
 
     /// 拿起来的盖子拆成三层：影子留在底下，盖子本身叠上去，要和盖着时的整张照片一样，开始动的那一下才看不出换过。
-    @Test(arguments: [SkinID.orange, .blueberry, .strawberry, .pomegranate, .koi, .chocolate], [ColorScheme.light, .dark])
+    @Test(arguments: [SkinID.orange, .blueberry, .strawberry, .pomegranate, .koi, .chocolate, .piggy], [ColorScheme.light, .dark])
     func aLiftedCoverStartsFromTheSamePicture(id: SkinID, scheme: ColorScheme) throws {
         let cover = try #require(Skins.skin(id).cover(count: 6, scheme: scheme)), photo = try #require(cover.photo)
         #expect(cover.layers.map(\.part) == [.bare, .cast, Cover.shade])
@@ -259,6 +268,7 @@ import Testing
         case .jar: Heap.jar
         case .water, .open: Heap.open
         case .safe: Heap.safe
+        case .pig: Heap.pig
         }
         for count in 1...full {
             let places = Heap.places(count, of: skin)

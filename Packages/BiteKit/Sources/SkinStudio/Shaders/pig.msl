@@ -1,0 +1,160 @@
+// 存放处：一只粉色玻璃的小猪存钱罐，脸朝着看的人，从正前方稍稍往下看。身子是玻璃的，看得见里面的金币；
+// 鼻子、耳朵、脚是瓷的，头顶嵌一道黄铜的投币口。身子剖成前后两半分开拍，App 里把存下的金币画在两层之间。
+// 世界坐标：x 往右，y 往画面深处，z 往上；脚底在 z = 0，正好落在画布的 (140, 318)。
+// 标志位 1 是玻璃身子，2 是身子前面的瓷（鼻子、脚）和投币口，4 是桌面，8 是耳朵，16 是睁着的眼睛，32 是笑成两道弯的眼睛。
+#define CEILING 420.0f
+#define BOUNCES 18
+#define ECHOES 8
+// 斜着看的边深一圈：粉玻璃的边是深粉，不是发青。
+#define RIM float3(0.74f, 0.40f, 0.48f)
+
+constant float WIDE = 135, HALF = 133, MID = 143, ROUND = 131;
+
+/// 圆角矩形，但圆角和直边接得更顺，玻璃的反光不会在接头处断开。
+static float smoothbox(float2 p, float2 half_, float r) {
+    float2 q = abs(p) - half_ + r, u = max(q, 0.0f);
+    return min(max(q.x, q.y), 0.0f) + pow(pow(u.x, 2.2f) + pow(u.y, 2.2f), 1 / 2.2f) - r;
+}
+/// 身子的轮廓，绕着中轴转一圈：胖胖的，底下比顶上更宽一点。`at` 是（离中轴多远，多高）。
+static float figure(float2 at, float shrink) {
+    float up = (at.y - MID) / HALF;
+    // 越靠近中轴挪得越少，不然正顶上会冒出一个尖。
+    return smoothbox(float2(at.x + 4 * up * at.x / sqrt(at.x * at.x + 100), at.y - MID), float2(WIDE - 3, HALF) - shrink, ROUND - shrink);
+}
+
+static float glass(float3 p, constant Shot &s) {
+    float2 at = float2(length(p.xy), p.z);
+    float d = smax(figure(at, 0), -figure(at, 5.5f), 1);
+    if (s.variant == 1) d = max(d, p.y);
+    if (s.variant == 2) d = max(d, -p.y);
+    return d;
+}
+
+/// 贴在身子正面的东西用的坐标：x、y 在表面上（y 往上），z 是离开玻璃多远。`at` 是它在正面的哪里（x，高度）。
+static float3 onFront(float3 p, float2 at) {
+    // 正面那一点的外法线：先绕中轴转到正中，再按轮廓的坡度仰起来。
+    p.xy = turn(p.xy, -at.x / 126);
+    float r = WIDE;
+    for (int k = 0; k < 4; k++) r -= figure(float2(r, at.y), 0);
+    float2 g = float2(figure(float2(r + 0.5f, at.y), 0) - figure(float2(r - 0.5f, at.y), 0), figure(float2(r, at.y + 0.5f), 0) - figure(float2(r, at.y - 0.5f), 0));
+    g = normalize(g);
+    float2 q = float2(-p.y - r, p.z - at.y);
+    return float3(p.x, dot(q, float2(-g.y, g.x)), dot(q, g));
+}
+
+static float oval(float2 p, float2 r) {
+    float k0 = length(p / r), k1 = length(p / (r * r));
+    return k1 < 1e-5f ? -min(r.x, r.y) : k0 * (k0 - 1) / k1;
+}
+
+/// 鼻子、眼睛、投币口在正面的哪里：左右（沿着表面量），多高。
+constant float2 NOSE = float2(0, 152), EYE = float2(60, 184), SLOT = float2(0, 266);
+
+/// 瓷的几样：`part` 1 鼻子，2 脚，3 投币口。
+static float china(float3 p, thread int &part) {
+    float3 q = onFront(p, NOSE);
+    float nose = 1e5f;
+    if (p.y < 0) {
+        nose = slab(oval(q.xy, float2(37, 28)), q.z - 1.5f * (1 - dot(q.xy, q.xy) / 900), -10, 15, 8);
+        nose = smax(nose, -slab(oval(float2(abs(q.x) - 12.5f, q.y), float2(5.2f, 8.4f)), q.z, 7, 60, 1.5f), 4);
+    }
+    float3 f = float3(abs(p.x) - 62, p.y + 64, p.z);
+    float foot = slab(oval(f.xy, float2(29, 27)), f.z, 0, 34, 14);
+    // 投币口嵌在脑门顶上，朝前仰着，看得见那道口子。
+    float plate = 1e5f;
+    if (p.z > 210) {
+        float3 t = onFront(p, SLOT);
+        plate = slab(box2(t.xy, float2(38, 10.5f), 10.5f), t.z, -8, 3.4f, 2.6f);
+        plate = smax(plate, -slab(box2(t.xy, float2(29, 4.2f), 4.2f), t.z, 0.4f, 60, 0.6f), 1.2f);
+    }
+    float least = min(nose, min(foot, plate));
+    part = least == nose ? 1 : least == foot ? 2 : 3;
+    return least;
+}
+
+/// 一只耳朵：厚厚一片，里面凹下去，微微往前折。
+static float ears(float3 p) {
+    float3 q = float3(abs(p.x) - 80, p.y + 32, p.z - 250);
+    // 往外撇、往前倾。
+    q.xz = turn(q.xz, 0.60f);
+    q.yz = turn(q.yz, -0.16f);
+    q.y += 0.0045f * q.z * abs(q.z);
+    float2 at = float2(q.x, q.z);
+    float t = clamp(at.y / 64, 0.0f, 1.0f), edge = (length(float2(at.x, at.y - 64 * t)) - mix(32.0f, 9.5f, t)) * 0.93f;
+    float d = slab(edge, q.y, -6.5f, 6.5f, 6);
+    return smax(d, -slab(edge + 9, -q.y, 1.5f, 40, 3), 4) * 0.9f;
+}
+static float inEar(float3 p) {
+    float3 q = float3(abs(p.x) - 80, p.y + 32, p.z - 250);
+    q.xz = turn(q.xz, 0.60f);
+    float t = clamp(q.z / 64, 0.0f, 1.0f);
+    return (length(float2(q.x, q.z - 64 * t)) - mix(32.0f, 9.5f, t)) * 0.93f + 9;
+}
+
+/// 眼睛，底下垫着一圈浅浅的粉瓷：深色模式下肚子里是黑的，没有这一圈，黑眼睛就看不见了。`dark` 是眼睛本身离得多远。
+static float eyes(float3 p, constant Shot &s, thread float &dark) {
+    float3 q = onFront(float3(abs(p.x), p.yz), EYE);
+    if (s.flags & 16) {
+        dark = ellipsoid(q, float3(9.2f, 10.6f, 6));
+        return min(dark, ellipsoid(q, float3(12.4f, 13.8f, 3.6f)));
+    }
+    // 笑：往上弯的一道。
+    float a = clamp(atan2(q.x, q.y + 6), -1.15f, 1.15f);
+    float line = length(q.xy - float2(0, -6) - 13.5f * float2(sin(a), cos(a)));
+    dark = length(float2(line, q.z - 1.8f)) - 3.4f;
+    return min(dark, length(float2(line, q.z * 2)) - 6.0f);
+}
+
+static float scene(float3 p, constant Shot &s, constant float4 *) {
+    float d = 1e5f;
+    int part = 0;
+    if (s.flags & 1) d = min(d, glass(p, s));
+    if (s.flags & 2) d = min(d, china(p, part) * 0.9f);
+    if (s.flags & 8) d = min(d, ears(p));
+    float dark;
+    if (s.flags & 48) d = min(d, eyes(p, s, dark) * 0.7f);
+    if (s.flags & 4) d = min(d, p.z);
+    return d;
+}
+
+static Matter look(float3 p, float3 n, constant Shot &s, constant float4 *) {
+    Matter m;
+    int part = 0;
+    float a = s.flags & 1 ? glass(p, s) : 1e5f, b = s.flags & 2 ? china(p, part) * 0.9f : 1e5f, c = s.flags & 8 ? ears(p) : 1e5f;
+    float pupil = 1e5f, e = s.flags & 48 ? eyes(p, s, pupil) * 0.7f : 1e5f, least = min(min(a, b), min(c, e));
+    if (s.flags & 4 && p.z < least) { m.layer = 3; m.color = 0.8f; m.spec = 0; return m; }
+    m.layer = 1;
+    if (least == a) {
+        m.kind = CLEAR;
+        m.ior = 1.47f;
+        m.rough = 0;
+        m.absorb = float3(0.0012f, 0.034f, 0.024f);
+        m.unseen = s.variant == 2 && p.y < 0.5f;
+        return m;
+    }
+    float3 skin = hex(0xF8BDC0), deep = hex(0xEE98A3), dark = hex(0xB9505F);
+    m.rough = 0.15f;
+    m.spec = 0.045f;
+    if (least == e) {
+        if (pupil * 0.7f > e + 0.01f) { m.color = skin; return m; }
+        m.color = hex(0x3A2228);
+        m.rough = 0.10f;
+        m.spec = 0.05f;
+        return m;
+    }
+    if (least == c) { m.color = mix(skin, deep, smoothstep(1.0f, -5.0f, inEar(p)) * step(p.y, -20.0f)); return m; }
+    if (part == 3) {
+        float3 t = onFront(p, SLOT);
+        if (box2(t.xy, float2(29, 4.2f), 4.2f) < -0.2f && t.z < 1.4f) { m.color = hex(0x2A1016); m.rough = 0.7f; return m; }
+        m.metal = 1;
+        m.color = hex(0xFAD58C);
+        m.rough = 0.36f;
+        return m;
+    }
+    m.color = part == 1 ? deep : skin;
+    if (part == 1) {
+        float3 q = onFront(p, NOSE);
+        m.color = mix(m.color, dark, smoothstep(1.2f, -2.0f, oval(float2(abs(q.x) - 12.5f, q.y), float2(5.2f, 8.4f))) * step(4.0f, q.z));
+    }
+    return m;
+}

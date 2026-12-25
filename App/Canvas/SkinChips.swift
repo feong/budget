@@ -2,7 +2,7 @@ import BiteCore
 import BiteSkins
 import SwiftUI
 
-/// 全部的样子排成小圆按钮，两排，一排八个，一眼看得全，点哪个就是哪个。
+/// 全部的样子排成小圆按钮，两排，一排九个，一眼看得全，点哪个就是哪个。
 /// 第一次设置挑样子、换样子那一页（12-25）都用它。
 struct SkinChips: View {
     /// 按现在这种样子的颜色画。
@@ -17,12 +17,12 @@ struct SkinChips: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        // 屏幕多宽就画多大：Pro Max 44，多数手机 40，iPhone SE 36，SE 开了放大显示 32。
+        // 屏幕多宽就画多大：Pro Max 40，多数手机 36，iPhone SE 32，SE 开了放大显示 28。
         ViewThatFits(in: .horizontal) {
-            rows(size: 44)
             rows(size: 40)
             rows(size: 36)
             rows(size: 32)
+            rows(size: 28)
         }
     }
 

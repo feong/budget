@@ -524,6 +524,23 @@
         }
       }
     },
+    "skin.piggy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Piggy bank"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "猪猪储蓄罐"
+          }
+        }
+      }
+    },
     "skin.cash": {
       "extractionState": "manual",
       "localizations": {

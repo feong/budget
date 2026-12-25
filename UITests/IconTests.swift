@@ -42,9 +42,9 @@ final class IconTests: XCTestCase {
         XCTAssertTrue(app.buttons["icon-close"].comesUp())
         // 上一次断在半路的话，先换回橘子。
         if !icon("orange").isSelected { pick("orange") }
-        // 十五款一屏全看得到，不用滚。
+        // 十六款一屏全看得到，不用滚。
         for id in ["orange", "koi", "flower", "balloon", "chocolate", "capybara", "strawberry", "sheep",
-                   "blueberry", "crab", "cash", "penguin", "pomegranate", "jellyfish", "hedgehog"] {
+                   "blueberry", "crab", "cash", "penguin", "pomegranate", "jellyfish", "piggy", "hedgehog"] {
             XCTAssertTrue(icon(id).isHittable, id)
         }
 
