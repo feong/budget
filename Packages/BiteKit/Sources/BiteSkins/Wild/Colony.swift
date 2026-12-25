@@ -304,7 +304,7 @@ extension Colony {
     /// 一只都没存时，露头的地方就只有它。第一次设置时还没有存放处，也就没有它。
     var thresholds: [Wild.Sight] {
         guard let size = roster.layout?.size else { return [] }
-        let wide = Double(size.width), high = Double(size.height), first = horizon.first, seen = roster.door * fade * (lens.flat ? 1 - lens.rise : 1)
+        let wide = Double(size.width), high = Double(size.height), first = horizon.first - (lens.flat ? 0 : lens.aside) * wide, seen = roster.door * fade * (lens.flat ? 1 - lens.rise : 1)
         guard seen > 0.004 else { return [] }
         return (0..<2).map { Wild.Sight(at: SIMD2(first + (Double($0) + 0.5) * wide, high * (1 - (lens.flat ? 0 : lens.rise))), size: zoom, seen: seen) }
             .filter { $0.at.x > -wide / 2 && $0.at.x < 1.5 * wide }
@@ -739,14 +739,17 @@ extension Colony {
     // MARK: 给画的那边
 
     /// 镜头左右的两天各有多黑，从左边那天往右边那天走了几成，左边那天的左边在屏幕上哪里。
+    /// 天没亮只暗那一天的那一页：往下走到存放处就亮了，和小羊那边一样，看着明天往下走也是。
+    /// 从存放处往右走开（设置、消费历史和点进去的几页）时交界不跟着挪：那几页正好在明天那一页的底下，
+    /// 算进去的话，明天天没亮，整页就跟着暗，左边还漏出一条今天的天色。
     var horizon: (dusk: SIMD2<Float>, turned: Double, first: Double) {
-        let first = lens.along.rounded(.down), known = roster.dusk.keys.filter { $0 != Wild.trial }.sorted()
+        let first = lens.along.rounded(.down), known = roster.dusk.keys.filter { $0 != Wild.trial }.sorted(), share = 1 - eased(lens.rise)
         // 往前往后没摆出来的日子，和挨着的那天一样黑。
         func dark(_ number: Int) -> Float {
             guard let low = known.first, let last = known.last else { return 0 }
-            return Float(roster.dusk[low + min(max(number - low.number, 0), last - low)] ?? 0)
+            return Float((roster.dusk[low + min(max(number - low.number, 0), last - low)] ?? 0) * share)
         }
-        return (SIMD2(dark(Int(first)), dark(Int(first) + 1)), lens.along - first, (first - lens.along - (lens.flat ? 0 : lens.aside)) * Double(roster.layout?.size.width ?? 0))
+        return (SIMD2(dark(Int(first)), dark(Int(first) + 1)), lens.along - first, (first - lens.along) * Double(roster.layout?.size.width ?? 0))
     }
 
     /// 屏幕上从左往右 `x` 那么远的地方，地有多黑。和 `wild.msl` 的 `seam` 一样。

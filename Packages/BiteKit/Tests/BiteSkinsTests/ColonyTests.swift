@@ -473,6 +473,22 @@ import Testing
         #expect(scene.place.dusk[Self.tomorrow] == 0)
     }
 
+    /// 明天天没亮，只暗明天那一页：存放处、设置和再往里的几页都是亮的，从哪天走过去都一样，也不在左边漏出一条别的颜色。
+    @Test(arguments: kinds) func onlyTheDayItselfIsDark(kind: Wild.Kind) {
+        let place = Scene(kind).place, across = stride(from: 0.0, through: 402, by: 6)
+        for x in across { #expect(place.gloom(at: x) == 0, "\(x)") }
+        place.lens.along += 1
+        for x in across { #expect(place.gloom(at: x) == 1, "\(x)") }
+        place.lens.rise = 1
+        for day in [Self.today, Self.tomorrow] {
+            place.lens.along = Double(day.number)
+            for aside in [0, 0.5, 1, 2] {
+                place.lens.aside = aside
+                for x in across { #expect(place.gloom(at: x) == 0, "\(day) \(aside) \(x)") }
+            }
+        }
+    }
+
     @Test(arguments: kinds) func aDayClosedAgainGoesBackToWaiting(kind: Wild.Kind) throws {
         let scene = Scene(kind)
         scene.place.fill(Self.stock(tomorrow: false))
