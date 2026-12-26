@@ -149,6 +149,8 @@ private struct Spend: View {
             .environment(\.photoScale, Board.photoScale(size: side, displayScale: displayScale))
             // 色调、透明的桌面上照片照样是彩色的：按亮暗着色的话，橘子几乎是一片白，看不出花掉了哪份。字和按钮跟着桌面的颜色。
             .environment(\.photoAccent, .fullColor)
+            // 不翻跟头、不翻面：用了立体的旋转，桌面重画时后面的钱数会停在上一次。
+            .environment(\.flat, true)
             .id(plate.day)
             .transition(.push(from: .trailing))
         if enabled && glance.canSpend && !plate.covered {

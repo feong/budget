@@ -10,6 +10,10 @@ public struct Board: View {
     /// 各种份数的摆法从 3 份到 10 份排成一列，`count` 份用第几种。照片只拍了这些；更少的（只有很旧的账本会有）借 3 份的前几个位置。
     nonisolated static func row(_ count: Int) -> Int { min(max(count, counts.lowerBound), counts.upperBound) - counts.lowerBound }
 
+    /// 花掉的地方只有一点痕迹的（`Skin.faint`），板子画得小时叠着再画几遍：那道细边不到一个像素宽，照原来的浓淡就看不见了。
+    /// 小号小组件多两遍，中号的多一遍；App 里的页面、换样子的卡片还是原来那么淡。
+    nonisolated static func again(_ size: CGFloat) -> Int { size < side / 3 ? 2 : size < side / 2 ? 1 : 0 }
+
     var skin: any Skin
     var count: Int
     var spent: Set<Int>
@@ -23,6 +27,7 @@ public struct Board: View {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.flat) private var flat
 
     /// `closed`：还没轮到这一天，盖着（整个的橘子、合上的皮夹、夜里的羊）。变成 false 时打开，变回 true 时盖回去。
     /// `stow`：零点结算时，剩下的几份收进存放处。
@@ -50,7 +55,10 @@ public struct Board: View {
         // 花苞绽开时，花瓣和花心跟着一起张开。
         let bloom: CGPoint? = if case .bloom(let center, _)? = cover?.opening { center } else { nil }
         ZStack {
-            if !bare, let back = skin.back(count: laid, scheme: scheme) { PhotoView(photo: back) }
+            if !bare, let back = skin.back(count: laid, scheme: scheme) {
+                PhotoView(photo: back)
+                ForEach(0..<(skin.faint ? Self.again(size) : 0), id: \.self) { _ in PhotoView(photo: back) }
+            }
             if let bloom, let cover, let photo = cover.photo, !reduceMotion {
                 Bud(photo: photo, progress: open, center: bloom)
                     .transaction(value: closed) { $0.animation = Cover.motion(cover.opening, still: false) }
@@ -63,7 +71,7 @@ public struct Board: View {
                     .modifier(Departure(
                         gone: spent.contains(index),
                         held: held.contains(index),
-                        exit: reduceMotion ? Exit(offset: .zero) : skin.exit(index, of: count),
+                        exit: exit(index),
                         lift: skin.lift(index, of: count),
                         anchor: UnitPoint(x: spots[index].x / Self.side, y: spots[index].y / Self.side)
                     ))
@@ -87,12 +95,21 @@ public struct Board: View {
         .frame(width: size, height: size)
     }
 
+    /// 花掉时往哪里走。减弱动态效果时在原地淡掉；小组件里不翻跟头（`flat`）。
+    private func exit(_ index: Int) -> Exit {
+        if reduceMotion { return Exit(offset: .zero) }
+        var exit = skin.exit(index, of: count)
+        if flat { exit.flips = 0 }
+        return exit
+    }
+
     /// 一份本身。自己会翻面的（`Cover.Opening.turnover`）两面都给，别的就是一张照片。
     @ViewBuilder private func face(_ piece: Photo, awake: Photo, asleep: Photo?, index: Int, at spot: CGPoint, cover: Cover?, open: Double) -> some View {
         if case .turnover? = cover?.opening, let asleep {
+            let still = reduceMotion || flat
             Turnover(front: awake, back: asleep, progress: open, late: Double(index) / Double(max(count - 1, 1)),
-                     anchor: UnitPoint(x: spot.x / Self.side, y: spot.y / Self.side), still: reduceMotion)
-                .transaction(value: closed) { $0.animation = Cover.motion(.turnover, still: reduceMotion) }
+                     anchor: UnitPoint(x: spot.x / Self.side, y: spot.y / Self.side), still: still)
+                .transaction(value: closed) { $0.animation = Cover.motion(.turnover, still: still) }
         } else {
             PhotoView(photo: piece)
         }
@@ -464,7 +481,7 @@ private struct Turnover: View, Animatable {
     /// 比第一份晚多少，0…1。
     var late: Double
     var anchor: UnitPoint
-    /// 减弱动态效果：不翻，背面淡掉，露出底下的正面。
+    /// 减弱动态效果、小组件里：不翻，背面淡出去，正面淡进来。
     var still: Bool
 
     nonisolated var animatableData: Double {
@@ -475,9 +492,16 @@ private struct Turnover: View, Animatable {
     var body: some View {
         let p = min(max(progress, 0), 1)
         if still {
-            ZStack {
-                PhotoView(photo: front)
-                if p < 1 { PhotoView(photo: back).opacity(1 - p).transition(.identity) }
+            // 停着时只有一面。换的时候两面加在一起（`Dissolve`）：照片里都拍着影子，一面盖着另一面的话影子会重一层。
+            if p > 0 && p < 1 {
+                ZStack {
+                    PhotoView(photo: front).modifier(Dissolve(shown: p))
+                    PhotoView(photo: back).modifier(Dissolve(shown: 1 - p))
+                }
+                .compositingGroup()
+                .transition(.identity)
+            } else {
+                PhotoView(photo: p < 1 ? back : front).transition(.identity)
             }
         } else {
             // 翻到侧面、只剩一条线的那一刻换照片，看不出来。

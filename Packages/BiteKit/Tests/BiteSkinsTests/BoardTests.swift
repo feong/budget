@@ -207,6 +207,62 @@ import Testing
         #expect(marks.max()! < 0.4 && marks.max()! > 0.03 && marks.reduce(0, +) / Double(marks.count) < 0.03, "\(marks.max()!)")
     }
 
+    /// 这么大的一块板子画在这种颜色的页面上，每个像素有多亮（照人眼看，0…1）。
+    @MainActor private func brightness(_ board: Board, size: CGFloat, still: Bool = false, flat: Bool = false, on skin: any Skin, scheme: ColorScheme) throws -> [Double] {
+        let renderer = ImageRenderer(content: board.background(skin.palette.backdrop(scheme)).environment(\.colorScheme, scheme)
+            .environment(\._accessibilityReduceMotion, still).environment(\.flat, flat).environment(\.photoScale, Board.photoScale(size: size, displayScale: 3)))
+        renderer.scale = 3
+        let image = try #require(renderer.cgImage), space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        let canvas = try #require(CGContext(data: &bytes, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4, space: space,
+                                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        canvas.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        func linear(_ byte: UInt8) -> Double { pow((Double(byte) / 255 + 0.055) / 1.055, 2.4) }
+        return stride(from: 0, to: bytes.count, by: 4).map { 0.2126 * linear(bytes[$0]) + 0.7152 * linear(bytes[$0 + 1]) + 0.0722 * linear(bytes[$0 + 2]) }
+    }
+
+    /// 差得最多的那个像素差多少。
+    private func apart(_ a: [Double], _ b: [Double]) -> Double { zip(a, b).map { abs($0 - $1) }.max()! }
+
+    /// 小组件里不用立体的旋转（`flat`）：停着时和 App 里画得一样，花掉几份的、还没轮到的都是。
+    @MainActor @Test(arguments: [ColorScheme.light, .dark]) func coinsLookTheSameWithoutTurningInDepth(scheme: ColorScheme) throws {
+        let skin = Skins.skin(.piggy)
+        for board in [Board(skin: skin, count: 9, spent: [0, 1, 5], size: 150), Board(skin: skin, count: 9, spent: [], size: 90, closed: true)] {
+            let app = try brightness(board, size: board.size, on: skin, scheme: scheme), widget = try brightness(board, size: board.size, flat: true, on: skin, scheme: scheme)
+            #expect(apart(app, widget) < 0.02, "\(board.size) \(apart(app, widget))")
+        }
+    }
+
+    /// 痕迹在小组件里也要看得出来（12-26：原来那么淡，浅色的小号小组件上几乎看不见），App 里的页面还是那么淡。
+    @MainActor @Test(arguments: Board.counts, [ColorScheme.light, .dark]) func theTraceShowsInWidgetsAndStaysFaintInTheApp(count: Int, scheme: ColorScheme) throws {
+        let skin = Skins.skin(.piggy)
+        /// 痕迹最深、最亮的地方和页面差多少，1 是没有差别。
+        func contrast(_ size: CGFloat) throws -> Double {
+            let seen = try brightness(Board(skin: skin, count: count, spent: Set(0..<count), size: size), size: size, on: skin, scheme: scheme), page = seen[0]
+            return max((page + 0.05) / (seen.min()! + 0.05), (seen.max()! + 0.05) / (page + 0.05))
+        }
+        let small = try contrast(100), medium = try contrast(150), page = try contrast(Board.side)
+        #expect(small > 1.7 && medium > 1.6 && page < 1.6, "\(small) \(medium) \(page)")
+    }
+
+    /// 减弱动态效果时不翻面，一面淡出、一面淡进：停着时和平时一样，换到一半影子也不会重一层。
+    @MainActor @Test(arguments: [ColorScheme.light, .dark]) func fadingFromOneFaceToTheOtherKeepsTheShadow(scheme: ColorScheme) throws {
+        let skin = Skins.skin(.piggy)
+        func seen(_ open: Double, still: Bool) throws -> [Double] {
+            var board = Board(skin: skin, count: 6, spent: [], size: 200, closed: open == 0)
+            board.opened = open
+            return try brightness(board, size: 200, still: still, on: skin, scheme: scheme)
+        }
+        let back = try seen(0, still: false), front = try seen(1, still: false)
+        let rest = (apart(try seen(0, still: true), back), apart(try seen(1, still: true), front))
+        #expect(rest.0 < 0.01 && rest.1 < 0.01, "\(rest)")
+        let half = try seen(0.5, still: true)
+        #expect(half != back && half != front)
+        // 每个像素都在两面之间。
+        let off = half.indices.map { max(min(back[$0], front[$0]) - half[$0], half[$0] - max(back[$0], front[$0]), 0) }.max()!
+        #expect(off < 0.03, "\(off)")
+    }
+
     /// 底色就是水、草地、天的平均颜色：App 里活的那片淡进来时，看不出底下换过。
     @MainActor @Test(arguments: SkinID.allCases.filter { Skins.skin($0).wild != nil }, [ColorScheme.light, .dark]) func theBackdropIsTheColorOfTheScene(id: SkinID, scheme: ColorScheme) throws {
         let skin = Skins.skin(id), photo = try #require(skin.scene(scheme))
