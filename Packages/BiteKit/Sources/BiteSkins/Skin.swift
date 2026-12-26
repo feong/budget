@@ -37,6 +37,8 @@ public protocol Skin: Sendable {
     func asleep(_ index: Int, of count: Int, scheme: ColorScheme) -> Photo?
     /// 垫在所有份下面、不能花的部分，比如橘子皮。花掉后露出的空位也拍在里面。金币直接摆在页面上，这里只有它们压过的一点痕迹。整块屏幕都活着的（`wild`）是 nil。
     func back(count: Int, scheme: ColorScheme) -> Photo?
+    /// 花掉的地方没有底色，`back` 上只有一点痕迹（金币）：板子画得小时要画重一些，见 `Board.again`。
+    var faint: Bool { get }
     /// 挡在所有份前面的部分，比如钱包的袋口。
     func front(count: Int) -> Photo?
     /// 还没轮到的那一天盖着什么：整个的橘子、合上的皮夹……轮到那天时打开。
@@ -74,6 +76,7 @@ public extension Skin {
         return away.indices.min { away[$0] < away[$1] }.flatMap { away[$0] <= limit ? $0 : nil }
     }
     func asleep(_ index: Int, of count: Int, scheme: ColorScheme) -> Photo? { nil }
+    var faint: Bool { false }
     func front(count: Int) -> Photo? { nil }
     func cover(count: Int, scheme: ColorScheme) -> Cover? { nil }
     var snug: CGFloat { 0.6 }

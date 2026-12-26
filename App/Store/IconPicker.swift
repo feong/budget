@@ -90,7 +90,9 @@ private struct Shelves: View {
                     .font(.footnote.weight(picked ? .bold : .medium))
                     .opacity(picked ? 1 : max(quiet, 0.6))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                    // 英文名字长，屏幕窄、字又调大时缩小一些，不截断；左右留一点空，挨着的两个名字不会连成一片。
+                    .minimumScaleFactor(0.5)
+                    .padding(.horizontal, 3)
                     .frame(height: line)
             }
             .frame(maxWidth: .infinity)

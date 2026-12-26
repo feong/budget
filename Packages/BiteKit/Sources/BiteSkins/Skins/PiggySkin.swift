@@ -54,6 +54,7 @@ struct PiggySkin: Skin {
               margin: EdgeInsets(top: 10, leading: 10, bottom: 20, trailing: 20), scale: scale(count: count), shot: Self.shot)
     }
 
+    let faint = true
     /// 花掉以后留下的痕迹：每枚底下浅浅一圈印子，只有一点深浅，没有底色，别处全透明。比金币小一点，金币还在时看不见。
     func back(count: Int, scheme: ColorScheme) -> Photo? {
         let coins = spots(count: max(count, Board.counts.lowerBound)).map { CGRect(around: $0, width: reach(count: count) * 2, height: reach(count: count) * 2) }

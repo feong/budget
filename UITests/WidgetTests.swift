@@ -51,10 +51,37 @@ final class WidgetTests: XCTestCase {
         if springboard.buttons["编辑主屏幕"].exists { springboard.buttons["编辑主屏幕"].tap() }
         tap(springboard.buttons["编辑"])
         tap(springboard.buttons["添加小组件"])
-        tap(springboard.cells["小预算"])
+        // 库里按拼音排，只找得到露出来的几行，往下翻到它为止。
+        let row = springboard.cells["小预算"]
+        XCTAssertTrue(springboard.cells.firstMatch.waitForExistence(timeout: 8))
+        for _ in 0..<8 where !(row.exists && row.isHittable) { springboard.swipeUp() }
+        tap(row)
         // 库里那一页底下的按钮，字前面有个空格。
         tap(springboard.buttons[" 添加小组件"])
         tap(springboard.buttons["完成"])
+    }
+
+    /// 按住小组件，从弹出的菜单里拿掉。
+    private func remove(_ widget: XCUIElement) {
+        show(widget)
+        widget.press(forDuration: 1.2)
+        tap(springboard.buttons["移除小组件"])
+        tap(springboard.alerts.buttons["移除"])
+        XCTAssertTrue(widget.waitForNonExistence(timeout: 5))
+    }
+
+    /// 小组件上写着钱数的那一块，现在画成什么样。
+    private func words(on widget: XCUIElement) throws -> [UInt8] {
+        let image = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage), scale = CGFloat(image.width) / springboard.frame.width, frame = widget.frame
+        let part = CGRect(x: frame.minX + frame.width * 0.1, y: frame.minY + frame.height * 0.55, width: frame.width * 0.8, height: frame.height * 0.27)
+        let cut = try XCTUnwrap(image.cropping(to: part.applying(CGAffineTransform(scaleX: scale, y: scale))))
+        var pixels = [UInt8](repeating: 0, count: 200 * 80)
+        pixels.withUnsafeMutableBytes { bytes in
+            let canvas = CGContext(data: bytes.baseAddress, width: 200, height: 80, bitsPerComponent: 8, bytesPerRow: 200,
+                                   space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+            canvas?.draw(cut, in: CGRect(x: 0, y: 0, width: 200, height: 80))
+        }
+        return pixels
     }
 
     func testTapTheBoardToSpendAndTheCornerToPutBack() throws {
@@ -106,6 +133,32 @@ final class WidgetTests: XCTestCase {
         expect(spend, "8 份，¥168", "第二下没有退到前面那份")
         app.activate()
         expect(board, "8 份，¥168")
+    }
+
+    /// 花掉一份，画出来的钱数也要跟着变（12-26）。金币原来用了立体的旋转，刚加到桌面上的小组件重画时，金币少了，钱数还是上一次的；
+    /// 旁白念的一直是对的，所以要看画面。十秒后按钮收起来，小组件整个再画一遍，那时一定是对的，拿它来比。
+    func testTheAmountOnScreenKeepsUpWithTheCoins() throws {
+        app.launchArguments = ["-ledger", "shared", "-seed", "1", "-skin", "piggy", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        expect(board, "9 份，¥189")
+        XCUIDevice.shared.press(.home)
+        // 只有刚加上的才容易这样，已经有的先拿掉。
+        if let old = smallWidget() { remove(old) }
+        addSmallWidget()
+        let widget = try XCTUnwrap(smallWidget(), "桌面上没加上小组件")
+        show(widget)
+        let spend = widget.buttons["花一份"], back = widget.buttons["回退一份"]
+        for value in ["9 份，¥189", "8 份，¥168", "7 份，¥147", "6 份，¥126"] {
+            expect(spend, value)
+            if value != "6 份，¥126" { spend.tap() }
+        }
+        Thread.sleep(forTimeInterval: 1.5)
+        let soon = try words(on: widget)
+        XCTAssertTrue(back.waitForNonExistence(timeout: 20))
+        Thread.sleep(forTimeInterval: 1)
+        let settled = try words(on: widget)
+        XCTAssertGreaterThan(settled.max()! - settled.min()!, 100, "没拍到字")
+        XCTAssertLessThan(zip(soon, settled).count { abs(Int($0) - Int($1)) > 40 }, 40, "金币少了，钱数还是上一次的")
     }
 
     /// 点板子以外的地方打开 App，总是到今天那一页：上次停在设置里也一样（12-25）。

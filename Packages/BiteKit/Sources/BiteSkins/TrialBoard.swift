@@ -189,8 +189,8 @@ private struct Part: View {
     }
 }
 
-/// 淡入、淡出的两块加在一起，不是一块盖着另一块。
-private struct Dissolve: ViewModifier {
+/// 淡入、淡出的两块加在一起，不是一块盖着另一块。外面要有一层 `compositingGroup`，不然会和后面的页面加在一起。
+struct Dissolve: ViewModifier {
     var shown: Double
 
     func body(content: Content) -> some View { content.opacity(shown).blendMode(.plusLighter) }

@@ -135,6 +135,9 @@ public extension EnvironmentValues {
     @Entry var quiet = 0.55
     /// 照片按原来的几成读，1 是原样。小组件能用的内存很少，板子画得小，就只读那么大的（见 `Board.photoScale`）。
     @Entry var photoScale: Double = 1
+    /// 不用立体的旋转（`rotation3DEffect`）：翻跟头、翻面都省掉，停着时看不出差别。小组件都要这样：
+    /// 板子上只要有一处用了，哪怕转的是 0 度，桌面重画时后面的字也会停在上一次的样子，花掉了钱数却没变。
+    @Entry var flat = false
     /// 小组件着色时照片怎么画。不设的话系统只看不透明的地方，整张照片涂成一片颜色，看不出哪份花掉了。
     @Entry var photoAccent: WidgetAccentedRenderingMode? = nil
 }
