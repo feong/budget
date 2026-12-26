@@ -200,7 +200,7 @@ final class TodayTests: XCTestCase {
         // 都是第 2 份上偏离中心的一点，板子上的比例。
         for (skin, dx, dy) in [("blueberry", 0.73, 0.33),
                                ("strawberry", 0.45, 0.30), ("pomegranate", 0.40, 0.36), ("orange", 0.80, 0.22),
-                               ("flower", 0.73, 0.25), ("chocolate", 0.42, 0.13), ("piggy", 0.70, 0.28)] {
+                               ("flower", 0.73, 0.25), ("chocolate", 0.42, 0.13), ("piggy", 0.56, 0.16)] {
             launch(skin: skin)
             let place = board.coordinate(withNormalizedOffset: CGVector(dx: dx, dy: dy))
             place.tap()

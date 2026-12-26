@@ -26,7 +26,7 @@ public enum SkinChoice: Hashable, Sendable {
         let second = first + [.flower, .koi, .chocolate]
         let third = second + [.balloon, .penguin, .jellyfish]
         let fourth = third + [.crab, .capybara, .hedgehog]
-        return [(Day(number: 0), first), (Day(2026, 12, 24), second), (Day(2026, 12, 25), third), (Day(2026, 12, 26), fourth), (Day(2026, 12, 28), fourth + [.piggy])]
+        return [(Day(number: 0), first), (Day(2026, 12, 24), second), (Day(2026, 12, 25), third), (Day(2026, 12, 26), fourth), (Day(2026, 12, 30), fourth + [.piggy])]
     }()
 
     private static func dailySkin(on day: Day) -> SkinID {

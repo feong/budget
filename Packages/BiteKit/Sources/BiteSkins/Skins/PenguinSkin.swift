@@ -58,7 +58,7 @@ package struct PenguinSkin: Skin {
 
     package func piece(_ index: Int, of count: Int) -> Photo { photo("penguin", index, of: count) }
     /// 还没轮到：低着头站着睡，头上、肩上落着雪。
-    package func asleep(_ index: Int, of count: Int) -> Photo? { photo("penguin-nap", index, of: count) }
+    package func asleep(_ index: Int, of count: Int, scheme: ColorScheme) -> Photo? { photo("penguin-nap", index, of: count) }
 
     private func photo(_ file: String, _ index: Int, of count: Int) -> Photo {
         Photo(Cell(file, index, of: Self.stances.count), at: spots(count: count)[index], box: Self.box, margin: Self.margin, scale: scale(count: count), shot: Self.shot)

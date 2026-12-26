@@ -408,6 +408,7 @@ public extension Skins {
         if board, let scene = skin.scene(scheme) { cells.append(scene.cell) }
         for count in Set(counts) where Board.counts.contains(count) {
             if board { cells += [skin.back(count: count, scheme: scheme), skin.piece(0, of: count).lit(skin, scheme), skin.front(count: count)].compactMap { $0?.cell } }
+            if board, covers { cells += [skin.asleep(0, of: count, scheme: scheme)?.lit(skin, scheme).cell].compactMap { $0 } }
             if covers, let cover = skin.cover(count: count, scheme: scheme) {
                 cells += [cover.photo?.cell].compactMap { $0 }
                 layers += cover.layers
