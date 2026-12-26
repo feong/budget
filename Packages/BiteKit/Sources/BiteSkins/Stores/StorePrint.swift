@@ -55,17 +55,17 @@ public struct StorePrint: View {
         let heap = places.indices.sorted { (places[$0].depth, $0) < (places[$1].depth, $1) }.flatMap { index in
             let place = places[index], side = place.size * TokenView.margin, frame = CGRect(around: place.center, width: side, height: side)
             return switch skin.store {
-            case .jar, .water:
+            case .jar, .pig, .water:
                 [piece(skin.token(index, part: shade.part), frame.offsetBy(dx: shade.offset.dx * side, dy: shade.offset.dy * side), turn: place.turn),
                  piece(skin.token(index, dim: place.dim, part: .bare), frame, turn: place.turn)]
             case .open, .safe:
                 [piece(skin.token(index, dim: place.dim).lit(skin, scheme), frame, turn: place.turn)]
             }
         }
-        let photos = skin.store.photos.map { piece($0.cell, $0.frame) }
-        // 罐子只有后壁在东西后面；保险柜的柜身和拨盘都在后面，前面只有门。
+        let photos = skin.store.resting.map { piece($0.cell, $0.frame) }
+        // 罐子、小猪只有后壁在东西后面；保险柜的柜身和拨盘都在后面，前面只有门。
         let behind = switch skin.store {
-        case .jar: 1
+        case .jar, .pig: 1
         case .safe: 2
         case .water, .open: 0
         }

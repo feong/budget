@@ -42,9 +42,9 @@ final class IconTests: XCTestCase {
         XCTAssertTrue(app.buttons["icon-close"].comesUp())
         // 上一次断在半路的话，先换回橘子。
         if !icon("orange").isSelected { pick("orange") }
-        // 十五款一屏全看得到，不用滚。
+        // 十六款一屏全看得到，不用滚。
         for id in ["orange", "koi", "flower", "balloon", "chocolate", "capybara", "strawberry", "sheep",
-                   "blueberry", "crab", "cash", "penguin", "pomegranate", "jellyfish", "hedgehog"] {
+                   "blueberry", "crab", "cash", "penguin", "pomegranate", "jellyfish", "piggy", "hedgehog"] {
             XCTAssertTrue(icon(id).isHittable, id)
         }
 
@@ -62,13 +62,13 @@ final class IconTests: XCTestCase {
         // 只换图标，App 里的样子不变。
         XCTAssertTrue(app.buttons["settings-skin"].label.contains("橘子"), app.buttons["settings-skin"].label)
 
-        // 重开以后还是它。按在一款上往右拖是返回，不会换成那款。
+        // 重开以后还是它。按在一款上往右拖是返回，不会换成那款。从最左边那列拖：靠右的拖不了多远，不算返回。
         openSettings()
         XCTAssertTrue(row.label.contains("刺猬"), row.label)
         row.tap()
         XCTAssertTrue(app.buttons["icon-close"].comesUp())
         XCTAssertTrue(icon("hedgehog").isSelected)
-        icon("sheep").coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.4))
+        icon("chocolate").coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.4))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)))
         XCTAssertTrue(row.comesUp())
         XCTAssertTrue(row.label.contains("刺猬"), row.label)

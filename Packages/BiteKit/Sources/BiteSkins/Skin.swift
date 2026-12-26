@@ -33,9 +33,9 @@ public protocol Skin: Sendable {
 
     /// 一份，连同它落在下面的影子。
     func piece(_ index: Int, of count: Int) -> Photo
-    /// 还没轮到的那天，这一份是什么样子：羊趴着睡，热气球埋在云里，企鹅头上落着雪，水母没亮，螃蟹埋在沙里，水豚只露着头顶，刺猬盖着叶子。nil 就是和平时一样。
-    func asleep(_ index: Int, of count: Int) -> Photo?
-    /// 垫在所有份下面、不能花的部分，比如橘子皮。花掉后露出的空位也拍在里面。没有容器的（`wild`）是 nil。
+    /// 还没轮到的那天，这一份是什么样子：羊趴着睡，热气球埋在云里，企鹅头上落着雪，水母没亮，螃蟹埋在沙里，水豚只露着头顶，刺猬盖着叶子，金币背面朝上。nil 就是和平时一样。
+    func asleep(_ index: Int, of count: Int, scheme: ColorScheme) -> Photo?
+    /// 垫在所有份下面、不能花的部分，比如橘子皮。花掉后露出的空位也拍在里面。金币直接摆在页面上，这里只有它们压过的一点痕迹。整块屏幕都活着的（`wild`）是 nil。
     func back(count: Int, scheme: ColorScheme) -> Photo?
     /// 挡在所有份前面的部分，比如钱包的袋口。
     func front(count: Int) -> Photo?
@@ -73,7 +73,7 @@ public extension Skin {
         let away = spots(count: count).map { hypot($0.x - point.x, $0.y - point.y) }
         return away.indices.min { away[$0] < away[$1] }.flatMap { away[$0] <= limit ? $0 : nil }
     }
-    func asleep(_ index: Int, of count: Int) -> Photo? { nil }
+    func asleep(_ index: Int, of count: Int, scheme: ColorScheme) -> Photo? { nil }
     func front(count: Int) -> Photo? { nil }
     func cover(count: Int, scheme: ColorScheme) -> Cover? { nil }
     var snug: CGFloat { 0.6 }
@@ -136,11 +136,14 @@ public struct Exit: Sendable {
     public var offset: CGSize
     public var turn: Angle
     public var scale: CGFloat
+    /// 一路上翻几个跟头（金币）。绕着从左上到右下的那条斜线翻：影子就在这条线上，怎么翻都还在右下方。
+    public var flips: Double
 
-    public init(offset: CGSize, turn: Angle = .zero, scale: CGFloat = 1) {
+    public init(offset: CGSize, turn: Angle = .zero, scale: CGFloat = 1, flips: Double = 0) {
         self.offset = offset
         self.turn = turn
         self.scale = scale
+        self.flips = flips
     }
 }
 
@@ -153,6 +156,8 @@ public struct Cover: Sendable {
         case flip
         /// 没有盖子，还没轮到的日子是夜里，轮到时天亮。两个颜色是夜里照在东西上的光，浅色、深色模式各一个。
         case dawn(UInt32, UInt32)
+        /// 没有盖子，每一份自己翻过来：平时是 `Skin.piece`，盖着的日子是 `Skin.asleep`，打开时一份接一份跳起来翻个面。金币。
+        case turnover
         /// 花苞绽开：花苞拧着往花心缩，花瓣一片片从它底下伸出来。`center` 是花心在画布上的位置，
         /// `core` 是花苞拧着的那一团，不带萼和影子：绽开时它压在花瓣上面，萼在花瓣底下。
         case bloom(center: CGPoint, core: Photo)
@@ -160,7 +165,7 @@ public struct Cover: Sendable {
         case tear
     }
 
-    /// 盖子的照片，连同它比底下多出来的那一点影子。天亮的没有。
+    /// 盖子的照片，连同它比底下多出来的那一点影子。天亮的、自己翻过来的没有。
     package var photo: Photo?
     package var opening: Opening
 
@@ -170,11 +175,13 @@ public struct Cover: Sendable {
     }
 }
 
-/// 存下的放在哪：水果进玻璃罐，钞票进保险柜；鱼就在水里；别的动物、热气球各在各的地方，都敞着，没有装它们的东西。
+/// 存下的放在哪：水果进玻璃罐，钞票进保险柜，金币进玻璃小猪；鱼就在水里；别的动物、热气球各在各的地方，都敞着，没有装它们的东西。
 public enum StoreKind: CaseIterable, Sendable {
-    case jar, water, open, safe
+    case jar, water, open, safe, pig
 
-    /// 里面的东西跟着手机动：玻璃罐里的滚（`Jostle`），水里的鱼游，草地上的羊跑，别的也各有各的动法（`Habitat`）。保险柜里一捆捆码好的钞票不动。
+    /// 玻璃做的，看得见里面一份份堆着，跟着手机滚（`Jostle`）：玻璃罐、玻璃小猪。
+    var rolls: Bool { self == .jar || self == .pig }
+    /// 里面的东西跟着手机动：玻璃罐、玻璃小猪里的滚（`Jostle`），水里的鱼游，草地上的羊跑，别的也各有各的动法（`Habitat`）。保险柜里一捆捆码好的钞票不动。
     public var moves: Bool { self != .safe }
 }
 
@@ -248,6 +255,7 @@ public enum Skins {
         case .crab: return CrabSkin()
         case .capybara: return CapybaraSkin()
         case .hedgehog: return HedgehogSkin()
+        case .piggy: return PiggySkin()
         }
     }
 }

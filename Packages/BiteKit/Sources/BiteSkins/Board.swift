@@ -57,8 +57,9 @@ public struct Board: View {
             }
             // 锦鲤盖着的那天，鱼都躲在荷叶底下看不见，不画：不然会从叶子边上露出头尾，小组件也省一份内存。
             ForEach(bare || skin.wild == .water && open == 0 ? 0..<0 : 0..<count, id: \.self) { index in
-                let piece = ((open < 0.5 ? skin.asleep(index, of: count) : nil) ?? skin.piece(index, of: count)).lit(skin, scheme)
-                PhotoView(photo: piece)
+                let asleep = skin.asleep(index, of: count, scheme: scheme)?.lit(skin, scheme), awake = skin.piece(index, of: count).lit(skin, scheme)
+                let piece = (open < 0.5 ? asleep : nil) ?? awake
+                face(piece, awake: awake, asleep: asleep, index: index, at: spots[index], cover: cover, open: open)
                     .modifier(Departure(
                         gone: spent.contains(index),
                         held: held.contains(index),
@@ -84,6 +85,17 @@ public struct Board: View {
         .transaction(value: closed) { if let cover, cover.night(scheme) != nil { $0.animation = Cover.motion(cover.opening, still: reduceMotion) } }
         .scaleEffect(size / Self.side)
         .frame(width: size, height: size)
+    }
+
+    /// 一份本身。自己会翻面的（`Cover.Opening.turnover`）两面都给，别的就是一张照片。
+    @ViewBuilder private func face(_ piece: Photo, awake: Photo, asleep: Photo?, index: Int, at spot: CGPoint, cover: Cover?, open: Double) -> some View {
+        if case .turnover? = cover?.opening, let asleep {
+            Turnover(front: awake, back: asleep, progress: open, late: Double(index) / Double(max(count - 1, 1)),
+                     anchor: UnitPoint(x: spot.x / Self.side, y: spot.y / Self.side), still: reduceMotion)
+                .transaction(value: closed) { $0.animation = Cover.motion(.turnover, still: reduceMotion) }
+        } else {
+            PhotoView(photo: piece)
+        }
     }
 
     /// 零点结算时，剩下的第 `order` 份往存放处去。还在的才收，花掉的早就不在了。
@@ -185,6 +197,8 @@ extension Cover {
         case .lift: return .timingCurve(0.45, 0, 0.25, 1, duration: 0.85)
         case .flip: return .timingCurve(0.4, 0, 0.3, 1, duration: 0.75)
         case .dawn: return .easeInOut(duration: 1.1)
+        // 快慢由每一份自己算（`Turnover`）。
+        case .turnover: return .linear(duration: 1.1)
         case .bloom: return blooming(still: false)
         case .tear: return .timingCurve(0.4, 0, 0.35, 1, duration: 1.0)
         }
@@ -215,7 +229,7 @@ extension Cover {
                 return cell
             }
         case .bloom(_, let core): return [core.cell]
-        case .flip, .dawn: return []
+        case .flip, .dawn, .turnover: return []
         }
     }
 
@@ -224,7 +238,7 @@ extension Cover {
         switch opening {
         case .lift: 0.85
         case .flip: 0.75
-        case .dawn: 1.1
+        case .dawn, .turnover: 1.1
         case .bloom: 1.15
         case .tear: 1.0
         }
@@ -262,7 +276,7 @@ private struct Unveil: View, Animatable {
             case .flip: flipped(p).transition(.identity)
             case .bloom(let center, let core): Bud(photo: core, progress: p, center: center, above: true).transition(.identity)
             case .tear: torn(p).transition(.identity)
-            case .dawn: EmptyView()
+            case .dawn, .turnover: EmptyView()
             }
         }
     }
@@ -441,6 +455,41 @@ private extension View {
     }
 }
 
+/// 自己会翻面的一份（金币）：盖着时背面朝上；打开时一份接一份跳起来一点，翻半圈，落下时正面朝上。盖回去是同一段倒着走。
+/// 绕着从左上到右下的那条斜线翻，和翻跟头时（`tumbling`）一样，影子一直在右下方。
+private struct Turnover: View, Animatable {
+    var front: Photo
+    var back: Photo
+    var progress: Double
+    /// 比第一份晚多少，0…1。
+    var late: Double
+    var anchor: UnitPoint
+    /// 减弱动态效果：不翻，背面淡掉，露出底下的正面。
+    var still: Bool
+
+    nonisolated var animatableData: Double {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        let p = min(max(progress, 0), 1)
+        if still {
+            ZStack {
+                PhotoView(photo: front)
+                if p < 1 { PhotoView(photo: back).opacity(1 - p).transition(.identity) }
+            }
+        } else {
+            // 翻到侧面、只剩一条线的那一刻换照片，看不出来。
+            let t = smooth((p - 0.5 * late) / 0.5), hop = sin(t * .pi)
+            PhotoView(photo: t < 0.5 ? back : front)
+                .rotation3DEffect(.degrees(t < 0.5 ? 180 * t : 180 * t - 180), axis: (x: 0.5, y: 0.87, z: 0), anchor: anchor, perspective: 0.2)
+                .scaleEffect(1 + 0.1 * hop, anchor: anchor)
+                .offset(y: -16 * hop)
+        }
+    }
+}
+
 /// 照在整块板上的光：没轮到的日子是夜里（`night`），轮到时天亮。没有夜里的皮肤一直是白天。
 /// 浅色模式下天亮时先泛一点暖。
 private struct Daylight: ViewModifier, Animatable {
@@ -487,10 +536,22 @@ private struct Departure: ViewModifier {
                     content.colorMultiply(.black).blur(radius: 8).offset(x: 4, y: 11).opacity(0.3).transition(.opacity)
                 }
             }
+            .tumbling(exit.flips, progress: gone ? 1 : 0, anchor: anchor)
             .scaleEffect(gone ? exit.scale : held ? 1.06 : 1, anchor: anchor)
             .rotationEffect(gone ? exit.turn : .zero, anchor: anchor)
             .offset(gone ? exit.offset : held ? lift : .zero)
             .opacity(gone ? 0 : 1)
+    }
+}
+
+extension View {
+    /// 走掉的路上翻跟头（`Exit.flips`），`progress` 是走了几成。不翻的皮肤什么都不加，和原来一模一样。
+    @ViewBuilder func tumbling(_ flips: Double, progress: Double, anchor: UnitPoint) -> some View {
+        if flips == 0 {
+            self
+        } else {
+            rotation3DEffect(.degrees(360 * flips * progress), axis: (x: 0.5, y: 0.87, z: 0), anchor: anchor, perspective: 0.2)
+        }
     }
 }
 

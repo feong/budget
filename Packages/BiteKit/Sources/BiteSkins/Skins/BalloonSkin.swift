@@ -45,7 +45,7 @@ package struct BalloonSkin: Skin {
 
     package func piece(_ index: Int, of count: Int) -> Photo { photo("balloon", index, of: count, margin: Self.margin) }
     /// 云还没散，只露出球顶。
-    package func asleep(_ index: Int, of count: Int) -> Photo? { photo("balloon-nap", index, of: count, margin: Self.clouded) }
+    package func asleep(_ index: Int, of count: Int, scheme: ColorScheme) -> Photo? { photo("balloon-nap", index, of: count, margin: Self.clouded) }
 
     private func photo(_ file: String, _ index: Int, of count: Int, margin: EdgeInsets) -> Photo {
         Photo(Cell(file, index, of: Self.stances.count), at: spots(count: count)[index], box: Self.box, margin: margin, scale: scale(count: count), shot: Self.shot)

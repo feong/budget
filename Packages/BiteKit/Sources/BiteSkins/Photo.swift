@@ -408,6 +408,7 @@ public extension Skins {
         if board, let scene = skin.scene(scheme) { cells.append(scene.cell) }
         for count in Set(counts) where Board.counts.contains(count) {
             if board { cells += [skin.back(count: count, scheme: scheme), skin.piece(0, of: count).lit(skin, scheme), skin.front(count: count)].compactMap { $0?.cell } }
+            if board, covers { cells += [skin.asleep(0, of: count, scheme: scheme)?.lit(skin, scheme).cell].compactMap { $0 } }
             if covers, let cover = skin.cover(count: count, scheme: scheme) {
                 cells += [cover.photo?.cell].compactMap { $0 }
                 layers += cover.layers
@@ -421,7 +422,7 @@ public extension Skins {
         guard store else { return }
         let variants = 0..<skin.token(0).count
         switch skin.store {
-        case .jar:
+        case .jar, .pig:
             // 罐子里的东西本身和影子分开画，从刚读好的照片分出来；靠后的几份比照片暗，再从分出来的画。
             let parts = variants.flatMap { [skin.token($0, part: .bare), skin.token($0, part: skin.shade.part)] }
             DispatchQueue.concurrentPerform(iterations: parts.count) { _ = Darkroom.photo(parts[$0]) }

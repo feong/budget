@@ -368,19 +368,21 @@ let now = Date(timeIntervalSince1970: 1_797_000_000)
         }
         // 加了新皮肤却没让它一起轮（`SkinChoice.eras`），这里会少一种。
         #expect(seen.count == SkinID.allCases.count)
-        #expect(seen.values.min()! > 125)
+        #expect(seen.values.min()! > 120)
     }
 
     /// 换版本后同一天的皮肤不能变，否则 App 和还没刷新的小组件会对不上。
     @Test func dailySkinIsStable() {
         let week = (0..<6).map { SkinChoice.daily.skin(on: Day(2026, 12, 16) + $0).rawValue }
         #expect(week == ["pomegranate", "blueberry", "orange", "strawberry", "cash", "strawberry"])
-        // 12 月 24 日起三天里每天多三种，最后是十五天一轮。之前的日子不变。
+        // 12 月 24 日起三天里每天多三种，30 日起再多一种，最后是十六天一轮。之前的日子不变。
         #expect(SkinChoice.daily.skin(on: Day(2026, 12, 24)) == .koi && SkinChoice.daily.skin(on: Day(2026, 12, 25)) == .penguin)
-        let later = (0..<15).map { SkinChoice.daily.skin(on: Day(2026, 12, 26) + $0).rawValue }
-        #expect(later == ["capybara", "koi", "strawberry", "hedgehog", "cash", "chocolate", "blueberry", "orange", "balloon", "pomegranate", "jellyfish", "sheep", "flower", "penguin", "crab"])
-        #expect(Set(later).count == 15)
-        for day in [Day(2026, 12, 24), Day(2026, 12, 25), Day(2026, 12, 26)] { #expect(SkinChoice.daily.skin(on: day - 1) != SkinChoice.daily.skin(on: day)) }
+        #expect(SkinChoice.daily.skin(on: Day(2026, 12, 26)) == .capybara && SkinChoice.daily.skin(on: Day(2026, 12, 27)) == .koi)
+        #expect(SkinChoice.daily.skin(on: Day(2026, 12, 28)) == .strawberry && SkinChoice.daily.skin(on: Day(2026, 12, 29)) == .hedgehog)
+        let later = (0..<16).map { SkinChoice.daily.skin(on: Day(2026, 12, 30) + $0).rawValue }
+        #expect(later == ["koi", "hedgehog", "strawberry", "piggy", "cash", "chocolate", "blueberry", "capybara", "balloon", "pomegranate", "crab", "orange", "jellyfish", "penguin", "sheep", "flower"])
+        #expect(Set(later).count == 16)
+        for day in [Day(2026, 12, 24), Day(2026, 12, 25), Day(2026, 12, 26), Day(2026, 12, 30)] { #expect(SkinChoice.daily.skin(on: day - 1) != SkinChoice.daily.skin(on: day)) }
         #expect(SkinChoice.fixed(.cash).skin(on: Day(2026, 12, 16)) == .cash)
     }
 }

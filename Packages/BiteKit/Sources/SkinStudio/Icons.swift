@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 
 /// App 图标，每种皮肤一款，橘子的是默认那款。由 `Design/AppIcon/make_icon.py` 调用，它再转成着色版、摆进 Assets.xcassets。
 ///
-/// 和 App 里是同一样东西：一份份的几种，都少了右上角那一份；钞票是整个皮夹铺满图标，插着三张；整块屏幕会动的几种，是镜头凑近了拍 App 里的那片地方。
+/// 和 App 里是同一样东西：一份份的几种，都少了右上角那一份；钞票是整个皮夹铺满图标，插着三张；猪猪储蓄罐是一张瓷的猪脸铺满图标，正投进一枚金币；整块屏幕会动的几种，是镜头凑近了拍 App 里的那片地方。
 /// 主屏上只有手指头大，所以一款只有一样东西，占满整块。
 @MainActor final class Icons {
     /// 一款画三张：白天、夜里，还有一张只有东西、底下全黑的，转成着色版用。
@@ -48,6 +48,8 @@ import UniformTypeIdentifiers
             return try strawberry(light)
         case .koi:
             return koi(light)
+        case .piggy:
+            return try piggy(light)
         case .sheep:
             var stance = SheepSkin.stances[0]
             stance.heading = -0.55
@@ -152,6 +154,17 @@ import UniformTypeIdentifiers
             Image(decorative: wood, scale: 1).resizable().colorMultiply(Color(white: light == .alone ? 0.4 : 1))
             Image(decorative: berries, scale: 1).resizable()
         })
+    }
+
+    /// 一张猪脸铺满整块图标，没有底色：脸一直铺到画外，脑门上的投币口里正投进一枚金币。夜里也是粉瓷，深一点。
+    /// 着色版用另一张深釉的转：金币最亮，鼻子、耳朵次之。
+    private func piggy(_ light: Light) throws -> CGImage? {
+        let room = 268.0
+        var shot = Shot()
+        (shot.count, shot.variant, shot.h, shot.flags) = (1, 3, light == .day ? 0 : light == .night ? 1 : 2, 1 | 16)
+        let frame = CGRect(x: (Board.side - room) / 2, y: (Board.side - room) / 2, width: room, height: room)
+        let face = try Print.solid(try stage.shoot("piggy", frame: frame, scale: Self.side / 2 / room, samples: max(Int(176 * care), 4), shot: shot)).image()
+        return render(Image(decorative: face, scale: 1).resizable())
     }
 
     /// 拍两层：底下铺满的一层，每一份的印子都在；上面是除了最后一份以外的几份，连影子。`room` 是图标的边长合多少点。
