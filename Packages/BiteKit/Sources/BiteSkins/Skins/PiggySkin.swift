@@ -32,10 +32,11 @@ struct PiggySkin: Skin {
     /// 从左上角起，一排排往下数。
     func spots(count: Int) -> [CGPoint] {
         let (rows, _, across, down) = Self.layouts[Board.row(count)]
-        let all = rows.enumerated().flatMap { row, many in
-            (0..<many).map { place in
-                CGPoint(x: center.x + (CGFloat(place) - CGFloat(many - 1) / 2) * across, y: center.y + (CGFloat(row) - CGFloat(rows.count - 1) / 2) * down)
-            }
+        // 一步一步算：写成一个式子，编译器推不出类型，编译不过。
+        let all = rows.enumerated().flatMap { row, many -> [CGPoint] in
+            let left = center.x - CGFloat(many - 1) / 2 * across
+            let y = center.y + (CGFloat(row) - CGFloat(rows.count - 1) / 2) * down
+            return (0..<many).map { CGPoint(x: left + CGFloat($0) * across, y: y) }
         }
         return Array(all.prefix(max(count, 0)))
     }
