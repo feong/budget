@@ -56,7 +56,7 @@ package struct JellyfishSkin: Skin {
 
     package func piece(_ index: Int, of count: Int) -> Photo { photo("jellyfish", index, of: count) }
     /// 还没轮到，没亮。
-    package func asleep(_ index: Int, of count: Int) -> Photo? { photo("jellyfish-nap", index, of: count) }
+    package func asleep(_ index: Int, of count: Int, scheme: ColorScheme) -> Photo? { photo("jellyfish-nap", index, of: count) }
 
     private func photo(_ file: String, _ index: Int, of count: Int) -> Photo {
         Photo(Cell(file, index, of: Self.stances.count), at: spots(count: count)[index], box: Self.box, margin: Self.margin, scale: scale(count: count), shot: Self.shot)

@@ -240,21 +240,38 @@ private extension Skin {
 
     // MARK: 猪猪储蓄罐
 
-    /// 碟子是一张猪脸，原点在画布正中，耳朵让碟子的方框高出一截，所以圆心按底边量。金币几种份数共用一张，和蓝莓一样。
+    /// 金币直接躺在页面上。正面、背面几种份数共用一张，和蓝莓一样；背面的珐琅浅色、深色各一张。压过的痕迹每种份数一张，拿平的页面来比，
+    /// 两种底色上浓淡不一样：浅的上面看的是暗的那道边，黑的上面看的是亮的那道。
     private var piggy: [Assignment] {
-        let skin = Skins.skin(.piggy)
-        func shot(_ dish: CGRect) -> Shot {
-            var shot = slab(CGRect(x: dish.minX, y: dish.maxY - dish.width, width: dish.width, height: dish.width), corner: dish.width / 2)
-            shot.f = 1
-            return shot
+        let skin = Skins.skin(.piggy), most = Board.counts.upperBound
+        func coins(_ photo: (Int) -> Photo, back: Bool, night: Bool) -> Assignment {
+            Assignment(file: photo(0).cell.file, cells: (0..<most).map { index in
+                let photo = photo(index)
+                var shot = Shot()
+                (shot.count, shot.variant, shot.f, shot.h) = (1, Int32(index), back ? 1 : 0, night ? 1 : 0)
+                return piece("piggy", centered(photo.natural), shot, place([middle], size: skin.scale(count: most) / photo.zoom), flags: Part.desk)
+            })
         }
-        return holders(skin, "piggy", shot) + covers(skin, "piggy", shot) + [fruits(skin, "piggy"), tokens(skin, "piggy", reach: 27) { index in
-            var shot = Shot()
-            shot.count = 1
-            shot.variant = Int32(index)
-            shot.g = 1
-            return shot
-        }]
+        func trace(_ count: Int, _ scheme: ColorScheme) -> Assignment {
+            let photo = skin.holder(count: count, scheme: scheme), night = scheme == .dark
+            return Assignment(file: photo.cell.file, cells: [{ [self] in
+                var shot = Shot()
+                shot.count = Int32(count)
+                let pressed = try take("piggy", photo.frame, Part.holder | Part.desk, shot, laid(skin, count), samples: 192)
+                let flat = try take("piggy", photo.frame, Part.desk, shot, laid(skin, count), samples: 192)
+                return Print.trace(pressed, over: flat, ink: night ? .zero : SIMD3(0.42, 0.20, 0.22), dark: night ? 1.0 : 0.75, light: night ? 1.5 : 1.1)
+            }])
+        }
+        return Board.counts.flatMap { [trace($0, .light), trace($0, .dark)] } + [
+            coins({ skin.piece($0, of: most) }, back: false, night: false),
+            coins({ skin.asleep($0, of: most, scheme: .light)! }, back: true, night: false),
+            coins({ skin.asleep($0, of: most, scheme: .dark)! }, back: true, night: true),
+            tokens(skin, "piggy", reach: 27) { index in
+                var shot = Shot()
+                (shot.count, shot.variant, shot.g) = (1, Int32(index), 1)
+                return shot
+            },
+        ]
     }
 
     // MARK: 石榴
@@ -330,7 +347,7 @@ private extension Skin {
             }
         }
         func fleet(_ scheme: ColorScheme, cloud: Bool) -> Assignment {
-            let photos = (0..<most).map { ((cloud ? skin.asleep($0, of: most) : nil) ?? skin.piece($0, of: most)).lit(skin, scheme) }
+            let photos = (0..<most).map { ((cloud ? skin.asleep($0, of: most, scheme: scheme) : nil) ?? skin.piece($0, of: most)).lit(skin, scheme) }
             return Assignment(file: photos[0].cell.file, cells: photos.enumerated().map { one($0, $1.natural, scheme, cloud: cloud, size: BalloonSkin.radius * BalloonSkin.shot, scale: scale) })
         }
         return [ColorScheme.light, .dark].flatMap { scheme -> [Assignment] in
@@ -365,7 +382,7 @@ private extension Skin {
             }
         }
         func flock(asleep: Bool) -> Assignment {
-            let photos = (0..<most).map { (asleep ? skin.asleep($0, of: most) : nil) ?? skin.piece($0, of: most) }
+            let photos = (0..<most).map { (asleep ? skin.asleep($0, of: most, scheme: .light) : nil) ?? skin.piece($0, of: most) }
             return Assignment(file: photos[0].cell.file, cells: photos.enumerated().map { one($0, $1.natural, asleep: asleep, size: Double(shot), scale: scale) })
         }
         let token = skin.token(0), square = CGRect(x: -50, y: -50, width: 100, height: 100)
@@ -420,7 +437,7 @@ private extension Skin {
             }
         }
         func school(_ scheme: ColorScheme, asleep: Bool) -> Assignment {
-            let photos = (0..<most).map { ((asleep ? skin.asleep($0, of: most) : nil) ?? skin.piece($0, of: most)).lit(skin, scheme) }
+            let photos = (0..<most).map { ((asleep ? skin.asleep($0, of: most, scheme: scheme) : nil) ?? skin.piece($0, of: most)).lit(skin, scheme) }
             return Assignment(file: photos[0].cell.file, cells: photos.enumerated().map { one($0, $1.natural, scheme, asleep: asleep, size: Double(JellyfishSkin.radius * JellyfishSkin.shot), scale: scale) })
         }
         return [ColorScheme.light, .dark].flatMap { scheme -> [Assignment] in
@@ -463,7 +480,7 @@ private extension Skin {
         /// 十只一条，醒着的和趴着睡的各一条。
         func flock(asleep: Bool) -> Assignment {
             let most = Board.counts.upperBound
-            let photos = (0..<most).map { (asleep ? skin.asleep($0, of: most) : nil) ?? skin.piece($0, of: most) }
+            let photos = (0..<most).map { (asleep ? skin.asleep($0, of: most, scheme: .light) : nil) ?? skin.piece($0, of: most) }
             return Assignment(file: photos[0].cell.file, cells: photos.enumerated().map { sheep($0, $1.natural, asleep: asleep, size: SheepSkin.shot, scale: scale) })
         }
         let side = 31 * 2 * TokenView.margin, token = skin.token(0)

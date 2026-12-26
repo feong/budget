@@ -1,10 +1,11 @@
 import BiteCore
 import SwiftUI
 
-/// 一天一只猪脸瓷碟，一份是一枚金币，围着鼻子摆一圈，各躺在自己的浅窝里。花掉时翻着跟头往外飞走，窝底露出一个猪鼻子印。
-/// 还没轮到的那天扣着一只瓷盖，盖上是睡着的猪脸。存下的投进一只玻璃小猪，看得见肚子里越堆越高。深色模式下换一只梅子色釉的。
+/// 没有碟子，一份是一枚金币，直接摆在页面上，一排一排的。花掉时翻着跟头飞走，原地不填颜色，只留一点压过的痕迹。
+/// 还没轮到的那天金币背面朝上：粉色的珐琅，画着小猪的背影，屁股上一条打着卷的金尾巴；轮到时一枚接一枚翻过来。
+/// 存下的投进一只玻璃小猪，看得见肚子里越堆越高。
 ///
-/// 小猪、金币都是自己设计的，不照着任何卡通形象画；金币上压的也是这张猪脸，不写面额，不参照任何真币。
+/// 小猪、金币都是自己设计的，不照着任何卡通形象画；金币上不写面额，不参照任何真币。
 struct PiggySkin: Skin {
     let id = SkinID.piggy
     let store = StoreKind.pig
@@ -14,55 +15,56 @@ struct PiggySkin: Skin {
     let shade = Shade(offset: CGVector(dx: 0.03, dy: 0.058), blur: 6, strength: 0.34)
     let palette = Palette(backdrop: 0xFDF4F2, dark: 0x1E1518, accent: 0xE8808F)
 
-    private let center = CGPoint(x: 170, y: 177)
-    /// 碟子的半径。
-    private let radius: CGFloat = 138
+    private let center = CGPoint(x: 170, y: 170)
     /// 一枚金币原来多宽。
     private static let coin: CGFloat = 52
-
-    /// 3 到 10 份：离鼻子正中多远，一枚画成原来的几倍，第一枚在哪（度，0 朝右，90 朝上）。鼻子的左右两边窄，份数少、金币大的时候让开那两处。
-    private static let rings: [(radius: CGFloat, scale: CGFloat, start: Double)] = [
-        (79, 1.60, 30), (80, 1.56, 45), (83, 1.44, 90), (86, 1.32, 90), (89, 1.21, 90), (91.5, 1.11, 67.5), (94, 1.02, 90), (96, 0.94, 90),
-    ]
     /// 照片是按几倍拍的。
-    private static let shot: CGFloat = 1.5
+    private static let shot: CGFloat = 1.7
 
-    func scale(count: Int) -> CGFloat { Self.rings[Board.row(count)].scale }
+    /// 3 到 10 份：从上到下每排几枚，一枚画成原来的几倍，左右、上下各隔多远。
+    private static let layouts: [(rows: [Int], scale: CGFloat, across: CGFloat, down: CGFloat)] = [
+        ([1, 2], 2.04, 120, 108), ([2, 2], 2.00, 118, 118), ([2, 3], 1.82, 108, 100), ([3, 3], 1.82, 108, 108),
+        ([2, 3, 2], 1.73, 104, 92), ([3, 2, 3], 1.73, 104, 92), ([3, 3, 3], 1.65, 98, 98), ([3, 4, 3], 1.44, 84, 80),
+    ]
 
-    /// 从 `start` 起顺时针数一圈。
+    func scale(count: Int) -> CGFloat { Self.layouts[Board.row(count)].scale }
+
+    /// 从左上角起，一排排往下数。
     func spots(count: Int) -> [CGPoint] {
-        let ring = Self.rings[Board.row(count)], around = max(count, Board.counts.lowerBound)
-        return (0..<max(count, 0)).map { index in
-            let angle = (ring.start - 360 / Double(around) * Double(index)) * .pi / 180
-            return CGPoint(x: center.x + cos(angle) * ring.radius, y: center.y - sin(angle) * ring.radius)
+        let (rows, _, across, down) = Self.layouts[Board.row(count)]
+        let all = rows.enumerated().flatMap { row, many in
+            (0..<many).map { place in
+                CGPoint(x: center.x + (CGFloat(place) - CGFloat(many - 1) / 2) * across, y: center.y + (CGFloat(row) - CGFloat(rows.count - 1) / 2) * down)
+            }
         }
+        return Array(all.prefix(max(count, 0)))
     }
 
     func reach(count: Int) -> CGFloat { Self.coin / 2 * scale(count: count) }
-    /// 点在金币上、边上一点点都算；点鼻子、点碟子的空处不算。
+    /// 点在金币上、边上一点点都算。
     func slot(at point: CGPoint, count: Int, spent: Set<Int>) -> Int? { nearest(to: point, count: count, within: reach(count: count) * 1.25) }
 
-    func piece(_ index: Int, of count: Int) -> Photo {
-        Photo(Cell("piggy", index, of: 10), at: spots(count: count)[index], box: CGSize(width: Self.coin, height: Self.coin),
-              margin: EdgeInsets(top: 8, leading: 8, bottom: 15, trailing: 15), scale: scale(count: count), shot: Self.shot)
+    func piece(_ index: Int, of count: Int) -> Photo { coin("piggy", index, of: count) }
+    /// 背面朝上。
+    func asleep(_ index: Int, of count: Int, scheme: ColorScheme) -> Photo? { coin("piggy-back" + (scheme == .dark ? "-dark" : ""), index, of: count) }
+
+    private func coin(_ file: String, _ index: Int, of count: Int) -> Photo {
+        Photo(Cell(file, index, of: 10), at: spots(count: count)[index], box: CGSize(width: Self.coin, height: Self.coin),
+              margin: EdgeInsets(top: 10, leading: 10, bottom: 20, trailing: 20), scale: scale(count: count), shot: Self.shot)
     }
 
-    /// 碟子连两只耳朵。底下比上面高出来的一截是耳朵。
+    /// 花掉以后留下的痕迹：每枚底下浅浅一圈印子，只有一点深浅，没有底色，别处全透明。比金币小一点，金币还在时看不见。
     func back(count: Int, scheme: ColorScheme) -> Photo? {
-        Photo(Cell("piggy-dish-\(count)" + (scheme == .dark ? "-dark" : "")),
-              of: CGRect(x: center.x - radius, y: center.y - radius - 14, width: radius * 2, height: radius * 2 + 14), left: 17, top: 13, right: 47, bottom: 62)
+        let coins = spots(count: max(count, Board.counts.lowerBound)).map { CGRect(around: $0, width: reach(count: count) * 2, height: reach(count: count) * 2) }
+        return Photo(Cell("piggy-trace-\(count)" + (scheme == .dark ? "-dark" : "")), of: coins.reduce(.null) { $0.union($1) }, left: 4, top: 4, right: 4, bottom: 4)
     }
 
-    /// 还没轮到的那天扣着的盖：睡着的猪脸，耳朵是碟子的，露在外面。轮到时盖子被拿起来移走。几枚都是同一只。
-    func cover(count: Int, scheme: ColorScheme) -> Cover? {
-        Cover(Photo(Cell("piggy-lid" + (scheme == .dark ? "-dark" : "")), of: CGRect(around: center, width: radius * 2 + 6, height: radius * 2 + 6),
-                    left: 18, top: 18, right: 75, bottom: 100),
-              opening: .lift(Exit(offset: CGSize(width: 170, height: -250), turn: .degrees(12), scale: 1.1)))
-    }
+    /// 没有盖子：金币自己翻过来。
+    func cover(count: Int, scheme: ColorScheme) -> Cover? { Cover(nil, opening: .turnover) }
 
     /// 往外弹起来，翻一个半跟头。
     func exit(_ index: Int, of count: Int) -> Exit {
-        let spot = spots(count: count)[index], dx = (spot.x - center.x) / Self.rings[Board.row(count)].radius, dy = (spot.y - center.y) / Self.rings[Board.row(count)].radius
+        let spot = spots(count: count)[index], dx = (spot.x - center.x) / 130, dy = (spot.y - center.y) / 130
         return Exit(offset: CGSize(width: dx * 120, height: dy * 70 - 90), turn: .degrees(dx < 0 ? -24 : 24), scale: 0.86, flips: 1.5)
     }
 }

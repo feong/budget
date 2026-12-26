@@ -111,8 +111,8 @@ import Testing
         // 夜里自己亮着的（热气球），深色模式下是另外拍的一套。
         for scheme in [ColorScheme.light, .dark] {
             photos += (0..<count).map { skin.piece($0, of: count).lit(skin, scheme) }
-            // 还没轮到的那天，羊趴着睡，热气球埋在云里，企鹅头上落着雪。
-            photos += (0..<count).compactMap { skin.asleep($0, of: count)?.lit(skin, scheme) }
+            // 还没轮到的那天，羊趴着睡，热气球埋在云里，企鹅头上落着雪，金币背面朝上。
+            photos += (0..<count).compactMap { skin.asleep($0, of: count, scheme: scheme)?.lit(skin, scheme) }
         }
         if let front = skin.front(count: count) { photos.append(front) }
         // 还没轮到的日子盖着的：整个的橘子、合上的皮夹、碟子和木板的盖子。羊没有盖子，天没亮。
@@ -135,7 +135,7 @@ import Testing
     /// 照片的大小和皮肤里写的对得上。改了摆法、大小，忘了重拍，照片就会被拉长、压扁。
     @Test(arguments: SkinID.allCases, Board.counts) func photosFitTheirPlaces(id: SkinID, count: Int) throws {
         let skin = Skins.skin(id)
-        let bodies = (0..<count).flatMap { [skin.piece($0, of: count), skin.asleep($0, of: count)] }.compactMap { $0 }
+        let bodies = (0..<count).flatMap { [skin.piece($0, of: count), skin.asleep($0, of: count, scheme: .light), skin.asleep($0, of: count, scheme: .dark)] }.compactMap { $0 }
         var photos = bodies + bodies.map { $0.lit(skin, .dark) } + [skin.front(count: count)].compactMap { $0 }
         for scheme in [ColorScheme.light, .dark] {
             let cover = skin.cover(count: count, scheme: scheme)
@@ -162,13 +162,9 @@ import Testing
                 #expect(hypot(body.midX - holder.midX, body.midY - holder.midY) + body.width / 2 <= holder.width / 2 - 12, "\(index)")
             }
             if id == .piggy {
-                // 圆的是脸，上面多出来的一截是耳朵；正中鼓着鼻子（半宽 38、半高 28），金币不压着它，也不挨着碟沿。
-                let face = CGPoint(x: holder.midX, y: holder.maxY - holder.width / 2), dx = body.midX - face.x, dy = body.midY - face.y, coin = body.width / 2
-                #expect(hypot(dx, dy) + coin <= holder.width / 2 - 9, "\(index)")
-                for step in 0..<72 {
-                    let angle = Double(step) * .pi / 36, x = dx + coin * cos(angle), y = dy + coin * sin(angle)
-                    #expect(hypot(x / 38, y / 28) >= 1, "\(index)")
-                }
+                // 金币没有碟子托着，直接摆在页面上：一枚都不出画布，两枚之间留着空。
+                #expect(CGRect(x: 0, y: 0, width: Board.side, height: Board.side).contains(body), "\(index)")
+                for other in bodies[(index + 1)...] { #expect(hypot(body.midX - other.midX, body.midY - other.midY) >= body.width + 5, "\(index)") }
             }
             for other in bodies[(index + 1)...] {
                 // 方框的角上是空的，挨着的可以重一点。
@@ -179,7 +175,7 @@ import Testing
     }
 
     /// 拿起来的盖子拆成三层：影子留在底下，盖子本身叠上去，要和盖着时的整张照片一样，开始动的那一下才看不出换过。
-    @Test(arguments: [SkinID.orange, .blueberry, .strawberry, .pomegranate, .koi, .chocolate, .piggy], [ColorScheme.light, .dark])
+    @Test(arguments: [SkinID.orange, .blueberry, .strawberry, .pomegranate, .koi, .chocolate], [ColorScheme.light, .dark])
     func aLiftedCoverStartsFromTheSamePicture(id: SkinID, scheme: ColorScheme) throws {
         let cover = try #require(Skins.skin(id).cover(count: 6, scheme: scheme)), photo = try #require(cover.photo)
         #expect(cover.layers.map(\.part) == [.bare, .cast, Cover.shade])
@@ -190,6 +186,25 @@ import Testing
                 #expect(abs(bare[channel] + cast[channel] * (1 - bare[at + 3]) - whole[channel]) < 0.1, "\(at) \(channel)")
             }
         }
+    }
+
+    /// 没有盖子、自己翻过来的（金币）：还没轮到时每一枚都是另一面，摆的地方、大小和正面一样，翻到一半换照片时才对得上。
+    @Test(arguments: SkinID.allCases, Board.counts) func whatTurnsOverHasTwoFacesOfTheSameSize(id: SkinID, count: Int) throws {
+        let skin = Skins.skin(id)
+        for scheme in [ColorScheme.light, .dark] {
+            guard case .turnover? = skin.cover(count: count, scheme: scheme)?.opening else { continue }
+            for index in 0..<count {
+                let front = skin.piece(index, of: count).lit(skin, scheme), back = try #require(skin.asleep(index, of: count, scheme: scheme)).lit(skin, scheme)
+                #expect(front.frame == back.frame && front.subject == back.subject && front.zoom == back.zoom && front.cell != back.cell, "\(index)")
+            }
+        }
+    }
+
+    /// 金币花掉以后只留一点痕迹（12-26 Feong）：没有填色的底，最实的地方也是淡淡的，金币还在时全被盖住。
+    @Test(arguments: Board.counts, [ColorScheme.light, .dark]) func aSpentCoinLeavesOnlyATrace(count: Int, scheme: ColorScheme) throws {
+        let skin = Skins.skin(.piggy), photo = try #require(skin.back(count: count, scheme: scheme))
+        let marks = glance(try #require(Darkroom.photo(photo.cell)), side: 96).enumerated().filter { $0.offset % 4 == 3 }.map(\.element)
+        #expect(marks.max()! < 0.4 && marks.max()! > 0.03 && marks.reduce(0, +) / Double(marks.count) < 0.03, "\(marks.max()!)")
     }
 
     /// 底色就是水、草地、天的平均颜色：App 里活的那片淡进来时，看不出底下换过。

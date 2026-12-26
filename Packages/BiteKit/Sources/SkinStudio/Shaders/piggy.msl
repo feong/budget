@@ -1,11 +1,10 @@
-// 一只猪脸瓷碟，从正上方看：圆碟就是脸，上沿伸出两只耳朵，正中鼓着鼻子，金币围着鼻子一圈，各躺在自己的浅窝里。
-// 还没轮到时扣着一只瓷盖，盖上是睡着的猪脸：眼睛闭成两道弯，两团腮红，脑门上一道投币口。
-// 标志位 1 是金币，2 是碟子，4 是桌面，8 是盖，16 是图标上铺满整块的那张脸（这时金币只有一枚，正投进脑门上的投币口）。
-// 参数：a 碟子的半径，c、d 碟子的中心；f 是 1 时碟子有鼻子、耳朵（单拍一枚金币时底下只要一块平的瓷）；
-// g 是 1 时金币随便搁在桌上（存放处里用的单独一枚）；h 是 1 时换夜里的釉。落点的 w 是一枚画成原来的几倍，没给就是 1。
-#define CEILING (s.flags & (8 | 16) ? 92.0f : 34.0f)
+// 金币，直接躺在页面上，没有东西装着。正面压着一张小猪脸；背面是粉色的珐琅，画着小猪的背影，屁股上一条打着卷的金尾巴，还没轮到的日子背面朝上。
+// 标志位 1 是金币，2 是页面上压过的印子（金币花掉以后留下的），4 是页面，16 是图标上铺满整块的那张脸（这时金币只有一枚，正投进脑门上的投币口）。
+// 参数：f 是 1 时背面朝上；g 是 1 时金币随便搁着（存放处里用的单独一枚）；h 是 1 时换深色模式的颜色，2 是着色版图标用的深釉。
+// 落点的 w 是一枚画成原来的几倍，没给就是 1。
+#define CEILING (s.flags & 16 ? 92.0f : 34.0f)
 
-constant float FOOT = -24, COIN = 26, THICK = 6.4f, SUNK = 3.0f;
+constant float COIN = 26, THICK = 6.4f;
 
 static float size(constant float4 *spots) { return spots[0].w > 0 ? spots[0].w : 1; }
 
@@ -34,13 +33,15 @@ static float swell(float2 p) { float2 t = p * p / (134 * 134); return -32 * sqrt
 
 // MARK: 金币
 
-/// 金币正面压着的花样，0 是底，1 是最高：一圈小珠子里面一张小猪脸，自己画的，不写面额。
-static float relief(float2 p) {
-    float r = length(p);
+/// 边上那圈小珠子，正反面、印子里都有。1 是珠子正中。
+static float beads(float2 p) {
     const float ring = 19.6f, many = 30;
     float a = atan2(p.y, p.x) * many / (2 * PI), one = (a - round(a)) * 2 * PI * ring / many;
-    float bead = smoothstep(1.5f, 0.3f, length(float2(one, r - ring))) * 0.55f;
-    if (r > 17.6f) return bead;
+    return smoothstep(1.5f, 0.3f, length(float2(one, length(p) - ring)));
+}
+/// 金币正面压着的花样，0 是底，1 是最高：一圈小珠子里面一张小猪脸，自己画的，不写面额。
+static float relief(float2 p) {
+    if (length(p) > 17.6f) return beads(p) * 0.55f;
     float2 m = float2(abs(p.x), p.y);
     p.y += 1.8f;
     m.y += 1.8f;
@@ -54,7 +55,23 @@ static float relief(float2 p) {
     return h - smoothstep(0.45f, -0.6f, length(m - float2(5.6f, 5.0f)) - 1.35f) * 0.60f;
 }
 
-/// 从场景里的一点换到第 `i` 枚自己的坐标（原来大小）：原点是币底正中，正面朝 +z。
+/// 背面的花样：x 是尾巴有多高，y 是在不在背影里面，z 是边上那圈珠子有多高。
+static float3 rear(float2 p) {
+    if (length(p) > 17.6f) return float3(0, 0, beads(p));
+    float2 q = p + float2(0, 1.8f), m = float2(abs(q.x), q.y);
+    float shape = min(oval(q, float2(12.8f, 11.4f)), ear(m, float2(7.4f, 7.6f), float2(11.4f, 13.4f), 4.4f, 1.7f));
+    // 尾巴：从外往里绕一圈半，越绕越小。每绕一圈离正中多远是算得出来的，两头再各补一个圆头。
+    const float from = -1.1f, to = from + 3.1f * PI, out = 7.0f, in = 2.4f;
+    float2 c = q + float2(0, 1.6f);
+    float tail = min(length(c - out * float2(cos(from), sin(from))), length(c - in * float2(cos(to), sin(to)))), a = atan2(c.y, c.x);
+    for (int i = 0; i < 3; i++) {
+        float t = (a + 2 * PI * i - from) / (to - from);
+        if (t >= 0 && t <= 1) tail = min(tail, abs(length(c) - mix(out, in, t)));
+    }
+    return float3(smoothstep(1.35f, 0.45f, tail), smoothstep(0.5f, -0.5f, shape), 0);
+}
+
+/// 从场景里的一点换到第 `i` 枚自己的坐标（原来大小）：原点是币底正中，朝上的一面朝 +z。
 static float3 coin(float3 p, int i, constant Shot &s, constant float4 *spots) {
     if (s.flags & 16) {
         // 插在投币口里，露出大半枚，花样朝着看的人。
@@ -62,124 +79,71 @@ static float3 coin(float3 p, int i, constant Shot &s, constant float4 *spots) {
         p.yz = turn(p.yz, -0.06f);
         return p / BIG_COIN;
     }
-    float k = size(spots);
-    p = (p - float3(spots[i].xy, 0)) / k;
-    int id = i + s.variant;
+    p = (p - float3(spots[i].xy, 0)) / size(spots);
     if (s.g > 0) {
         // 随便搁着：稍稍斜一点，花样朝哪边都行。
         float3 r = hash33(float3(s.variant * 2.3f + 0.7f, 5.3f, 1.9f)) * 2 - 1;
-        p.z -= FOOT + 3.4f + 3 * abs(r.x) + 3 * abs(r.y);
+        p.z -= 3.4f + 3 * abs(r.x) + 3 * abs(r.y);
         p.xz = turn(p.xz, r.x * 0.17f);
         p.yz = turn(p.yz, r.y * 0.17f);
         p.xy = turn(p.xy, r.z * PI);
     } else {
-        p.z += SUNK;
         // 每枚歪一点点，不像印出来的。
-        p.xy = turn(p.xy, (hash11(id * 3.7f + 1.3f) * 2 - 1) * 0.30f);
+        p.xy = turn(p.xy, (hash11((i + s.variant) * 3.7f + 1.3f) * 2 - 1) * 0.30f);
     }
     return p;
 }
 
-/// 正面离币底多高：边上一圈高的，里面低下去，中间又微微鼓起来，上面压着花样。
-static float face(float2 p) {
+/// 朝上的一面离币底多高：边上一圈高的，里面低下去，中间又微微鼓起来，上面压着花样。背面的珐琅填得平，只有尾巴和珠子高出来。
+static float face(float2 p, bool back) {
     float r = length(p), field = smoothstep(COIN - 2.4f, COIN - 4.2f, r);
-    return field > 0 ? THICK - field * (1.35f - 0.35f * (1 - r * r / 480) - 1.25f * relief(p)) : THICK;
+    if (field <= 0) return THICK;
+    if (!back) return THICK - field * (1.35f - 0.35f * (1 - r * r / 480) - 1.25f * relief(p));
+    float3 k = rear(p);
+    return THICK - field * (1.2f - 0.5f * k.y - 0.9f * k.x - 0.7f * k.z);
 }
 
-static float disc(float3 q) {
+static float disc(float3 q, bool back) {
     float r = length(q.xy);
     float d = slab(r - COIN, q.z, 0, THICK, 1.5f);
     if (d > 3) return d;
-    if (q.z > THICK * 0.4f && r < COIN - 1) return max(d, (q.z - face(q.xy)) * 0.62f);
+    if (q.z > THICK * 0.4f && r < COIN - 1) return max(d, (q.z - face(q.xy, back)) * 0.62f);
     // 边上的齿。
     float a = atan2(q.y, q.x) * 90 / (2 * PI);
     return d + 0.2f * abs(a - round(a)) * smoothstep(2.0f, 0.5f, abs(q.z - THICK * 0.5f));
 }
 
 static float coins(float3 p, constant Shot &s, constant float4 *spots, thread int &mine) {
-    if (s.flags & 16) return disc(coin(p, 0, s, spots)) * BIG_COIN;
+    if (s.flags & 16) return disc(coin(p, 0, s, spots), false) * BIG_COIN;
     float d = 1e5f, k = size(spots);
     for (int i = 0; i < s.count; i++) {
         float far = length(p.xy - spots[i].xy) - (COIN + 6) * k;
         if (far > 6 && s.g <= 0) { d = min(d, far); continue; }
-        float one = disc(coin(p, i, s, spots)) * k;
+        float one = disc(coin(p, i, s, spots), s.f > 0) * k;
         if (one < d) { d = one; mine = i; }
     }
     return d;
 }
 
-// MARK: 碟子和盖
+// MARK: 页面
 
-constant float2 EAR_A = float2(64, 88), EAR_B = float2(106, 134);
-constant float2 SNOUT = float2(38, 28), NOSTRIL = float2(12.5f, 0);
-
-static float nostrils(float2 q, float2 r) { return oval(float2(abs(q.x) - NOSTRIL.x * r.x, q.y), float2(5.0f, 7.8f) * r.y); }
-
-/// 窝底的印子：一圈鼻子，两个鼻孔。1 是压得最深的地方。
-static float snoutprint(float2 p) {
-    float ring = smoothstep(1.5f, 0.3f, abs(oval(p, float2(11.5f, 8.4f)) + 0.6f));
-    return max(ring, smoothstep(0.8f, -0.8f, oval(float2(abs(p.x) - 4.0f, p.y), float2(1.6f, 2.7f))));
-}
-
-static float dish(float3 p, constant Shot &s, constant float4 *spots) {
-    float2 c = p.xy - float2(s.c, s.d);
-    float r = length(c);
-    float d = slab(r - s.a, p.z, FOOT, 7, 6.5f), k = size(spots);
-    if (s.f > 0 && c.y > 20) {
-        float e = ear(float2(abs(c.x), c.y), EAR_A, EAR_B, 44, 18), flap = slab(e, p.z, FOOT + 5, 5, 6);
-        if (flap < 12) flap = smax(flap, -slab(e + 10, p.z, -3.5f, 60, 4), 5);
-        d = smin(d, flap, 5);
-    }
-    // 鼻子比碟沿高，在它上方时不能只看碟子有多远。
-    if (d > (s.f > 0 && r < 60 ? 24 : 9)) return r < 60 && s.f > 0 ? d - 12 : d;
-    d = smax(d, -slab(r - s.a + 9, p.z, 0, 80, 6), 5);
-    // 一枚金币一个浅窝，窝底压着一个猪鼻子印，金币拿走了才看得见。
+/// 页面是平的。金币躺过的地方浅浅陷下去一圈，里面印着一圈珠子，比金币小一点，金币还在时一点都不露出来。
+static float page(float3 p, constant Shot &s, constant float4 *spots) {
+    float d = p.z, k = size(spots);
+    if (!(s.flags & 2)) return d;
     for (int i = 0; i < s.count; i++) {
         float2 q = p.xy - spots[i].xy;
-        float edge = length(q) - (COIN + 1.6f) * k;
+        float edge = length(q) - (COIN - 1.8f) * k;
         if (edge > 6) continue;
-        d = smax(d, -slab(edge, p.z, -SUNK * k, 60, 1.6f), 1.8f);
-        if (edge < -4 && p.z < 3) d += 0.9f * k * snoutprint(q / k) * (1 - smoothstep(0.6f, 2.6f, abs(d)));
-    }
-    if (s.f > 0 && r < 56) {
-        float nose = slab(oval(c, SNOUT), p.z - 1.4f * (1 - r * r / 900), -6, 13, 7);
-        nose = smax(nose, -slab(nostrils(c, 1), p.z, 5, 60, 1.5f), 3.5f);
-        d = smin(d, nose, 4);
+        d = smax(d, -slab(edge, p.z, -1.5f * k, 60, 0.8f * k), 1.4f * k);
+        if (edge < -3) d += 0.5f * k * beads(q / k);
     }
     return d;
 }
 
-constant float LID = 64;
-constant float2 LID_SNOUT = float2(0, -20);
-/// 盖顶在离正中 `r` 的地方有多高。
-static float dome(float r, constant Shot &s) { float t = r / (s.a + 3); return 4 + (LID - 4) * pow(max(1 - pow(t, 2.5f), 0.0f), 0.5f); }
-
-/// 盖：胖胖的一团，正中一只大鼻子。
-static float lid(float3 p, constant Shot &s) {
-    float2 c = p.xy - float2(s.c, s.d);
-    float r = length(c), R = s.a + 3;
-    // 圆鼓鼓的顶：按扁的椭球算，边上圆着收下来。
-    float d = max(ellipsoid(float3(c, p.z - 12), float3(R, R, LID - 12)), 2 - p.z);
-    float side = slab(r - R, p.z, 2, 22, 10);
-    d = smin(d, side, 6);
-    if (p.z < 30 || d > 24) return d;
-    float2 q = c - LID_SNOUT;
-    float nose = slab(oval(q, float2(47, 35)), p.z - 2.5f * (1 - dot(q, q) / 1600), 40, LID + 12, 9);
-    nose = smax(nose, -slab(nostrils(q, 1.27f), p.z, LID + 1, 120, 1.5f), 4.5f);
-    d = smin(d, nose, 5);
-    // 投币口。
-    return smax(d, -slab(box2(c - float2(0, 74), float2(27, 4.2f), 4.2f), p.z, 34, 120, 1), 3);
-}
-
-/// 闭着的眼睛：往下弯的一道。返回离笔画正中多远。
-static float lash(float2 c) {
-    float2 q = float2(abs(c.x) - 66, c.y - 34);
-    float a = clamp(atan2(q.x, -q.y), -1.05f, 1.05f);
-    return length(q - 17 * float2(sin(a), -cos(a)));
-}
-
 // MARK: 图标
 
+static float nostrils(float2 q, float2 r) { return oval(float2(abs(q.x) - 12.5f * r.x, q.y), float2(5.0f, 7.8f) * r.y); }
 /// 鼻子底下一道浅浅的笑。返回离正中多远。
 static float smile(float2 p) {
     float2 q = p - float2(0, -76);
@@ -210,88 +174,58 @@ static float scene(float3 p, constant Shot &s, constant float4 *spots) {
     float d = 1e5f;
     int mine = 0;
     if (s.flags & 1) d = min(d, coins(p, s, spots, mine));
-    if (s.flags & 2) d = min(d, dish(p, s, spots));
-    if (s.flags & 4) d = min(d, p.z - FOOT);
+    if (s.flags & 4) d = min(d, page(p, s, spots));
     if (s.flags & 16) d = min(d, min(bigFace(p), bigEyes(p)));
-    if (s.flags & 8) {
-        float top = lid(p, s);
-        // 眼睛是釉上压下去的一道。
-        if (top < 3 && p.z > 20) top += 0.9f * smoothstep(3.2f, 1.2f, lash(p.xy - float2(s.c, s.d)));
-        d = min(d, top);
-    }
     return d;
 }
 
 static Matter look(float3 p, float3 n, constant Shot &s, constant float4 *spots) {
     Matter m;
     int mine = 0;
-    float gold = s.flags & 1 ? coins(p, s, spots, mine) : 1e5f, plate = s.flags & 2 ? dish(p, s, spots) : 1e5f;
-    float cover = s.flags & 8 ? lid(p, s) : 1e5f, eyes = s.flags & 16 ? bigEyes(p) : 1e5f;
-    if (s.flags & 16) plate = min(bigFace(p), eyes);
-    if (s.flags & 4 && p.z - FOOT < min(min(gold, plate), cover)) { m.layer = 3; m.color = 0.8f; m.spec = 0; return m; }
-    if (gold < min(plate, cover)) {
+    float gold = s.flags & 1 ? coins(p, s, spots, mine) : 1e5f, eyes = s.flags & 16 ? bigEyes(p) : 1e5f, pig = s.flags & 16 ? min(bigFace(p), eyes) : 1e5f;
+    if (s.flags & 4 && page(p, s, spots) < min(gold, pig)) { m.layer = 3; m.color = 0.8f; m.spec = 0; return m; }
+    m.layer = 1;
+    if (gold < pig) {
         float3 q = coin(p, mine, s, spots);
-        float h = relief(q.xy), r = length(q.xy), low = smoothstep(COIN - 2.6f, COIN - 4.2f, r) * (1 - smoothstep(0.15f, 0.55f, h)) * step(THICK * 0.5f, q.z);
-        m.layer = 1;
-        m.metal = 1;
+        float r = length(q.xy);
         // 每枚成色差一点；凹下去的地方深一点、暖一点。
         float3 bright = mix(hex(0xFFDF8E), hex(0xFFD37A), hash11((mine + s.variant) * 5.9f + 0.4f));
+        if (s.f > 0) {
+            float3 k = rear(q.xy);
+            if (smoothstep(COIN - 2.6f, COIN - 3.6f, r) * (1 - max(k.x, k.z)) * step(THICK * 0.5f, q.z) > 0.5f) {
+                // 粉珐琅，背影的地方浅一点。深色模式的页面是黑的，珐琅跟着深一点，才不刺眼。
+                bool night = s.h > 0;
+                m.color = mix(night ? hex(0xB85F75) : hex(0xF09CA8), night ? hex(0xD98A9A) : hex(0xFBC9CC), k.y);
+                m.rough = 0.12f;
+                m.spec = 0.05f;
+                return m;
+            }
+            m.metal = 1;
+            m.color = bright;
+            m.rough = 0.36f;
+            return m;
+        }
+        float low = smoothstep(COIN - 2.6f, COIN - 4.2f, r) * (1 - smoothstep(0.15f, 0.55f, relief(q.xy))) * step(THICK * 0.5f, q.z);
+        m.metal = 1;
         // 图标上的那枚正对着镜头，映不到灯，颜色亮一点补上。
         m.color = mix(bright, hex(0xF2B24E), low * 0.8f) * (s.flags & 16 ? float3(1.45f, 1.32f, 1.15f) : float3(1));
         m.rough = mix(0.36f, 0.46f, low) + 0.05f * noise3(q * 1.3f);
         return m;
     }
-    bool night = s.h > 0;
-    // 白天是粉的；夜里是梅子色的釉，鼻子、耳朵里面反过来亮一点。
-    float3 skin = night ? hex(0x84485D) : hex(0xF8C3C4), deep = night ? hex(0xC47F90) : hex(0xEB949E), dark = night ? hex(0x4A1E30) : hex(0xBF5767);
-    float3 well = night ? hex(0x562B3C) : deep;
-    float2 c = p.xy - float2(s.c, s.d);
-    float r = length(c);
+    // 图标上的脸：白天、夜里都是粉瓷，夜里深一点；着色版要金币最亮，换成深釉。
+    bool night = s.h > 0, plum = s.h > 1;
+    float3 skin = plum ? hex(0x7B4055) : night ? hex(0xD98C99) : hex(0xF6B6B8), deep = plum ? hex(0xCB7F90) : night ? hex(0xB9566C) : hex(0xE98993);
+    float3 dark = plum ? hex(0x4A1E30) : night ? hex(0x6E2739) : hex(0xBF5767);
+    float2 q = p.xy - BIG_SNOUT, b = (float2(abs(p.x), p.y) - float2(98, -36)) / float2(21, 15);
     m.rough = 0.15f;
     m.spec = 0.045f;
-    m.color = skin;
+    if (eyes <= pig) { m.color = night ? hex(0x1E0E16) : hex(0x3A2228); m.rough = 0.10f; m.spec = 0.05f; return m; }
     // 釉薄厚不匀，颜色有一点点深浅。
-    m.color *= 0.97f + 0.06f * fbm(float3(p.xy * 0.021f, 3), 3);
-    if (cover < plate) {
-        m.layer = 1;
-        float2 q = c - LID_SNOUT;
-        float nose = oval(q, float2(47, 35));
-        m.color = mix(m.color, deep, smoothstep(3.0f, -3.0f, nose) * step(30.0f, p.z) * 0.80f);
-        m.color = mix(m.color, dark, smoothstep(1.5f, -2.5f, nostrils(q, 1.27f)) * step(40.0f, p.z));
-        // 腮红。
-        float2 b = (float2(abs(c.x), c.y) - float2(92, -8)) / float2(20, 14);
-        m.color = mix(m.color, deep, exp(-dot(b, b) * 1.3f) * 0.75f);
-        m.color = mix(m.color, night ? hex(0xEBC3C6) : hex(0x5B3038), smoothstep(3.1f, 2.1f, lash(c)) * step(20.0f, p.z));
-        if (box2(c - float2(0, 74), float2(27, 4.2f), 4.2f) < 0 && p.z < dome(r, s) - 3) { m.color = dark * 0.5f; m.rough = 0.6f; }
-        return m;
-    }
-    if (s.flags & 16) {
-        float2 q = p.xy - BIG_SNOUT;
-        // 主屏上小，粉得深一点才站得住。
-        m.color *= night ? float3(0.86f, 0.80f, 0.84f) : float3(0.98f, 0.86f, 0.87f);
-        deep *= night ? float3(1.08f, 1, 1) : float3(0.98f, 0.84f, 0.85f);
-        if (eyes <= plate) { m.color = night ? hex(0x1E0E16) : hex(0x3A2228); m.rough = 0.10f; m.spec = 0.05f; return m; }
-        float2 b = (float2(abs(p.x), p.y) - float2(98, -36)) / float2(21, 15);
-        m.color = mix(m.color, deep, exp(-dot(b, b) * 1.3f) * 0.6f);
-        m.color = mix(m.color, deep, smoothstep(-7.0f, -12.0f, bigEar(p.xy)) * 0.85f);
-        m.color = mix(m.color, deep, smoothstep(3.0f, -3.0f, oval(q, BIG_R)) * 0.85f);
-        m.color = mix(m.color, dark, max(smoothstep(1.5f, -2.5f, nostrils(q / 1.5f, 1) * 1.5f), smoothstep(3.2f, 1.6f, smile(p.xy)) * 0.8f));
-        if (box2(p.xy - BIG_SLOT, float2(50, 5.6f), 5.6f) < 0 && p.z - swell(p.xy) < -3) { m.color = dark * 0.4f; m.rough = 0.6f; }
-        return m;
-    }
-    if (s.f > 0) {
-        float e = ear(float2(abs(c.x), c.y), EAR_A, EAR_B, 44, 18);
-        m.color = mix(m.color, deep, smoothstep(-8.0f, -13.0f, e) * smoothstep(s.a - 6, s.a + 2, r) * 0.85f);
-        m.color = mix(m.color, deep, smoothstep(2.5f, -2.5f, oval(c, SNOUT)) * 0.80f);
-        m.color = mix(m.color, dark, smoothstep(1.2f, -2.0f, nostrils(c, 1)) * step(r, 40.0f));
-    }
-    // 窝里的釉积得厚。
-    float k = size(spots);
-    for (int i = 0; i < s.count; i++) {
-        float2 q = p.xy - spots[i].xy;
-        if (length(q) > (COIN + 2) * k) continue;
-        m.color = mix(m.color, well, smoothstep(0.5f, -3.0f, length(q) - (COIN + 1.6f) * k) * smoothstep(0.0f, -1.5f * k, p.z) * (night ? 0.85f : 0.55f));
-        m.color = mix(m.color, night ? dark : mix(deep, dark, 0.25f), snoutprint(q / k) * 0.6f);
-    }
+    m.color = skin * (0.97f + 0.06f * fbm(float3(p.xy * 0.021f, 3), 3));
+    m.color = mix(m.color, deep, exp(-dot(b, b) * 1.3f) * 0.6f);
+    m.color = mix(m.color, deep, smoothstep(-7.0f, -12.0f, bigEar(p.xy)) * 0.85f);
+    m.color = mix(m.color, deep, smoothstep(3.0f, -3.0f, oval(q, BIG_R)) * 0.85f);
+    m.color = mix(m.color, dark, max(smoothstep(1.5f, -2.5f, nostrils(q / 1.5f, 1) * 1.5f), smoothstep(3.2f, 1.6f, smile(p.xy)) * 0.8f));
+    if (box2(p.xy - BIG_SLOT, float2(50, 5.6f), 5.6f) < 0 && p.z - swell(p.xy) < -3) { m.color = dark * 0.4f; m.rough = 0.6f; }
     return m;
 }

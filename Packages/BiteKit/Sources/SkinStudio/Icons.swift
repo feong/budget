@@ -156,16 +156,14 @@ import UniformTypeIdentifiers
         })
     }
 
-    /// 一张猪脸铺满整块图标，没有底色：脸一直铺到画外，脑门上的投币口里正投进一枚金币。和睡着的盖是同一只，这里醒着。
-    /// 着色版用夜里那张转：深釉里金币最亮，鼻子、耳朵次之。
+    /// 一张猪脸铺满整块图标，没有底色：脸一直铺到画外，脑门上的投币口里正投进一枚金币。夜里也是粉瓷，深一点。
+    /// 着色版用另一张深釉的转：金币最亮，鼻子、耳朵次之。
     private func piggy(_ light: Light) throws -> CGImage? {
-        let room = 268.0, night = light != .day, key = "piggy \(night)"
-        if let taken = shots[key]?.0 { return render(Image(decorative: taken, scale: 1).resizable()) }
+        let room = 268.0
         var shot = Shot()
-        (shot.count, shot.variant, shot.h, shot.flags) = (1, 3, night ? 1 : 0, 1 | 16)
+        (shot.count, shot.variant, shot.h, shot.flags) = (1, 3, light == .day ? 0 : light == .night ? 1 : 2, 1 | 16)
         let frame = CGRect(x: (Board.side - room) / 2, y: (Board.side - room) / 2, width: room, height: room)
         let face = try Print.solid(try stage.shoot("piggy", frame: frame, scale: Self.side / 2 / room, samples: max(Int(176 * care), 4), shot: shot)).image()
-        shots[key] = (face, face)
         return render(Image(decorative: face, scale: 1).resizable())
     }
 

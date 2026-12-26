@@ -82,6 +82,17 @@ struct Print {
         }
     }
 
+    /// 页面上压过的痕迹：比平的页面（`flat`）暗的地方盖一点 `ink`，亮的地方添一点白，别处全透明，自己没有底色。`dark`、`light` 是两样各留几成。
+    static func trace(_ negative: Negative, over flat: Negative, ink: SIMD3<Float>, dark: Float, light: Float) -> Print {
+        let pressed = negative.blurred(negative.table, reach: 1), even = flat.blurred(flat.table, reach: 12)
+        return Print(negative) { index in
+            guard pressed[index].w > 0.02, even[index].w > 0.02 else { return .zero }
+            let shade = pow(pressed[index].brightness / pressed[index].w / (even[index].brightness / even[index].w), 1 / 2.2)
+            let low = max(1 - shade - 0.02, 0) * dark, high = max(shade - 1 - 0.01, 0) * light
+            return SIMD4(ink, 1) * low + SIMD4(repeating: 1) * high
+        }
+    }
+
     /// 玻璃：背后换成纯黑、纯白各拍一次。黑底上看到的就是它自己的反光，两张差多少就是透过去多少。
     static func glass(black: Negative, white: Negative) -> Print {
         Print(black) { index in

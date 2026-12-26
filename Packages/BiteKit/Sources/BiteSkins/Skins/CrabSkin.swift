@@ -62,7 +62,7 @@ package struct CrabSkin: Skin {
 
     package func piece(_ index: Int, of count: Int) -> Photo { photo("crab", index, of: count) }
     /// 还没轮到：埋在沙里，只露着两只眼睛。
-    package func asleep(_ index: Int, of count: Int) -> Photo? { photo("crab-nap", index, of: count) }
+    package func asleep(_ index: Int, of count: Int, scheme: ColorScheme) -> Photo? { photo("crab-nap", index, of: count) }
 
     private func photo(_ file: String, _ index: Int, of count: Int) -> Photo {
         Photo(Cell(file, index, of: Self.stances.count), at: spots(count: count)[index], box: Self.box, margin: Self.margin, scale: scale(count: count), shot: Self.shot)
