@@ -1,5 +1,6 @@
 import BiteCore
 import Foundation
+import ImageIO
 import SwiftUI
 import Testing
 @testable import BiteSkins
@@ -119,6 +120,22 @@ import Testing
         photos += [ColorScheme.light, .dark].compactMap { skin.cover(count: count, scheme: $0)?.photo }
         for cell in photos.map(\.cell) + (0..<8).flatMap({ [skin.token($0), skin.token($0).lit(skin, .dark)] }) {
             #expect(Darkroom.photo(cell) != nil, "\(cell)")
+        }
+    }
+
+    /// 大张的照片要分块存（Mac 上的 `SkinStudio` 存的就是 512 见方一块）。整张存的，小组件一解码就得把整张放进内存：
+    /// 金币头一批照片是这样，小组件最高占到 36 MB，过了一般说的 30 MB（12-26）。
+    @Test func bigPhotosAreStoredInTiles() throws {
+        let folder = try #require(Darkroom.file("orange-whole", "heic")).deletingLastPathComponent()
+        let photos = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.pathExtension == "heic" }
+        #expect(photos.count > 200)
+        for file in photos {
+            let source = try #require(CGImageSourceCreateWithURL(file as CFURL, nil))
+            let facts = try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+            let width = try #require(facts[kCGImagePropertyPixelWidth] as? Int), height = try #require(facts[kCGImagePropertyPixelHeight] as? Int)
+            guard max(width, height) > 1024 else { continue }
+            let tile = (facts[kCGImagePropertyTIFFDictionary] as? [CFString: Any])?[kCGImagePropertyTIFFTileWidth] as? Int
+            #expect(tile == 512, "\(file.lastPathComponent) \(width)×\(height)")
         }
     }
 
