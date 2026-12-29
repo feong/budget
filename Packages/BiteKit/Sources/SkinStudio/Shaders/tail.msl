@@ -59,6 +59,16 @@ static float keyShape(float3 d, float3 k, float3 kx, float3 ky) {
     return 1 - smoothstep(-0.10f, 0.02f, box2(at, KEY_HALF, 0.16f));
 }
 
+/// 拍玻璃时四周另外立着的灯，映在玻璃上是一道道反光。平时是左右各一条长灯，罐壁上有两道竖着的光。
+#ifndef HAS_STRIPS
+static float3 strips(float3 d) {
+    if (d.z <= 0.05f) return 0;
+    float2 a = float2(d.x, d.y) / d.z;
+    return float3(5.2f) * (1 - smoothstep(-0.12f, 0.06f, box2(a - float2(-1.55f, 0.0f), float2(0.34f, 1.5f), 0.1f)))
+         + float3(2.6f) * (1 - smoothstep(-0.10f, 0.05f, box2(a - float2(1.75f, -0.1f), float2(0.15f, 1.3f), 0.05f)));
+}
+#endif
+
 /// 往 `d` 方向（镜头坐标）看出去有多亮。
 static float3 sky(float3 d, bool withKey, float backdrop) {
     float up = d.y * 0.5f + 0.5f;
@@ -71,13 +81,9 @@ static float3 sky(float3 d, bool withKey, float backdrop) {
         c += KEY_GLOW * keyShape(d, k, kx, ky);
     }
     if (backdrop >= 0) {
-        // 拍玻璃：四周压暗，罐子才有清楚的边；左右各立一条长灯，罐壁上才有两道竖着的反光。
+        // 拍玻璃：四周压暗，罐子才有清楚的边。
         c *= 0.45f;
-        if (d.z > 0.05f) {
-            float2 a = float2(d.x, d.y) / d.z;
-            c += float3(5.2f) * (1 - smoothstep(-0.12f, 0.06f, box2(a - float2(-1.55f, 0.0f), float2(0.34f, 1.5f), 0.1f)));
-            c += float3(2.6f) * (1 - smoothstep(-0.10f, 0.05f, box2(a - float2(1.75f, -0.1f), float2(0.15f, 1.3f), 0.05f)));
-        }
+        c += strips(d);
         // 背后换成纯黑、纯白各拍一次，两张相减就知道玻璃透过去多少。
         c = mix(c, float3(backdrop), smoothstep(0.10f, -0.30f, d.z));
     }

@@ -823,10 +823,11 @@ private extension Skin {
         ]
     }
 
-    /// 玻璃小猪：身子和罐子一样前后两半分开拍，前一半上接着瓷鼻子、瓷脚和投币口。耳朵、眼睛会动，单拍。
+    /// 玻璃小猪：身子和罐子一样前后两半分开拍，前一半上接着瓷鼻子、瓷脚和投币口。耳朵叠在玻璃外面，眼睛会动，都单拍。
     private var pig: [Assignment] {
-        let photos = StoreKind.pig.photos.map(store)
-        let china: UInt32 = 2, ears: UInt32 = 8, open: UInt32 = 16, smile: UInt32 = 32
+        // App 里摆得高一点，拍的时候脚底还在原来的地方。
+        let photos = StoreKind.pig.photos.map { store($0.moved(by: CGSize(width: 0, height: StoreKind.raised))) }
+        let china: UInt32 = 2, open: UInt32 = 8, smile: UInt32 = 16, ears: UInt32 = 32
         var shot = Shot()
         shot.elevation = Self.level
         func half(_ variant: Int32, _ photo: Photo) throws -> Print {
@@ -846,9 +847,9 @@ private extension Skin {
                 return Print.shadow(film, open: try desk(shot.elevation), strength: 0.5, fade: 120).under(try half(2, photos[0]))
             }]),
             Assignment(file: photos[1].cell.file, cells: [{ try half(1, photos[1]).under(try solid(china, photos[1])()) }]),
-            Assignment(file: photos[2].cell.file, cells: [solid(ears, photos[2]), solid(ears, photos[3])]),
-            Assignment(file: photos[4].cell.file, cells: [solid(open, photos[4])]),
-            Assignment(file: photos[5].cell.file, cells: [solid(smile, photos[5])]),
+            Assignment(file: photos[2].cell.file, cells: [solid(ears, photos[2])]),
+            Assignment(file: photos[3].cell.file, cells: [solid(open, photos[3])]),
+            Assignment(file: photos[4].cell.file, cells: [solid(smile, photos[4])]),
         ]
     }
 

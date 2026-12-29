@@ -193,7 +193,7 @@ struct Heap: View, Equatable {
         case .jar: 70
         case .water, .open: 0
         case .safe: 96
-        case .pig: 60
+        case .pig: 60 - StoreKind.raised
         }
     }
 
@@ -223,7 +223,7 @@ struct Heap: View, Equatable {
     static let safe = CGRect(x: 41, y: 104, width: 198, height: 166)
     static let open = CGRect(x: 30, y: 40, width: 220, height: 250)
     /// 小猪的肚子里，一枚金币的中心能到的地方：一个圆，照玻璃小猪的照片量的（玻璃里面的半径减掉一枚看上去的半径）。
-    static let belly = (center: CGPoint(x: 140, y: 177), radius: CGFloat(108))
+    static let belly = (center: CGPoint(x: 140, y: 177 - StoreKind.raised), radius: CGFloat(108))
     /// 换成和罐子一样的写法：`tumbled` 按一份的大小往里收，收完正好是 `belly` 的左右两边和底。
     static let pig = CGRect(x: belly.center.x - belly.radius - size * 0.40, y: belly.center.y - belly.radius,
                             width: belly.radius * 2 + size * 0.80, height: belly.radius * 2 + size * 0.42)

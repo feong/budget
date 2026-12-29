@@ -15,7 +15,7 @@ public struct StoreView: View {
 
     @Environment(\.colorScheme) private var scheme
 
-    /// `open` 时罐盖掀开、保险柜的门打开；小猪没有盖子，竖起耳朵、眯起眼睛笑。零点结算时先开着，`arrival` 那几份落进去再关上。
+    /// `open` 时罐盖掀开、保险柜的门打开；小猪没有盖子，眯起眼睛笑。零点结算时先开着，`arrival` 那几份落进去再关上。
     /// `jostle` 装着同样的东西时，玻璃罐里的每一份照它算出来的样子画（跟着手机滚）。
     /// `lift` 是罐盖掀开时往上抬多高，上面紧挨着字的地方抬低一点。
     public init(skin: any Skin, portions: Int, open: Bool = false, arrival: Arrival? = nil, jostle: Jostle? = nil, lift: CGFloat = 20) {
@@ -56,11 +56,10 @@ public struct StoreView: View {
                 // 金币从脑门上的投币口落进去，落在肚子里，隔着玻璃看得见。鼻子、脚和投币口拍在前面那层玻璃上。
                 heap
                 PhotoView(photo: photos[1])
-                // 金币掉进来时耳朵竖直一点，绕着耳根转；眼睛眯成两道弯。
-                PhotoView(photo: photos[2]).rotationEffect(.degrees(open ? 9 : 0), anchor: Self.anchor(66, 92))
-                PhotoView(photo: photos[3]).rotationEffect(.degrees(open ? -9 : 0), anchor: Self.anchor(214, 92))
-                PhotoView(photo: photos[4]).opacity(open ? 0 : 1)
-                PhotoView(photo: photos[5]).opacity(open ? 1 : 0)
+                PhotoView(photo: photos[2])
+                // 金币掉进来时眼睛眯成两道弯。
+                PhotoView(photo: photos[3]).opacity(open ? 0 : 1)
+                PhotoView(photo: photos[4]).opacity(open ? 1 : 0)
             }
         }
         .frame(width: Self.size.width, height: Self.size.height)
@@ -80,7 +79,7 @@ public struct StoreView: View {
 
 extension StoreKind {
     /// 几张照片。第一张在存下的东西后面，其余的挡在前面。水里、敞着的没有。
-    /// 小猪多几张：玻璃身子的后一半、前一半，左右两只耳朵，睁着的眼睛，笑着的眼睛。
+    /// 小猪多两张：玻璃身子的后一半、前一半，两只耳朵，睁着的眼睛，笑着的眼睛。
     package var photos: [Photo] {
         switch self {
         case .jar:
@@ -90,16 +89,21 @@ extension StoreKind {
         case .safe:
             [photo("safe-body", -25, 5, 360, 355), photo("safe-dial", 115, 35, 50, 50), photo("safe-door", 10, 75, 265, 230)]
         case .pig:
-            [photo("pig-back", -15, 35, 345, 320), photo("pig-front", 0, 35, 280, 300), photo("pig-ears", 5, 10, 95, 105, 0, of: 2),
-             photo("pig-ears", 180, 10, 95, 105, 1, of: 2), photo("pig-eyes", 60, 130, 160, 45), photo("pig-smile", 60, 130, 160, 45)]
+            [photo("pig-back", -10, 35, 320, 320), photo("pig-front", 0, 35, 280, 300), photo("pig-ears", 20, 33, 240, 65),
+             photo("pig-eyes", 60, 130, 160, 45), photo("pig-smile", 60, 130, 160, 45)]
+                .map { $0.moved(by: CGSize(width: 0, height: -Self.raised)) }
         }
     }
+
+    /// 小猪摆得比拍的时候（脚底在 318）高多少。耳朵短，头顶上空着一截，抬高一点上下正好居中，今天的画面底下也露得出整道投币口。
+    /// 金币落在哪（`Heap.belly`）、从哪进去（`Heap.mouth`）跟着抬。
+    package static let raised: CGFloat = 12
 
     /// 停着时用得着的几张：笑着的眼睛只有金币掉进来时才有。
     var resting: [Photo] { self == .pig ? photos.dropLast() : photos }
 
-    private func photo(_ name: String, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat, _ index: Int = 0, of count: Int = 1) -> Photo {
+    private func photo(_ name: String, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat) -> Photo {
         let frame = CGRect(x: x, y: y, width: width, height: height)
-        return Photo(Cell(name, index, of: count), of: frame, frame: frame)
+        return Photo(Cell(name), of: frame, frame: frame)
     }
 }

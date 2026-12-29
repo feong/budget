@@ -1,14 +1,27 @@
 // 存放处：一只粉色玻璃的小猪存钱罐，脸朝着看的人，从正前方稍稍往下看。身子是玻璃的，看得见里面的金币；
-// 鼻子、耳朵、脚是瓷的，头顶嵌一道黄铜的投币口。身子剖成前后两半分开拍，App 里把存下的金币画在两层之间。
+// 鼻子、脚、耳朵是瓷的，头顶嵌一道黄铜的投币口。身子剖成前后两半分开拍，App 里把存下的金币画在两层之间。
 // 世界坐标：x 往右，y 往画面深处，z 往上；脚底在 z = 0，正好落在画布的 (140, 318)。
-// 标志位 1 是玻璃身子，2 是身子前面的瓷（鼻子、脚）和投币口，4 是桌面，8 是耳朵，16 是睁着的眼睛，32 是笑成两道弯的眼睛。
+// 标志位 1 是玻璃身子，2 是身子前面的瓷（鼻子、脚）和投币口，4 是桌面，8 是睁着的眼睛，16 是笑成两道弯的眼睛，32 是耳朵。
 #define CEILING 420.0f
 #define BOUNCES 18
 #define ECHOES 8
 // 斜着看的边深一圈：粉玻璃的边是深粉，不是发青。
 #define RIM float3(0.74f, 0.40f, 0.48f)
+#define HAS_STRIPS
 
 constant float WIDE = 135, HALF = 133, MID = 143, ROUND = 131;
+
+/// 映在圆肚子上的一道弯弯的光。`at` 是它在肚子上的哪里：离正中多远（0…1），从右边逆时针转过多少；`span` 是往两头各伸多长，`wide` 是中间半宽。两头收细。
+static float arc(float3 d, float2 at, float span, float wide) {
+    float2 h = normalize(d + float3(0, 0, 1.0001f)).xy, q = turn(h, -at.y);
+    float a = atan2(q.y, q.x) / span;
+    return a * a >= 1 ? 0 : smoothstep(0.0f, 0.02f, wide * sqrt(1 - a * a) - abs(length(h) - at.x));
+}
+/// 平时那两条竖着的长灯，映出来正好从两只眼睛底下淌下来，像在哭。换成贴着肚子边的两道弯：左上一道长的，右下一道短的。
+static float3 strips(float3 d) {
+    if (d.z < -0.35f) return 0;
+    return float3(5.4f) * arc(d, float2(0.70f, 2.52f), 0.62f, 0.038f) + float3(3.2f) * arc(d, float2(0.71f, -0.55f), 0.36f, 0.022f);
+}
 
 /// 圆角矩形，但圆角和直边接得更顺，玻璃的反光不会在接头处断开。
 static float smoothbox(float2 p, float2 half_, float r) {
@@ -72,29 +85,30 @@ static float china(float3 p, thread int &part) {
     return least;
 }
 
-/// 一只耳朵：厚厚一片，里面凹下去，微微往前折。
-static float ears(float3 p) {
-    float3 q = float3(abs(p.x) - 80, p.y + 32, p.z - 250);
-    // 往外撇、往前倾。
-    q.xz = turn(q.xz, 0.60f);
-    q.yz = turn(q.yz, -0.16f);
-    q.y += 0.0045f * q.z * abs(q.z);
-    float2 at = float2(q.x, q.z);
-    float t = clamp(at.y / 64, 0.0f, 1.0f), edge = (length(float2(at.x, at.y - 64 * t)) - mix(32.0f, 9.5f, t)) * 0.93f;
+/// 一只耳朵离得多远：又短又圆的一片，贴着头往外张，耳尖朝前弯一点，里面凹下去。`edge` 是离边多远（里面是负的），`q.y` 朝后。
+static float petal(float3 p, thread float3 &q, thread float &edge) {
+    q = float3(abs(p.x) - 71, p.y + 24, p.z - 246);
+    q.xz = turn(q.xz, 0.76f);
+    q.yz = turn(q.yz, -0.40f);
+    float up = max(q.z, 0.0f), t = clamp(q.z / 36, 0.0f, 1.0f);
+    q.y += 0.0035f * up * up;
+    edge = (length(float2(q.x, q.z - 36 * t)) - mix(29.0f, 22.5f, t)) * 0.93f;
     float d = slab(edge, q.y, -6.5f, 6.5f, 6);
-    return smax(d, -slab(edge + 9, -q.y, 1.5f, 40, 3), 4) * 0.9f;
+    return smax(d, -slab(edge + 8, -q.y, 2, 40, 3), 3);
 }
-static float inEar(float3 p) {
-    float3 q = float3(abs(p.x) - 80, p.y + 32, p.z - 250);
-    q.xz = turn(q.xz, 0.60f);
-    float t = clamp(q.z / 64, 0.0f, 1.0f);
-    return (length(float2(q.x, q.z - 64 * t)) - mix(32.0f, 9.5f, t)) * 0.93f + 9;
+static float ears(float3 p) {
+    float far = length(float3(abs(p.x) - 85, p.y + 30, p.z - 258)) - 62;
+    if (far > 8) return far;
+    float3 q;
+    float edge, d = petal(p, q, edge);
+    // 埋在身子里的那一截不要，断面正好贴着玻璃。
+    return smax(d, -figure(float2(length(p.xy), p.z), 0), 1.5f) * 0.8f;
 }
 
 /// 眼睛，底下垫着一圈浅浅的粉瓷：深色模式下肚子里是黑的，没有这一圈，黑眼睛就看不见了。`dark` 是眼睛本身离得多远。
 static float eyes(float3 p, constant Shot &s, thread float &dark) {
     float3 q = onFront(float3(abs(p.x), p.yz), EYE);
-    if (s.flags & 16) {
+    if (s.flags & 8) {
         dark = ellipsoid(q, float3(9.2f, 10.6f, 6));
         return min(dark, ellipsoid(q, float3(12.4f, 13.8f, 3.6f)));
     }
@@ -110,9 +124,9 @@ static float scene(float3 p, constant Shot &s, constant float4 *) {
     int part = 0;
     if (s.flags & 1) d = min(d, glass(p, s));
     if (s.flags & 2) d = min(d, china(p, part) * 0.9f);
-    if (s.flags & 8) d = min(d, ears(p));
     float dark;
-    if (s.flags & 48) d = min(d, eyes(p, s, dark) * 0.7f);
+    if (s.flags & 24) d = min(d, eyes(p, s, dark) * 0.7f);
+    if (s.flags & 32) d = min(d, ears(p));
     if (s.flags & 4) d = min(d, p.z);
     return d;
 }
@@ -120,8 +134,9 @@ static float scene(float3 p, constant Shot &s, constant float4 *) {
 static Matter look(float3 p, float3 n, constant Shot &s, constant float4 *) {
     Matter m;
     int part = 0;
-    float a = s.flags & 1 ? glass(p, s) : 1e5f, b = s.flags & 2 ? china(p, part) * 0.9f : 1e5f, c = s.flags & 8 ? ears(p) : 1e5f;
-    float pupil = 1e5f, e = s.flags & 48 ? eyes(p, s, pupil) * 0.7f : 1e5f, least = min(min(a, b), min(c, e));
+    float a = s.flags & 1 ? glass(p, s) : 1e5f, b = s.flags & 2 ? china(p, part) * 0.9f : 1e5f;
+    float pupil = 1e5f, e = s.flags & 24 ? eyes(p, s, pupil) * 0.7f : 1e5f, c = s.flags & 32 ? ears(p) : 1e5f;
+    float least = min(min(a, b), min(e, c));
     if (s.flags & 4 && p.z < least) { m.layer = 3; m.color = 0.8f; m.spec = 0; return m; }
     m.layer = 1;
     if (least == a) {
@@ -142,7 +157,13 @@ static Matter look(float3 p, float3 n, constant Shot &s, constant float4 *) {
         m.spec = 0.05f;
         return m;
     }
-    if (least == c) { m.color = mix(skin, deep, smoothstep(1.0f, -5.0f, inEar(p)) * step(p.y, -20.0f)); return m; }
+    if (least == c) {
+        float3 q;
+        float edge;
+        petal(p, q, edge);
+        m.color = mix(skin, deep, smoothstep(-5.5f, -9.5f, edge) * step(q.y, -0.5f));
+        return m;
+    }
     if (part == 3) {
         float3 t = onFront(p, SLOT);
         if (box2(t.xy, float2(29, 4.2f), 4.2f) < -0.2f && t.z < 1.4f) { m.color = hex(0x2A1016); m.rough = 0.7f; return m; }
