@@ -56,9 +56,10 @@ public struct StoreView: View {
                 // 金币从脑门上的投币口落进去，落在肚子里，隔着玻璃看得见。鼻子、脚和投币口拍在前面那层玻璃上。
                 heap
                 PhotoView(photo: photos[1])
+                PhotoView(photo: photos[2])
                 // 金币掉进来时眼睛眯成两道弯。
-                PhotoView(photo: photos[2]).opacity(open ? 0 : 1)
-                PhotoView(photo: photos[3]).opacity(open ? 1 : 0)
+                PhotoView(photo: photos[3]).opacity(open ? 0 : 1)
+                PhotoView(photo: photos[4]).opacity(open ? 1 : 0)
             }
         }
         .frame(width: Self.size.width, height: Self.size.height)
@@ -78,7 +79,7 @@ public struct StoreView: View {
 
 extension StoreKind {
     /// 几张照片。第一张在存下的东西后面，其余的挡在前面。水里、敞着的没有。
-    /// 小猪多一张：玻璃身子的后一半、前一半，睁着的眼睛，笑着的眼睛。
+    /// 小猪多两张：玻璃身子的后一半、前一半，两只耳朵，睁着的眼睛，笑着的眼睛。
     package var photos: [Photo] {
         switch self {
         case .jar:
@@ -88,14 +89,15 @@ extension StoreKind {
         case .safe:
             [photo("safe-body", -25, 5, 360, 355), photo("safe-dial", 115, 35, 50, 50), photo("safe-door", 10, 75, 265, 230)]
         case .pig:
-            [photo("pig-back", -15, 35, 345, 320), photo("pig-front", 0, 35, 280, 300), photo("pig-eyes", 60, 130, 160, 45), photo("pig-smile", 60, 130, 160, 45)]
+            [photo("pig-back", -10, 35, 320, 320), photo("pig-front", 0, 35, 280, 300), photo("pig-ears", 20, 33, 240, 65),
+             photo("pig-eyes", 60, 130, 160, 45), photo("pig-smile", 60, 130, 160, 45)]
                 .map { $0.moved(by: CGSize(width: 0, height: -Self.raised)) }
         }
     }
 
-    /// 小猪摆得比拍的时候（脚底在 318）高多少。它没有耳朵，头顶上空着一截，抬高一点正好居中，今天的画面底下也露得出整道投币口。
+    /// 小猪摆得比拍的时候（脚底在 318）高多少。耳朵短，头顶上空着一截，抬高一点上下正好居中，今天的画面底下也露得出整道投币口。
     /// 金币落在哪（`Heap.belly`）、从哪进去（`Heap.mouth`）跟着抬。
-    package static let raised: CGFloat = 20
+    package static let raised: CGFloat = 12
 
     /// 停着时用得着的几张：笑着的眼睛只有金币掉进来时才有。
     var resting: [Photo] { self == .pig ? photos.dropLast() : photos }
